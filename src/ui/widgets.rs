@@ -370,10 +370,29 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
     if !explicit {
         return text_at_elided(ui, pos, title, font, color, width);
     }
+    let px = font.size;
+    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - explicit_badge_width(ui, px));
+    (r.union(explicit_badge_after(ui, r, px, color)), elided)
+}
+
+/// The explicit badge's side in physical pixels, and the gap before it in points, beside a
+/// title `font_px` tall.
+fn explicit_badge_size(ui: &Ui, font_px: f32) -> (f32, f32) {
     let ppp = ui.ctx().pixels_per_point();
-    let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
-    let gap = (side * 0.4).round() / ppp;
-    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
+    let side = (font_px * 0.8 * ppp).round().max(9.0);
+    (side, (side * 0.4).round() / ppp)
+}
+
+/// What the explicit badge takes of a title's width, with its gap.
+fn explicit_badge_width(ui: &Ui, font_px: f32) -> f32 {
+    let (side, gap) = explicit_badge_size(ui, font_px);
+    side / ui.ctx().pixels_per_point() + gap
+}
+
+/// Paints the explicit badge after `r`, a title's last line, and returns where it went.
+fn explicit_badge_after(ui: &Ui, r: Rect, font_px: f32, color: Color32) -> Rect {
+    let ppp = ui.ctx().pixels_per_point();
+    let (side, gap) = explicit_badge_size(ui, font_px);
     let snap = |v: f32| (v * ppp).round() / ppp;
     let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
     // Drawn from a mask made once per size: one texel a screen pixel, so it stays sharp.
@@ -395,7 +414,98 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
         t
     });
     ui.painter().image(tex.id(), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), color);
-    (r.union(b), elided)
+    b
+}
+
+/// An album's E goes on the subtitle, leaving its title's width alone. Returns the
+/// space to leave before the text.
+pub fn album_badge_before(ui: &Ui, pos: Pos2, explicit: bool, font: &egui::FontId, color: Color32) -> f32 {
+    if !explicit { return 0.0; }
+    let (_, gap) = explicit_badge_size(ui, font.size);
+    let line = ui.fonts_mut(|f| f.row_height(font));
+    let before = Rect::from_center_size(pos2(pos.x - gap, pos.y + line / 2.0), Vec2::ZERO);
+    explicit_badge_after(ui, before, font.size, color);
+    explicit_badge_width(ui, font.size)
+}
+
+/// A title too long for one line of `width`, wrapped onto at most `rows` with each line
+/// aligned to `align`. `None` when it fits on one, or there's no room for more:
+/// [`title_at`] has it then.
+pub fn title_wrapped(ui: &Ui, title: &str, explicit: bool, font: egui::FontId, width: f32, rows: usize, align: egui::Align) -> Option<std::sync::Arc<egui::Galley>> {
+    let width = width - if explicit { explicit_badge_width(ui, font.size) } else { 0.0 };
+    if rows < 2 || !is_elided(&galley(ui, title, font.clone(), Color32::PLACEHOLDER, width), title) {
+        return None;
+    }
+    let g = galley_wrapped(ui, title, font, Color32::PLACEHOLDER, width, rows);
+    if align == egui::Align::Min {
+        return Some(g);
+    }
+    let mut job = (*g.job).clone();
+    job.halign = align;
+    Some(ui.fonts_mut(|f| f.layout_job(job)))
+}
+
+/// Paints [`title_wrapped`]'s lines at `pos` (the edge or the middle they're aligned to),
+/// with the explicit badge after the last. Returns the last line's bounds, badge included.
+pub fn title_wrapped_at(ui: &Ui, pos: Pos2, g: &std::sync::Arc<egui::Galley>, title: &str, explicit: bool, font_px: f32, color: Color32) -> Rect {
+    ui.painter().galley(pos, g.clone(), color);
+    if color.a() >= 16 && is_elided(g, title) {
+        tip_full_text(ui, g.rect.translate(pos.to_vec2()), title);
+    }
+    let last = g.rows.last().map_or(Rect::from_min_size(pos, Vec2::ZERO), |r| r.rect().translate(pos.to_vec2()));
+    if explicit { last.union(explicit_badge_after(ui, last, font_px, color)) } else { last }
+}
+
+/// Points between a scrolling title's end and its next start.
+const MARQUEE_GAP: f32 = 40.0;
+/// Seconds a title holds still once pointed at, so its start can be read first.
+const MARQUEE_PAUSE: f32 = 0.35;
+/// Points a second a title scrolls at when the theme doesn't time it.
+const MARQUEE_SPEED: f32 = 36.0;
+
+/// When the pointer came onto a title, kept from frame to frame: `was`, unless the title
+/// isn't pointed at now (`on` is `None`) or is another song's.
+pub fn marquee_since(was: Option<(egui::Id, f64)>, on: Option<egui::Id>, now: f64) -> Option<(egui::Id, f64)> {
+    let on = on?;
+    Some(was.filter(|w| w.0 == on).unwrap_or((on, now)))
+}
+
+/// How far a title `text_w` wide has scrolled `secs` after it was pointed at, in `room`:
+/// where in its round it is, and how far it has come in all. A round takes `round_secs`
+/// when the theme sets it. `None` when the title fits.
+pub fn marquee_shift(secs: f32, round_secs: Option<f32>, text_w: f32, room: f32) -> Option<(f32, f32)> {
+    if text_w <= room {
+        return None;
+    }
+    let cycle = text_w + MARQUEE_GAP;
+    let speed = round_secs.map_or(MARQUEE_SPEED, |s| cycle / s.max(1.0));
+    let gone = (secs - MARQUEE_PAUSE).max(0.0) * speed;
+    Some((gone % cycle, gone))
+}
+
+/// A title too long for `width`, scrolled `secs` after it was pointed at. It scrolls in
+/// the room [`title_at_elided`] gives the title cut short, with the explicit badge held
+/// still after it, so what comes after the title doesn't move. Returns those bounds, or
+/// `None`, with nothing painted, when the title fits or reads right to left.
+#[allow(clippy::too_many_arguments)]
+pub fn title_scrolled_at(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32, secs: f32, round_secs: Option<f32>) -> Option<Rect> {
+    if crate::bidi::has_rtl(title) {
+        return None;
+    }
+    let px = font.size;
+    let room = width - if explicit { explicit_badge_width(ui, px) } else { 0.0 };
+    let full = galley(ui, title, font.clone(), color, f32::INFINITY);
+    let (shift, gone) = marquee_shift(secs, round_secs, full.size().x, room)?;
+    let clip = Rect::from_min_size(pos, galley(ui, title, font, color, room).size());
+    let first = ui.painter().add(egui::Shape::Noop);
+    let p = ui.painter().with_clip_rect(clip);
+    p.galley(pos - vec2(shift, 0.0), full.clone(), color);
+    p.galley(pos + vec2(full.size().x + MARQUEE_GAP - shift, 0.0), full, color);
+    // The start fades in as it leaves, and stays faded after a round, when it comes back
+    // in at that edge; the glyphs are dimmed, so it works over a see-through bar as well.
+    let zone = (clip.width() / 4.0).min(24.0);
+    EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: [gone.min(zone), zone], band: 2.0 }.apply(ui.ctx(), ui.layer_id(), first);
+    Some(if explicit { clip.union(explicit_badge_after(ui, clip, px, color)) } else { clip })
 }
 
 /// A song's title, followed by the "E" YouTube Music marks explicit songs with: a square
@@ -445,6 +555,11 @@ fn badge_mask(side: usize) -> egui::ColorImage {
 /// What a screen reader calls a song: its title, and whether it's explicit.
 pub fn song_name(title: &str, explicit: bool) -> std::borrow::Cow<'_, str> {
     if explicit { crate::tr!("player-song-explicit", title = title).into() } else { title.into() }
+}
+
+/// What a screen reader calls a card: its title, and an album's explicit badge.
+pub fn card_name(c: &Card) -> std::borrow::Cow<'_, str> {
+    if c.album_explicit { crate::tr!("ui-album-explicit", title = c.title.as_str()).into() } else { c.title.as_str().into() }
 }
 
 /// Single-line text whose artist names are links: underlined on hover, and a click
@@ -564,6 +679,18 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     }
     if glyph == theme::icon::BAN {
         super::vector::lucide(ui, super::vector::BAN, center, size, color);
+        return;
+    }
+    if glyph == theme::icon::EYE {
+        super::vector::lucide(ui, super::vector::EYE, center, size, color);
+        return;
+    }
+    if glyph == theme::icon::EYE_OFF {
+        super::vector::lucide(ui, super::vector::EYE_OFF, center, size, color);
+        return;
+    }
+    if glyph == theme::icon::MIC_VOCAL_OFF {
+        super::vector::lucide(ui, super::vector::MIC_VOCAL_OFF, center, size, color);
         return;
     }
     // The same sharp heart a liked song shows, not the font's: menus show both (#505).
@@ -711,12 +838,27 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None, 0.0).0
+    pill_button(ui, label, glyph, None, primary, true, None, 0.0).0
 }
 
 /// A [`pill`] at least `width` wide, its label in the middle.
 pub fn pill_at_least(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: f32) -> Response {
-    pill_button(ui, label, glyph, primary, true, None, width).0
+    pill_button(ui, label, glyph, None, primary, true, None, width).0
+}
+
+/// A 38×38 round icon button matching [`pill`], with a hover tooltip.
+pub fn icon_pill(ui: &mut Ui, label: &str, glyph: char, primary: bool) -> Response {
+    pill_button(ui, label, Some(glyph), None, primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
+}
+
+/// A 38×38 round icon button matching [`pill`] with a custom-painted vector icon and hover tooltip.
+pub fn custom_icon_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
+    pill_button(ui, label, None, Some(&draw), primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
+}
+
+/// A labeled [`pill`] with a custom-painted vector icon on the left.
+pub fn custom_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
+    pill_button(ui, label, None, Some(&draw), primary, true, None, 0.0).0
 }
 
 /// How wide `pill` draws this label, for centering a row of them.
@@ -726,14 +868,18 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), 0.0).1
+    pill_button(ui, label, Some(icon::HEART), None, false, wide, Some(target), 0.0).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
+type PillIconPainter<'a> = &'a dyn Fn(&Ui, Pos2, Color32);
+
+#[allow(clippy::too_many_arguments)]
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Option<PillIconPainter<'_>>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
-    let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let content = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let has_icon = glyph.is_some() || custom_icon.is_some();
+    let icon_w = if has_icon { 24.0 } else { 0.0 };
+    let content = if labelled { text.size().x + icon_w + 36.0 } else { 38.0 };
     let width = content.max(least);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -769,6 +915,9 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
             super::ratings::unlike_hint(ui, &resp);
         }
         x += icon_w;
+    } else if let Some(draw) = custom_icon {
+        draw(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, fg);
+        x += icon_w;
     } else if let Some(g) = glyph {
         icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
         x += icon_w;
@@ -796,19 +945,38 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     chip_at_least(ui, label, selected, 0.0)
 }
 
+/// How wide a chip is with this label, picked or not.
+pub fn chip_width(ui: &Ui, label: &str) -> f32 {
+    let chips = &crate::preset::active().app.chip_look;
+    let wide = |weight| ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER).size().x;
+    wide(chips.weight).max(chips.selected_weight.map_or(0.0, wide)) + CHIP_PAD
+}
+
+/// Beside a chip's label, both sides together.
+const CHIP_PAD: f32 = 28.0;
+
+/// How round a chip's corners are.
+pub fn chip_radius() -> f32 {
+    let look = crate::preset::active();
+    // In a segmented row the inner corners are small, the row's ends round by the gap's side.
+    match look.app.chip_look.segmented {
+        Some([_, inner, _]) => inner,
+        None => look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0)),
+    }
+}
+
 /// A chip at least `width` wide, its label in the middle: a row of them sharing a width.
 pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let chips = &crate::preset::active().app.chip_look;
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), chips.height), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + CHIP_PAD).max(width), chips.height), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     use crate::preset::ChipStyle;
     let look = crate::preset::active();
     let style = look.app.chip;
-    let radius = look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
@@ -835,8 +1003,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let press = crate::preset::active().app.controls.press_chips;
     let rect = if press < 1.0 && resp.is_pointer_button_down_on() { Rect::from_center_size(rect.center(), rect.size() * press) } else { rect };
     let rect = rect.translate(vec2(0.0, -chips.hover_lift * h));
-    // In a segmented row the inner corners are small, the row's ends round by the gap's side.
-    let radius = chips.segmented.map_or(radius, |[_, inner, _]| inner);
+    let radius = chip_radius();
     ui.painter().rect_filled(rect, radius, fill);
     if chips.border > 0.0 {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(chips.border)), egui::StrokeKind::Inside);
@@ -1312,25 +1479,33 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRad
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
 pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
-    cover_fill(ui, rect, thumbs, None, tint);
+    cover_fill(ui, rect, 0.0, thumbs, None, tint);
 }
 
 /// [`paint_cover_fill`] for a song: the cover in its file when its own can't be fetched,
 /// like [`paint_song_cover`].
-pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) {
-    cover_fill(ui, rect, &t.thumbs, Some(t), tint);
+/// Whether its picture is there, or it has none to wait for.
+pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) -> bool {
+    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint)
 }
 
-fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
+/// Like [`paint_song_cover_fill`], with rounded corners.
+pub fn paint_song_cover_fill_rounded(ui: &Ui, rect: Rect, radius: f32, t: &Track, tint: Color32) {
+    cover_fill(ui, rect, radius, &t.thumbs, Some(t), tint);
+}
+
+fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) -> bool {
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
     let thumb = pick_thumb(thumbs, px);
     let url = thumb.map(|t| steady_url(ui.ctx(), &t.url, px));
     if let Some((texture, uv)) = song.and_then(|song| file_cover_for(ui, song, url.as_deref(), px)) {
-        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).tint(tint).paint_at(ui, rect);
+        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).corner_radius(radius).tint(tint).paint_at(ui, rect);
     } else if let (Some(t), Some(url)) = (thumb, url) {
-        paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
+        paint_remote(ui, &url, rect, radius, fill_uv(t.square_uv(), rect.size()), tint);
+        return !matches!(egui::Image::new(url).load_for_size(ui.ctx(), rect.size()), Ok(egui::load::TexturePoll::Pending { .. }));
     }
+    true
 }
 
 /// The middle of the cover at `url` filling `rect`, whatever its shape, fetched `px` wide:
@@ -1405,6 +1580,19 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
     true
 }
 
+const CARD_SUBTITLE_OFFSET: f32 = 14.0;
+const CARD_MENU_SIZE: f32 = 30.0;
+const CARD_SUBTITLE_CENTER: f32 = 8.0;
+
+/// Reserve two title lines on every card so the shelf stays level. The menu centered
+/// on the subtitle extends below the text and its entire hit area must fit too.
+pub(super) fn card_caption_height(ui: &Ui) -> f32 {
+    let cl = &crate::preset::active().app.card_look;
+    let font = theme::weighted(cl.title_weight, cl.title_px);
+    let line = ui.fonts_mut(|f| f.row_height(&font)).ceil();
+    CARD_SUBTITLE_OFFSET + 2.0 * line + CARD_SUBTITLE_CENTER + CARD_MENU_SIZE / 2.0
+}
+
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
 pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
@@ -1414,13 +1602,13 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
 /// [`card`] with an explicit image size (`size.x × size.y`), using 16:9 framing when `wide`.
 pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     let (width, img_h) = (size.x, size.y);
-    let height = img_h + 58.0;
+    let height = img_h + card_caption_height(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         preload_near(ui, rect, &c.thumbs, width.max(img_h), wide);
         return;
     }
-    let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, &card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
@@ -1506,17 +1694,23 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let tcolor = theme::text();
     let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
     let title_h = title.size().y;
-    let title_pos = pos2(rect.left(), img.bottom() + 10.0);
+    // Don't let a cover that grows on hover push the menu past the bottom.
+    let caption_top = img.bottom().min(rect.top() + img_h);
+    let title_pos = pos2(rect.left(), caption_top + 10.0);
     galley_tipped(ui, title_pos, title, tcolor, &c.title);
-    let sub_y = img.bottom() + 14.0 + title_h;
+    let sub_y = caption_top + CARD_SUBTITLE_OFFSET + title_h;
     // A playlist kept downloaded is marked at the start of its subtitle.
     let mark_w = if kept_downloaded(ui, &c.target) { DOWNLOAD_MARK_W } else { 0.0 };
     if mark_w > 0.0 {
-        download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
+        download_mark(ui, rect.left(), sub_y + CARD_SUBTITLE_CENTER, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
+    let font = theme::regular(13.0);
+    let color = theme::with_alpha(theme::text_dim(), cl.subtitle_alpha);
+    let pos = pos2(rect.left() + mark_w, sub_y);
+    let badge_w = album_badge_before(ui, pos, c.album_explicit, &font, color);
+    linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, width - 36.0 - mark_w - badge_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + CARD_SUBTITLE_CENTER), Vec2::splat(CARD_MENU_SIZE));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -1856,6 +2050,13 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// [`menu_choice`] with a tooltip under it.
+pub fn menu_choice_hint(ui: &mut Ui, label: &str, on: bool, hint: &str) -> bool {
+    let (resp, picked) = menu_row_at(ui, on.then_some(icon::CHECK), label, false, None, false);
+    resp.on_hover_text(hint);
+    picked
+}
+
 /// A menu row with only its label: no icon, and no arrow in its place.
 pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
     menu_row(ui, None, label, false, None)
@@ -1956,13 +2157,15 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
     (response, activate)
 }
 
-/// Where `Remove from playlist` in a song menu takes the song out from.
+/// Where Remove in a song menu takes the song out from.
 #[derive(Clone)]
-pub enum PlaylistRemove {
+pub enum RemoveFrom {
     /// A row on the open playlist's page.
     PageRow(usize),
     /// The row a queued song was played from.
     Queued(std::sync::Arc<super::queue::Row>),
+    /// Library › Recognized.
+    Recognized,
 }
 
 /// Whether the song `id` is hidden from its menu (Hide song): the queue skips it.
@@ -2000,16 +2203,16 @@ fn add_to_playlist(ui: &Ui, resp: Response, picked: bool, t: &Track, acts: &mut 
     }
 }
 
-/// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
+/// `remove`: where the song can come out of, if it can. `queued`:
 /// where it is in the queue, for a row of the queue's own.
-pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&RemoveFrom>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
     song_actions(ui, t, album, liked, remove, queued, acts);
     not_interested_action(ui, &Target::Song(t.clone()), acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
-pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&RemoveFrom>, queued: Option<usize>, acts: &mut Vec<Action>) {
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
@@ -2030,16 +2233,19 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     let (resp, picked) = menu_row_at(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist"), false, None, false);
     add_to_playlist(ui, resp, picked, t, acts);
-    if let Some(remove) = remove
-        && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
-    {
-        acts.push(match remove {
-            PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
-            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
-        });
+    if let Some(remove) = remove {
+        let (label, act) = match remove {
+            RemoveFrom::PageRow(i) => (crate::tr!("ui-remove-playlist"), Action::RemoveFromPlaylist(vec![*i])),
+            RemoveFrom::Queued(row) => (crate::tr!("ui-remove-playlist"), Action::RemoveQueuedFromPlaylist(row.clone())),
+            RemoveFrom::Recognized => (crate::tr!("ui-remove-recognized"), Action::RemoveRecognized(vec![t.id.clone()])),
+        };
+        if menu_action(ui, Some(icon::LIST_MINUS), label) {
+            acts.push(act);
+        }
     }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle
+    // (an upload's and an episode's don't), or that a search sent signed out found while
+    // signed in, whose toggle is looked up once it's saved.
     if let Some(saved) = super::saved::song(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
@@ -2318,7 +2524,19 @@ pub fn equalizer(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) 
         let frame = ctx.cumulative_frame_nr();
         ctx.data_mut(|d| d.insert_temp(equalizer_id(), frame));
     }
-    let px = ctx.pixels_per_point();
+    equalizer_bars(ui, rect, time, on, color);
+}
+
+/// [`equalizer`] that leaves the frame pacing alone, for bars that only move along with
+/// something else that does.
+pub fn equalizer_along(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) {
+    let on = theme::anim_bool(ui.ctx(), ui.scope_id().with("eq"), playing, 0.35);
+    equalizer_bars(ui, rect, time, on, color);
+}
+
+/// The bars themselves, `on` from 0 (at rest) to 1 (moving).
+fn equalizer_bars(ui: &Ui, rect: Rect, time: f64, on: f32, color: Color32) {
+    let px = ui.ctx().pixels_per_point();
     let snap = |v: f32| (v * px).round() / px;
     let bar_w = snap((rect.width() * 0.22).max(2.0));
     let gap = snap(bar_w * 0.75);
@@ -2353,6 +2571,8 @@ pub fn equalizer_shown(ctx: &egui::Context) -> bool {
 
 pub struct RowOpts {
     pub number: Option<usize>,
+    /// Playlist position shown to the left of the cover (`(1-based index, total tracks)`).
+    pub playlist_number: Option<(usize, usize)>,
     pub show_album: bool,
     /// Leave room for a plays column, whether or not this song has a count: set for a
     /// whole list, so its album and plays columns line up from row to row.
@@ -2370,12 +2590,17 @@ pub struct RowOpts {
     pub liked: bool,
     /// In the queue: who or what added the song, as shown ("Added by Sam").
     pub added: Option<String>,
+    /// Mark the `added` label with the Smart shuffle vector icon and accent color.
+    pub smart_shuffle: bool,
     /// Choosing a match for the Spotify transfer: a click picks the song and its cover plays it.
     pub pick: bool,
     /// Selecting songs: a checkbox leads the row; `Some(true)` when this one is picked.
     pub selected: Option<bool>,
-    /// The row in your own playlist, so its menu can take it out.
-    pub remove: Option<PlaylistRemove>,
+    /// Single-click highlight when Double-click to play is on (`Some(b)` when managed by
+    /// `Selection`/`Picked`, `None` for non-selectable lists).
+    pub focused: Option<bool>,
+    /// The list its menu can take it out of.
+    pub remove: Option<RemoveFrom>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
     pub queue_remove: Option<usize>,
     /// On an album page, the song is by the album's own artists: its artist line would
@@ -2466,9 +2691,56 @@ fn double_click_id() -> egui::Id {
     egui::Id::unique("double-click-to-play")
 }
 
+fn double_click_highlight_id() -> egui::Id {
+    egui::Id::unique("double-click-highlight")
+}
+
 /// Share Settings › Playback › Double-click to play songs with track rows.
 pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
+}
+
+fn scroll_to_song_id() -> egui::Id {
+    egui::Id::unique("scroll-to-song")
+}
+
+/// Share a pending "scroll to playing song" target with lists and track rows.
+pub fn set_scroll_to_song(ctx: &egui::Context, id: Option<&str>) {
+    ctx.data_mut(|d| match id {
+        Some(id) => {
+            d.insert_temp(scroll_to_song_id(), id.to_owned());
+        }
+        None => {
+            d.remove_temp::<String>(scroll_to_song_id());
+        }
+    });
+}
+
+/// Read the pending "scroll to playing song" id, if any.
+pub fn scroll_to_song_target(ui: &Ui) -> Option<String> {
+    ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id()))
+}
+
+/// Whether the pending "scroll to playing song" target was consumed during this frame.
+pub fn scroll_to_song_consumed(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<String>(scroll_to_song_id()).is_none())
+}
+
+/// Scroll a virtualized list (`visible_rows`) to row `index` and consume the pending target.
+pub fn try_scroll_to_list_index(ui: &mut Ui, top: f32, index: usize) {
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+    let h = row_height(ui);
+    let rect = Rect::from_min_size(pos2(ui.cursor().left(), top + index as f32 * h), vec2(ui.available_width(), h));
+    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+}
+
+/// If `track_id` matches the pending "scroll to playing song" target, scroll `rect` into
+/// view and consume the target.
+fn try_scroll_to_row(ui: &mut Ui, track_id: &str, rect: Rect) {
+    if ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id())).as_deref() == Some(track_id) {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
 }
 
 pub fn double_click_to_play(ui: &Ui) -> bool {
@@ -2496,12 +2768,13 @@ fn keyed(resp: &Response) -> bool {
 /// How a click picks a song row in a list that can pick songs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowPick {
+    /// Highlight the row alone without entering bulk selection (plain click with
+    /// Double-click to play on), anchoring Shift-click ranges and clearing any prior picks.
+    Only,
     /// The row joins the picks, or leaves them (Ctrl-click, or any click while picking).
     Toggle,
     /// The rows from the last one picked to this one (Shift-click).
     Range,
-    /// The row alone, as in a file list: Double-click to play's single click.
-    Only,
 }
 
 /// What a click on a song row in a list that can pick songs does: a pick, play, or both
@@ -2541,15 +2814,14 @@ pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bo
     row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
 }
 
-/// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
-/// picks the row alone and a double one plays it, as in a file list, except clicking the
-/// cover's play icon plays at once (its first click only: a second play of the song playing
-/// pauses it); Ctrl and Shift still add to the picks. Without, a click plays unless songs are
-/// being picked.
+/// What `c` does on a song row: with Double-click to play (`double_to_play`), a plain
+/// single click highlights the row without entering selection mode; a double click plays
+/// the row, and clicking the cover's play icon plays on one click (its first click only:
+/// a second play of the song playing pauses it). Ctrl-click, Shift-click, the checkbox,
+/// and Select mode still pick songs. Without it, a click plays unless songs are being picked.
 pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
     let plain = !c.command && !c.shift;
-    // The checkbox takes the mouse's clicks only, and with Double-click to play not the
-    // second of a double click: the first one picked the row, which put the box there.
+    // The checkbox takes the mouse's clicks only, not Enter or a double click's second click.
     let on_box = c.on_box && c.mouse && !(double_to_play && c.double);
     // Every click toggles a pick: in the Select button's mode, on the checkbox, or while
     // picking without Double-click to play.
@@ -2562,8 +2834,10 @@ pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: boo
     } else if double_to_play {
         if c.on_play && !selecting {
             RowClick { pick: None, play: !c.double }
+        } else if c.double || (c.clicked && !c.mouse) {
+            RowClick { pick: None, play: true }
         } else {
-            RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+            RowClick { pick: c.clicked.then_some(RowPick::Only), play: false }
         }
     } else {
         RowClick { pick: None, play: c.clicked && !selecting }
@@ -2629,6 +2903,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         None => &crate::preset::active().app.row_look,
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
         if o.number.is_none() {
             preload_near(ui, rect, &t.thumbs, rl.thumb_px, false);
@@ -2647,7 +2922,32 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
-    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit));
+    // Keep the pointing-hand cursor during a press before a drag actually starts: the row's
+    // drag grip (`Sense::DRAG`) steals `hovered()` on mouse-down, which otherwise flashes the
+    // cursor back to the default arrow on click or right-click. Not on a song that can't play.
+    if resp.enabled() && (resp.hovered() || (hovered && pointer_on(&resp))) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let dcp = !o.pick && o.selected.is_none() && double_click_to_play(ui);
+    let focused_row = match o.focused {
+        Some(on) => dcp && on,
+        None => {
+            let key = (ui.scope_id(), t.id.clone());
+            if dcp && resp.clicked_by(egui::PointerButton::Primary) {
+                let mods = ui.input(|i| i.modifiers);
+                if resp.double_clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), None::<(egui::Id, String)>));
+                } else if !mods.command && !mods.shift {
+                    ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), Some(key.clone())));
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), None::<(egui::Id, String)>));
+            }
+            dcp && ui.ctx().data(|d| d.get_temp::<Option<(egui::Id, String)>>(double_click_highlight_id()).flatten()).as_ref() == Some(&key)
+        }
+    };
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
@@ -2659,8 +2959,14 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // its art shows.
     let sum = |c: Color32| c.r() as u16 + c.g() as u16 + c.b() as u16;
     let mut row_bg = if theme::light() { [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default() } else { theme::behind() };
-    if h > 0.0 || o.current {
-        let a = if o.current { rl.current + 0.05 * h } else { rl.hover * h };
+    if h > 0.0 || o.current || focused_row {
+        let a = if o.current {
+            rl.current + 0.05 * h
+        } else if focused_row {
+            (rl.hover * h).max(0.10)
+        } else {
+            rl.hover * h
+        };
         let fill = if o.current && !rl.current_color.is_empty() { theme::with_alpha(crate::preset::paint(&rl.current_color, o.accent), a) } else { theme::glass(a) };
         row_bg = theme::over(fill, row_bg);
         fill_rounded(ui, rect, rl.radius, fill);
@@ -2695,6 +3001,22 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(on) = o.selected {
         checkbox(ui, base.id.with("pick"), pos2(x + 10.0, cy), on, resp.hovered(), resp.is_pointer_button_down_on());
         x += 30.0;
+    }
+    // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
+    // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
+    let title_col = if dimmed || o.hidden {
+        theme::with_alpha(theme::text_dim(), opacity)
+    } else if o.current {
+        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { theme::lighten(o.accent, row_bg, 4.5) }
+    } else {
+        theme::text()
+    };
+    if let Some((n, total)) = o.playlist_number {
+        let digits = total.max(1).ilog10() as f32 + 1.0;
+        let num_w = (digits * 8.0 + 4.0).max(20.0);
+        let color = if o.current { title_col } else { theme::with_alpha(theme::text_dim(), opacity) };
+        ui.painter().text(pos2(x + num_w, cy), Align2::RIGHT_CENTER, n.to_string(), theme::regular(13.0), color);
+        x += num_w + 12.0;
     }
     let play_rect = if let Some(n) = o.number {
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
@@ -2743,15 +3065,6 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // An album's own artists are left out, so those rows keep the usual columns.
     let RowColumns { title_w, artist_x, album_x, plays_x } = row_columns(x, avail, o.show_album, o.plays_col, o.artist_col && !o.album_artists);
     let plays = o.plays.or(t.plays).map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
-    // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
-    // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
-    let title_col = if dimmed || o.hidden {
-        theme::with_alpha(theme::text_dim(), opacity)
-    } else if o.current {
-        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { theme::lighten(o.accent, row_bg, 4.5) }
-    } else {
-        theme::text()
-    };
     let artists = if o.album_artists || artist_x.is_some() { String::new() } else { t.artist_line() };
     let sub = match (&plays, plays_x) {
         (Some(p), None) if artists.is_empty() => Some(p.clone()),
@@ -2776,7 +3089,28 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+        if o.smart_shuffle
+            && let Some(label) = o.added.as_deref()
+        {
+            let icon_size = 12.5;
+            let icon_gap = 4.0;
+            let icon_x = x + mark_w + icon_size / 2.0;
+            super::vector::lucide(ui, super::vector::SMART_SHUFFLE, pos2(icon_x, cy + 10.0), icon_size, o.accent);
+            let text_x = x + mark_w + icon_size + icon_gap;
+            let room = (title_w - mark_w - icon_size - icon_gap).max(0.0);
+            let font = theme::regular(13.0);
+            let label_g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), o.accent);
+            ui.painter().galley(pos2(text_x, cy + 2.0), label_g.clone(), o.accent);
+            if let Some(rest) = sub.strip_prefix(label)
+                && !rest.is_empty()
+            {
+                let rest_x = text_x + label_g.size().x;
+                let rest_room = (room - label_g.size().x).max(0.0);
+                artist_text(ui, pos2(rest_x, cy + 2.0), rest, links, video_id, font, dim, rest_room, acts);
+            }
+        } else {
+            artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+        }
     }
     if let Some(ax) = artist_x {
         // Its own column: the names still link, and it stops before the next column.
@@ -2969,6 +3303,27 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     rect
 }
 
+/// Size of the `● LIVE` indicator drawn by [`live_badge_at`].
+pub fn live_badge_size(ui: &Ui, font: egui::FontId) -> Vec2 {
+    let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
+    let gap = (font.size * 0.38).clamp(4.0, 6.0);
+    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, Color32::PLACEHOLDER);
+    vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0))
+}
+
+/// A compact `● LIVE` indicator anchored at `pos` with `align`.
+pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, font: egui::FontId, color: Color32) -> Rect {
+    let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
+    let gap = (font.size * 0.38).clamp(4.0, 6.0);
+    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, color);
+    let size = vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0));
+    let rect = align.anchor_size(pos, size);
+    let dot = pos2(rect.left() + dot_r, rect.center().y);
+    ui.painter().circle_filled(dot, dot_r, theme::RED);
+    ui.painter().galley(pos2(rect.left() + dot_r * 2.0 + gap, rect.center().y - g.size().y / 2.0), g, color);
+    rect
+}
+
 /// The round 20 px tick box centered on `c`: the accent with a tick when on, an outline when
 /// off. `id` keys its animation; `hover` and `press` are its row's or label's.
 fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) {
@@ -3136,7 +3491,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, 0.0).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, None, false, labelled, None, 0.0).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }
@@ -4288,6 +4643,28 @@ mod time_tests {
         out.textures_delta.clear();
     }
 
+    /// The sidebar's bars move only while something else has the frame rate up: telling the
+    /// pacing about themselves, they'd keep it there.
+    #[test]
+    fn bars_that_move_along_dont_ask_for_the_frame_rate() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::Vec2::splat(16.0));
+        for paced in [false, true] {
+            for _ in 0..2 {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    if paced {
+                        super::equalizer(ui, rect, 0.0, true, egui::Color32::WHITE);
+                    } else {
+                        super::equalizer_along(ui, rect, 0.0, true, egui::Color32::WHITE);
+                    }
+                })
+                .textures_delta
+                .clear();
+            }
+            assert_eq!(super::equalizer_shown(&ctx), paced);
+        }
+    }
+
     #[test]
     fn a_song_row_has_room_for_hours() {
         // Every bundled font: the duration, right-aligned, stays clear of the like button.
@@ -4337,6 +4714,90 @@ mod time_tests {
         out.textures_delta.clear();
     }
 
+    /// A long title keeps all its words over a few lines, inside the width it was given
+    /// whichever way it's aligned; one that fits, or has one line only, is left to `title_at`.
+    #[test]
+    fn a_long_title_wraps_only_when_it_has_to_and_can() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(28.0);
+            let long = "Chopin: 12 Etudes, Op. 10: No. 1 in C Major";
+            let wrap = |title: &str, explicit, rows, align| super::title_wrapped(ui, title, explicit, font.clone(), 306.0, rows, align);
+            assert!(wrap("Short", false, 3, egui::Align::Min).is_none());
+            assert!(wrap(long, false, 1, egui::Align::Min).is_none());
+            for (align, from, to) in [(egui::Align::Min, 0.0, 306.0), (egui::Align::Center, -153.0, 153.0), (egui::Align::Max, -306.0, 0.0)] {
+                let g = wrap(long, false, 3, align).unwrap();
+                assert!(g.rows.len() > 1 && !super::is_elided(&g, long));
+                for r in &g.rows {
+                    assert!(r.rect().left() >= from - 1.0 && r.rect().right() <= to + 1.0, "{align:?}: {:?}", r.rect());
+                }
+            }
+            // The explicit badge has room after whichever line is last.
+            let g = wrap(long, true, 3, egui::Align::Min).unwrap();
+            let last = super::title_wrapped_at(ui, egui::Pos2::ZERO, &g, long, true, 28.0, egui::Color32::WHITE);
+            assert!(last.right() <= 307.0 && last.bottom() <= g.size().y + 1.0);
+            // Still cut, with an ellipsis, past the lines there are.
+            assert!(super::is_elided(&wrap(&long.repeat(4), false, 2, egui::Align::Min).unwrap(), long));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A long title holds still a moment, then scrolls and comes round again a gap after its
+    /// end; one that fits doesn't move.
+    #[test]
+    fn a_long_title_scrolls_after_a_pause_and_wraps_round() {
+        use super::{MARQUEE_GAP, MARQUEE_PAUSE, MARQUEE_SPEED, marquee_shift};
+        assert_eq!(marquee_shift(5.0, None, 200.0, 200.0), None);
+        assert_eq!(marquee_shift(0.0, None, 300.0, 200.0), Some((0.0, 0.0)));
+        assert_eq!(marquee_shift(MARQUEE_PAUSE, None, 300.0, 200.0), Some((0.0, 0.0)));
+        let (shift, gone) = marquee_shift(MARQUEE_PAUSE + 1.0, None, 300.0, 200.0).unwrap();
+        assert!((shift - MARQUEE_SPEED).abs() < 1e-3 && (gone - MARQUEE_SPEED).abs() < 1e-3);
+        // Past a round it starts over, and counts on in all (the start's edge stays faded).
+        let cycle = 300.0 + MARQUEE_GAP;
+        let (shift, gone) = marquee_shift(MARQUEE_PAUSE + (cycle + 10.0) / MARQUEE_SPEED, None, 300.0, 200.0).unwrap();
+        assert!((shift - 10.0).abs() < 1e-2 && gone > cycle);
+        // A theme's round takes as long as it says, however long the title is.
+        let (shift, _) = marquee_shift(MARQUEE_PAUSE + 2.5, Some(10.0), 300.0, 200.0).unwrap();
+        assert!((shift - cycle / 4.0).abs() < 1e-2);
+    }
+
+    /// The scroll starts over when the pointer leaves and comes back, or the song changes.
+    #[test]
+    fn a_title_scrolls_from_its_start_each_time_it_is_pointed_at() {
+        use super::marquee_since;
+        let (a, b) = (egui::Id::unique("a"), egui::Id::unique("b"));
+        let since = marquee_since(None, Some(a), 1.0);
+        assert_eq!(since, Some((a, 1.0)));
+        assert_eq!(marquee_since(since, Some(a), 4.0), Some((a, 1.0)));
+        assert_eq!(marquee_since(since, Some(b), 4.0), Some((b, 4.0)));
+        assert_eq!(marquee_since(since, None, 4.0), None);
+        assert_eq!(marquee_since(marquee_since(since, None, 4.0), Some(a), 6.0), Some((a, 6.0)));
+    }
+
+    /// A scrolling title takes the room the cut-short one does, badge and all, so the
+    /// buttons after it don't move when it starts or stops.
+    #[test]
+    fn a_scrolling_title_keeps_the_cut_titles_place() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(15.0);
+            let long = "Our Lawyer Made Us Change The Name Of This Song So We Wouldn't Get Sued";
+            let at = egui::pos2(10.0, 20.0);
+            for explicit in [false, true] {
+                let (cut, elided) = super::title_at_elided(ui, at, long, explicit, font.clone(), egui::Color32::WHITE, 180.0);
+                assert!(elided);
+                for secs in [0.0, 2.0, 30.0] {
+                    let r = super::title_scrolled_at(ui, at, long, explicit, font.clone(), egui::Color32::WHITE, 180.0, secs, None).unwrap();
+                    assert!((r.min - cut.min).length() < 0.01 && (r.max - cut.max).length() < 0.01, "{explicit} {secs}: {r:?} {cut:?}");
+                }
+            }
+            assert!(super::title_scrolled_at(ui, at, "Short", true, font.clone(), egui::Color32::WHITE, 180.0, 2.0, None).is_none());
+        });
+        out.textures_delta.clear();
+    }
+
     /// Up next in Arabic, too long for its room beside the window buttons, keeps its start.
     #[test]
     fn right_to_left_text_is_cut_at_its_end() {
@@ -4351,6 +4812,23 @@ mod time_tests {
         });
         out.textures_delta.clear();
     }
+}
+
+#[test]
+fn a_wrapped_card_title_leaves_the_whole_menu_inside_the_card() {
+    let ctx = egui::Context::default();
+    let cl = &crate::preset::active().app.card_look;
+    let font = theme::weighted(cl.title_weight, cl.title_px);
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("title".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"))));
+    fonts.families.insert(font.family.clone(), vec!["title".into()]);
+    ctx.set_fonts(fonts);
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let title = galley_wrapped(ui, "A Summer in the Northern Mountains", font.clone(), egui::Color32::WHITE, 180.0, 2);
+        assert_eq!(title.rows.len(), 2);
+        let menu_bottom = CARD_SUBTITLE_OFFSET + title.size().y + CARD_SUBTITLE_CENTER + CARD_MENU_SIZE / 2.0;
+        assert!(menu_bottom <= card_caption_height(ui));
+    }).textures_delta.clear();
 }
 
 #[cfg(test)]
@@ -4475,7 +4953,7 @@ mod not_interested_tests {
     /// `tokens` left by Home (`None`: another page).
     fn sent(target: Target, tokens: Option<&[(&str, &str)]>) -> Vec<(Target, String)> {
         let ctx = egui::Context::default();
-        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None, album_explicit: false };
         let tokens: Option<NotInterested> = tokens.map(|t| std::sync::Arc::new(t.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()));
         let mut acts = Vec::new();
         let mut time = 0.0;
@@ -5062,6 +5540,53 @@ mod quick_add_tests {
 }
 
 #[cfg(test)]
+mod row_cursor_tests {
+    use egui::{CursorIcon, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    use super::{double_click_tests::opts, track_row};
+    use crate::model::Track;
+
+    /// The cursor asked for in a frame with one song row that can be dragged, and played if
+    /// `plays`.
+    fn frame(ctx: &egui::Context, time: &mut f64, plays: bool, events: Vec<Event>) -> CursorIcon {
+        *time += 0.02;
+        let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))), time: Some(*time), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            super::super::row_drag::grip(ui, &mut None, egui::Id::unique("list"), 0, &track);
+            ui.add_enabled_ui(plays, |ui| track_row(ui, &track, &opts(None), &mut Vec::new()));
+        });
+        output.textures_delta.clear();
+        output.platform_output.cursor_icon
+    }
+
+    fn press(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn a_press_on_a_row_keeps_the_hand() {
+        for button in [PointerButton::Primary, PointerButton::Secondary] {
+            let (ctx, mut time, at) = (egui::Context::default(), 0.0, Pos2::new(200.0, 30.0));
+            frame(&ctx, &mut time, true, vec![Event::PointerMoved(at)]);
+            assert_eq!(frame(&ctx, &mut time, true, vec![]), CursorIcon::PointingHand, "over the row");
+            for events in [vec![press(at, button, true)], vec![], vec![press(at, button, false)], vec![]] {
+                assert_eq!(frame(&ctx, &mut time, true, events), CursorIcon::PointingHand, "{button:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_song_that_cant_play_gets_no_hand() {
+        let (ctx, mut time, at) = (egui::Context::default(), 0.0, Pos2::new(200.0, 30.0));
+        frame(&ctx, &mut time, false, vec![Event::PointerMoved(at)]);
+        for events in [vec![], vec![press(at, PointerButton::Primary, true)], vec![], vec![press(at, PointerButton::Primary, false)]] {
+            assert_ne!(frame(&ctx, &mut time, false, events), CursorIcon::PointingHand);
+        }
+    }
+}
+
+#[cfg(test)]
 mod double_click_tests {
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
@@ -5073,6 +5598,7 @@ mod double_click_tests {
     pub(super) fn opts(selected: Option<bool>) -> RowOpts {
         RowOpts {
             number: None,
+            playlist_number: None,
             show_album: false,
             plays_col: false,
             plays: None,
@@ -5083,8 +5609,10 @@ mod double_click_tests {
             time: 0.0,
             liked: false,
             added: None,
+            smart_shuffle: false,
             pick: false,
             selected,
+            focused: None,
             remove: None,
             queue_remove: None,
             album_artists: false,
@@ -5124,7 +5652,9 @@ mod double_click_tests {
             let mut output = self.ctx.run_ui(input, |ui| {
                 mid = ui.cursor().min + vec2(200.0, 24.0);
                 let selecting = sel.on(page);
-                let resp = track_row(ui, &track, &opts(selecting.then(|| sel.rows.contains(&0))), &mut Vec::new());
+                let mut o = opts(selecting.then(|| sel.rows.contains(&0)));
+                o.focused = Some(sel.is_focused(page, 0));
+                let resp = track_row(ui, &track, &o, &mut Vec::new());
                 row = Some(resp.id);
                 let click = row_click(ui, &resp, transfer, selecting, sel.active);
                 played = sel.click(page, 0, None, click);
@@ -5154,14 +5684,15 @@ mod double_click_tests {
     }
 
     #[test]
-    fn with_double_click_to_play_a_click_selects_the_row_and_a_second_one_plays_it_still_selected() {
+    fn with_double_click_to_play_a_click_highlights_without_selecting_and_a_double_click_plays() {
         let mut h = Harness::new(true);
         assert!(!h.click(Modifiers::NONE), "one click doesn't play");
-        assert!(h.sel.on(&h.page), "it selects the row, so the selection bar's actions take it");
-        assert_eq!(h.sel.rows, [0].into());
-        assert!(!h.sel.active, "not the Select button's mode");
+        assert!(!h.sel.on(&h.page), "a plain click doesn't enter bulk selection mode");
+        assert!(h.sel.rows.is_empty());
+        assert!(h.sel.is_focused(&h.page, 0), "one click highlights the row");
         assert!(h.click(Modifiers::NONE), "the second click of a double one plays");
-        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+        assert!(h.sel.rows.is_empty(), "without selecting the row");
+        assert!(!h.sel.is_focused(&h.page, 0), "double-click clears the highlight");
     }
 
     #[test]
@@ -5204,13 +5735,13 @@ mod double_click_tests {
     #[test]
     fn with_double_click_to_play_enter_plays_with_the_pointer_on_the_checkbox() {
         let mut h = Harness::new(true);
-        assert!(!h.click(Modifiers::NONE));
+        assert!(!h.click(Modifiers::COMMAND));
         assert_eq!(h.sel.rows, [0].into());
         // Past the double click's time, with the pointer resting on the checkbox.
         h.time += 1.0;
         let (row, at) = (h.row.unwrap(), h.on_box());
         h.ctx.memory_mut(|m| m.request_focus(row));
-        h.frame(vec![Event::PointerMoved(at)], false);
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE), Event::PointerMoved(at)], false);
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         assert!(h.frame(vec![enter], false), "Enter plays, not the checkbox under the pointer");
         assert_eq!(h.sel.rows, [0].into(), "and leaves the picks alone");
@@ -5280,11 +5811,12 @@ mod double_click_tests {
         let keyed = Click { clicked: true, ..Click::default() };
         let on_box = Click { on_box: true, ..mouse() };
         let on_play = Click { on_play: true, ..mouse() };
-        // Double-click to play: a click picks the row alone, a double one plays it, and
-        // clicking the cover's play icon plays on a single click when not selecting.
+        // Double-click to play: a plain click highlights the row alone (and clears any prior
+        // picks) without entering selection mode; a double one plays; clicking the cover's
+        // play icon plays on a single click when not selecting.
         assert_eq!(row_click_does(mouse(), true, false, false), RowClick { pick: only, play: false });
         assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
-        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(on_play, true, false, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(Click { double: true, ..on_play }, true, false, false), RowClick { pick: None, play: false });
         assert_eq!(row_click_does(Click { command: true, ..on_play }, true, false, false), RowClick { pick: toggle, play: false });
@@ -5296,7 +5828,7 @@ mod double_click_tests {
         assert_eq!(row_click_does(on_box, true, true, false), RowClick { pick: toggle, play: false });
         assert_eq!(row_click_does(double, true, true, true), RowClick { pick: toggle, play: false });
         // The checkbox doesn't take a double click's second click, nor Enter.
-        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(Click { on_box: true, ..keyed }, true, true, false), RowClick { pick: None, play: true });
         // Without it, as before: a click plays, or picks while picking.
         assert_eq!(row_click_does(mouse(), false, false, false), RowClick { pick: None, play: true });
@@ -5307,37 +5839,43 @@ mod double_click_tests {
     }
 
     #[test]
-    fn a_click_picked_row_anchors_shift_click_runs_and_ctrl_click_picks() {
+    fn plain_click_highlights_anchors_shift_click_and_exits_selection() {
         let page = Page::Library(LibTab::Songs);
         let mut sel = Selection::default();
         let click = |pick| RowClick { pick: Some(pick), play: false };
+        // Plain click highlights row 2 and anchors Shift-click without entering selection mode.
         sel.click(&page, 2, None, click(RowPick::Only));
+        assert!(!sel.on(&page) && sel.rows.is_empty() && sel.is_focused(&page, 2));
+        assert!(!sel.is_focused(&Page::Home, 2), "the highlight is the page's own");
+        // Shift-click selects everything from 2 to 5 and clears the single-row highlight.
         sel.click(&page, 5, None, click(RowPick::Range));
+        assert!(sel.on(&page) && !sel.is_focused(&page, 2));
         assert_eq!(sel.rows, (2..=5).collect());
         sel.click(&page, 8, None, click(RowPick::Toggle));
         assert_eq!(sel.rows, [2, 3, 4, 5, 8].into());
-        // A plain click picks the row alone again.
+        // Plain click while rows are selected clears the picks and highlights row 3 alone.
         sel.click(&page, 3, None, click(RowPick::Only));
-        assert_eq!(sel.rows, [3].into());
-        assert!(sel.on(&page) && !sel.active);
-        assert!(!sel.on(&Page::Home), "the picks are the page's own");
+        assert!(!sel.on(&page) && sel.rows.is_empty() && sel.is_focused(&page, 3));
+        // Double-click (play) clears the highlight.
+        assert!(sel.click(&page, 3, None, RowClick { pick: None, play: true }));
+        assert!(!sel.is_focused(&page, 3));
         // Esc and Done clear them.
+        sel.click(&page, 1, None, click(RowPick::Only));
         sel.clear();
-        assert!(!sel.on(&page));
+        assert!(!sel.on(&page) && !sel.is_focused(&page, 1));
     }
 
     #[test]
-    fn in_the_queue_a_click_picks_the_row_alone_and_the_pick_button_still_toggles() {
+    fn in_the_queue_plain_click_highlights_anchors_shift_click_and_exits_selection() {
         let mut q = Picked::default();
         q.click(4, RowPick::Only);
-        assert!(q.on && !q.mode);
-        assert_eq!(q.rows, [4].into());
+        assert!(!q.on && q.rows.is_empty() && q.is_focused(4));
         q.click(6, RowPick::Range);
-        assert_eq!(q.rows, [4, 5, 6].into());
+        assert!(q.on && !q.is_focused(4) && q.rows == [4, 5, 6].into());
         q.click(1, RowPick::Only);
-        assert_eq!((q.rows.clone(), q.anchor, q.cursor), ([1].into(), Some(1), Some(1)));
+        assert!(!q.on && q.rows.is_empty() && q.is_focused(1) && q.anchor == Some(1));
         q.start();
-        assert!(q.mode && q.rows.is_empty());
+        assert!(q.mode && q.rows.is_empty() && !q.is_focused(1));
         q.click(2, RowPick::Toggle);
         q.click(2, RowPick::Toggle);
         assert!(q.rows.is_empty() && q.on);

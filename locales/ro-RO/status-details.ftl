@@ -31,6 +31,7 @@ status-library-saved = S-a salvat în bibliotecă
 status-library-removed = S-a eliminat din bibliotecă
 status-speed-dial-pinned = S-a fixat în „Ascultă din nou”
 status-speed-dial-unpinned = S-a anulat fixarea în „Ascultă din nou”
+status-not-interested = Eliminat de pe pagina principală
 status-artist-hidden = { $name } este ascuns. Îl poți readuce din Setări › Conținut și evaluări.
 status-hidden-from-sidebar = S-a ascuns din bara laterală. Poți reactiva afișarea din meniul playlistului din Bibliotecă › Playlisturi.
 status-unsubscribed = Te-ai dezabonat

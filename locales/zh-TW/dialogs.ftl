@@ -4,6 +4,9 @@ dialog-clear-cache-title = 清除快取？
 dialog-cache-freed-size = 將釋放 { $size }。
 dialog-clear-history-title = 清除聆聽紀錄？
 dialog-clear-history-body = 這台電腦上記下的每次播放都會刪除，涵蓋所有帳戶。這項操作無法復原。
+dialog-clear-recognized-title = 清除已辨識歌曲？
+dialog-clear-recognized-body = 你辨識過的歌曲清單會從這台電腦中刪除。這項操作無法復原。
+dialog-clear-recognized = 清除已辨識歌曲
 dialog-cache-frees-space = 這將會釋放出一些空間。
 dialog-delete-playlist-title = 刪除播放清單？
 dialog-delete-playlist = 刪除播放清單
@@ -118,3 +121,13 @@ dialog-move-downloads-to = 新資料夾
 dialog-move-downloads = 移到 Aeri
 dialog-move-downloads-keep = 保留舊資料夾
 dialog-move-downloads-moving = 正在移動你的音樂…
+dialog-pair-phone-title = 配對手機
+dialog-pair-phone-body = 在手機上開啟「設定 › 電腦」，並輸入這組代碼。代碼有效時間為兩分鐘。
+dialog-pair-phone-left = 剩餘 { $time }
+dialog-pair-phone-out = 該代碼已過期。
+dialog-pair-phone-new = 新代碼
+dialog-pair-phone-address =
+    { $count ->
+        [one] 如果手機沒有列出這台電腦，請在那裡輸入這個位址：{ $address }
+       *[other] 如果手機沒有列出這台電腦，請在那裡輸入其中一個位址：{ $address }
+    }

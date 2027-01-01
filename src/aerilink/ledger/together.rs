@@ -95,7 +95,7 @@ impl Side {
             let value = from.here[&kind].get(&id);
             let at = if value.is_some() { from.ledger.at(kind, &id, there) } else { from.ledger.deleted(kind, &id, there) };
             let when = When::told(at.expect("it was told"), from.ahead - self.ahead, now);
-            let when = self.ledger.accepts(kind, &id, when, value.is_none(), now, 0, here).expect("it was asked for");
+            let when = self.ledger.accepts(kind, &id, when, value.is_none(), now, self.ledger.held(kind), 0, here).expect("it was asked for");
             self.take(kind, &id, value, when);
             heard = true;
         }
@@ -199,6 +199,26 @@ fn paired_again_nothing_goes_whichever_side_had_forgotten_the_other() {
         // And it stays so.
         assert!(!talk(&mut phone, &mut desk, later, later + MINUTE));
     }
+}
+
+#[test]
+fn a_phone_carries_settings_between_computers_that_never_meet() {
+    let one = |gapless, skip| Side::new(&[(Kind::Settings, &[("gapless", gapless), ("skip_silence", skip)])], 0);
+    let (mut phone, mut home, mut work) = (one("1", "0"), one("1", "0"), one("1", "0"));
+    talk(&mut phone, &mut home, START, START);
+    talk(&mut phone, &mut work, START + MINUTE, START + MINUTE);
+    // Changed at home; the phone goes to work the next day.
+    home.set(Kind::Settings, "gapless", "0", START + 2 * MINUTE);
+    talk(&mut phone, &mut home, START, START + 3 * MINUTE);
+    talk(&mut phone, &mut work, START + MINUTE, START + DAY);
+    assert_eq!(work.here, home.here);
+    // Another one there, and the first one again: both are home in the evening.
+    work.set(Kind::Settings, "skip_silence", "1", START + DAY + MINUTE);
+    work.set(Kind::Settings, "gapless", "1", START + DAY + MINUTE);
+    talk(&mut phone, &mut work, START + MINUTE, START + DAY + 2 * MINUTE);
+    talk(&mut phone, &mut home, START, START + DAY + 10 * MINUTE);
+    assert_eq!(home.here[&Kind::Settings], BTreeMap::from([("gapless".to_owned(), "1".to_owned()), ("skip_silence".to_owned(), "1".to_owned())]));
+    assert_eq!(home.here, work.here);
 }
 
 #[test]

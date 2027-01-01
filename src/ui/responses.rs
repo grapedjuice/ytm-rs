@@ -8,6 +8,7 @@ use souvlaki::MediaControlEvent;
 use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
 use crate::link::Link;
+use crate::media::ForWindow;
 use crate::model::{ShelfKind, Target, Track};
 use crate::ytm::{HomePage, Scope};
 
@@ -54,7 +55,7 @@ impl App {
                         self.play_current();
                     } else {
                         let before = self.generation;
-                        self.next();
+                        self.go_on();
                         // Nothing started (the last song, or only hidden ones after it).
                         if self.generation == before {
                             self.park_at_start();
@@ -82,20 +83,43 @@ impl App {
                 AudioEvent::Ending { .. } => {}
                 AudioEvent::PrepareNext { generation } => self.stage_next(generation),
                 AudioEvent::GaplessAdvanced { generation } => self.on_gapless_advanced(generation),
-                AudioEvent::Interrupted { generation, at, failure } if generation == self.generation => self.recover(at, failure),
+                // Once it waits for Play (`resume_at`), a seek that fails late doesn't move it.
+                AudioEvent::Interrupted { generation, at, seek, failure } if generation == self.generation && self.resume_at.is_none() => {
+                    self.recover(self.audio.status.sought_since(seek).unwrap_or(at), failure)
+                }
                 AudioEvent::Interrupted { .. } => {}
                 AudioEvent::Error(e) => self.toast(e),
             }
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
+            let ev = match ev {
+                ForWindow::Event(ev) => ev,
+                ForWindow::Paused => {
+                    // The player holds back only what it had (`App::pause`).
+                    if self.buffering {
+                        self.pause();
+                    } else {
+                        self.stop_waiting();
+                    }
+                    continue;
+                }
+                ForWindow::Resumed => {
+                    if !self.wait_again() && self.resume_at.is_some() && !self.waiting() {
+                        self.toggle();
+                    }
+                    continue;
+                }
+            };
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
-                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
-                    self.set_playing(matches!(ev, MediaControlEvent::Play));
-                }
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => self.phone_from_outside(&ev),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
-                MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
-                MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
+                MediaControlEvent::Play => {
+                    if !self.wait_again() {
+                        self.audio.send(AudioCmd::Resume);
+                    }
+                }
+                MediaControlEvent::Pause | MediaControlEvent::Stop => self.pause(),
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),
@@ -121,7 +145,10 @@ impl App {
                 // Seeks go the way the seek bar's do: to the host in a jam, to the start
                 // point of a song not loaded yet, and none without a length to keep them in.
                 ev => {
-                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
+                    if self.is_live() {
+                        continue;
+                    }
+                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).filter(|&d| d > 0).map(|d| Duration::from_secs(d as u64)));
                     if let Some(len) = len
                         && let Some(at) = crate::media::seek_target(&ev, self.audio.status.position(), len)
                     {
@@ -130,8 +157,8 @@ impl App {
                 }
             }
         }
-        for cmd in self.remote.drain() {
-            self.on_remote(cmd);
+        for (cmd, reply) in self.remote.drain() {
+            self.on_remote(cmd, reply);
         }
         self.on_phones();
         // Playing here (not at a jam host's position): where it's left is noted.
@@ -195,7 +222,7 @@ impl App {
         }
     }
 
-    fn on_remote(&mut self, cmd: Cmd) {
+    fn on_remote(&mut self, cmd: Cmd, reply: crate::remote::Reply) {
         match cmd {
             Cmd::Toggle => self.toggle(),
             Cmd::Next => self.next(),
@@ -266,6 +293,54 @@ impl App {
                     self.prefetch_next();
                 }
             }
+            Cmd::GetPlaylists => {
+                let (playlists, error) = if !self.remote_playlists_enabled {
+                    (Vec::new(), Some("playlist access is disabled"))
+                } else if !self.logged_in {
+                    (Vec::new(), Some("not signed in"))
+                } else if self.library.is_none() {
+                    (Vec::new(), Some("playlists not loaded yet"))
+                } else {
+                    let list = self
+                        .playlists_to_add_to("")
+                        .into_iter()
+                        .filter_map(|c| match c.target {
+                            Target::Playlist(id) => Some(crate::remote::PlaylistItem { id, title: c.title }),
+                            _ => None,
+                        })
+                        .collect();
+                    (list, None)
+                };
+                reply.send(crate::remote::playlists_json(&playlists, error));
+            }
+            Cmd::AddToPlaylist { playlist_id, video_id } => {
+                // (A song that only exists on a paired phone has no id.)
+                let resolved_video = video_id.or_else(|| self.playing_track().map(|t| t.id.clone()).filter(|id| !id.is_empty()));
+                let video_for_err = resolved_video.as_deref().unwrap_or("");
+                if !self.remote_playlists_enabled {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("playlist access is disabled")));
+                    return;
+                }
+                if !self.logged_in {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("not signed in")));
+                    return;
+                }
+                let Some(video_id) = resolved_video else {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, "", Some("nothing playing")));
+                    return;
+                };
+                if self.library.is_none() {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, &video_id, Some("playlists not loaded yet")));
+                    return;
+                }
+                if !self.playlists_to_add_to("").iter().any(|c| matches!(&c.target, Target::Playlist(p) if p == &playlist_id)) {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, &video_id, Some("playlist not found")));
+                    return;
+                }
+                self.backend.request(Req::RemoteAddToPlaylist { playlist_id, video_id, reply });
+            }
+            // `sync_remote` sends them while a client wants them.
+            Cmd::Lyrics(_) => {}
         }
     }
 
@@ -307,7 +382,13 @@ impl App {
                     && max_height == self.video_quality
                 {
                     let none = stream.is_none();
-                    *player = stream.map(|s| crate::video::Player::start(s, self.audio.status.clone(), self.backend.video_refresher(video_id, max_height), self.backend.visionos_hls_flag()));
+                    if let Some(s) = stream.as_ref().filter(|s| s.width > 0 && s.height > 0) {
+                        self.video_size = Some((video_id.clone(), egui::vec2(s.width as f32, s.height as f32)));
+                    }
+                    *player = stream.map(|s| {
+                        let refresh = self.backend.video_refresher(video_id, max_height, s.made_for.clone());
+                        crate::video::Player::start(s, self.audio.status.clone(), refresh, self.backend.visionos_hls_flag())
+                    });
                     if none {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;
@@ -331,6 +412,9 @@ impl App {
                     self.cover_clip.take_if(|c| c.id == video_id && c.url.is_none());
                 }
             }
+            // Asked for before Personalized search results was switched: the one asked for
+            // since then is the one to show (`set_personal_search`).
+            Resp::Search(r) if other_order(r.personal, self.logged_in.then_some(self.personal_search)) => {}
             Resp::Search(r) => {
                 if self.smoke.as_ref() == Some(&r.query) {
                     self.smoke = None;
@@ -340,7 +424,12 @@ impl App {
                     }
                 }
                 self.search = Some(r);
-                self.loading = false;
+                // The Library or Uploads tab shown may still wait for its own answer.
+                let tab_waits = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere
+                    && super::pages::shown_results(&self.search, &self.scoped, q, self.scope_for(q)).is_none());
+                if !tab_waits {
+                    self.loading = false;
+                }
             }
             // Kept while its search is the page shown.
             Resp::SearchIn(r) if self.page == Page::Search(r.query.clone()) => {
@@ -512,6 +601,13 @@ impl App {
                     self.loading = false;
                 }
             }
+            Resp::KeptSongs(t) => {
+                // The picked rows are by place: not other songs' now.
+                if self.selection.page == Some(Page::Library(LibTab::Cached)) && self.cached.as_ref() != Some(&t) {
+                    self.selection.clear();
+                }
+                self.cached = Some(t);
+            }
             Resp::PlaylistExported { title, path } => {
                 log::info!("exported to {}", path.display());
                 let msg = crate::tr!("status-playlist-exported", title = title.as_str());
@@ -576,6 +672,7 @@ impl App {
                     );
                     self.lyrics = Some((video_id, lyrics));
                     self.lyrics_custom = custom;
+                    self.remote_lyrics = Default::default();
                 }
             }
             Resp::ManualLyricsSearch { video_id, generation, results } => {
@@ -595,6 +692,8 @@ impl App {
                 if self.playing_id() == Some(video_id.as_str()) {
                     self.lyrics = Some((video_id, lyrics));
                     self.lyrics_custom = true;
+                    // The old ones may have gone out under this edit while it was being saved.
+                    self.remote_lyrics = Default::default();
                     self.lyrics_extras = None;
                     // The picked lyrics may share a source key with what was shown before,
                     // so the ask has to be forgotten for them to be asked for again, and an
@@ -656,11 +755,11 @@ impl App {
                 }
                 Err(e) => log::debug!("waveform {video_id}: {e}"),
             },
-            Resp::LyricsExtras { video_id, source, target, extras, generation } => {
+            Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation } => {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
-                    self.lyrics_extras = Some((video_id, source, target, extras));
+                    self.lyrics_extras = Some(super::LyricsExtras { video_id, source, asked_target, target, extras, generation });
                 }
             }
             Resp::Art { key, art } => {
@@ -687,11 +786,11 @@ impl App {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
                         tracks.retain(|t| !self.hiding.hides(t));
-                        self.queue.mix_in(tracks);
+                        self.queue.mix_in_every(tracks, self.smart_shuffle_every as usize);
                     }
                 }
             }
-            Resp::Radio { seed, mut tracks, chips, mix, smart: false, ask } => {
+            Resp::Radio { seed, mut tracks, chips, mix, related, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;
@@ -708,6 +807,18 @@ impl App {
                     return;
                 }
                 tracks.retain(|t| !self.hiding.hides(t));
+                // One at a time, a radio's too when it stands in for them: the next song
+                // has related songs of its own.
+                if self.autoplay_related && self.radio_top_up == Some(ask) {
+                    tracks = self.queue.pick_related(tracks).into_iter().collect();
+                    // All of them queued or hidden: its radio.
+                    if related && tracks.is_empty() {
+                        if let Some(t) = self.queue.entries.iter().find(|e| e.track.id == seed).map(|e| e.track.clone()) {
+                            self.ask_top_up(t, false);
+                        }
+                        return;
+                    }
+                }
                 if picked {
                     // Its answer's own chips have All selected, whichever it was.
                     self.queue.take_mix(mix.as_deref(), &seed, &tracks);
@@ -755,6 +866,7 @@ impl App {
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
                         app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
+                        app.played_radio = None;
                         app.play_list(tracks, i);
                     }),
                     Ok(LinkTo::Search(q)) => {
@@ -774,6 +886,7 @@ impl App {
                     self.played_title = Some((target.clone(), title));
                     self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
+                    self.played_radio = None;
                     if shuffled {
                         self.play_shuffled(tracks, None);
                     } else {
@@ -886,7 +999,7 @@ impl App {
             Resp::PlaylistCreated { id, title, songs } => {
                 // In the sidebar and Add to playlist at once: the library asked for below
                 // can come back without it.
-                let card = crate::model::Card { title, subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.clone()), round: false, links: Vec::new(), album: None };
+                let card = crate::model::Card { title, subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.clone()), round: false, links: Vec::new(), album: None, album_explicit: false };
                 self.made_playlists.push((card, std::time::Instant::now()));
                 let mut made = std::mem::take(&mut self.made_playlists);
                 if let Some(cards) = self.playlist_cards() {
@@ -960,6 +1073,27 @@ impl App {
                     self.quick_added(add);
                 }
             }
+            Resp::RemoteAddResult { playlist_id, video_id, status, error, reply } => {
+                reply.send(crate::remote::playlist_result_json(status, &playlist_id, &video_id, error.as_deref()));
+                if status == crate::remote::PlaylistStatus::Success {
+                    if let Some(track) = self
+                        .playing_track()
+                        .filter(|t| t.id == video_id)
+                        .or_else(|| self.queue.entries.iter().find(|e| e.track.id == video_id).map(|e| &e.track))
+                        .cloned()
+                    {
+                        self.lists.added(&playlist_id, std::slice::from_ref(&track));
+                        self.sync_card_count(&playlist_id);
+                        if self.kept_asking.contains(&playlist_id) && !self.kept_pending.contains_key(&playlist_id) {
+                            self.kept_followup.entry(playlist_id.clone()).or_default().push(track);
+                        } else {
+                            self.download_kept(&playlist_id, std::slice::from_ref(&track));
+                        }
+                    }
+                    self.lists.edits.confirm_add(&playlist_id, std::slice::from_ref(&video_id));
+                    self.on_playlist_changed(playlist_id, PlaylistChange::Added, false);
+                }
+            }
             Resp::AlreadyInPlaylist { id, tracks, done } => {
                 let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
                 let from_done = done && self.done_adds.answered(&id, &video_ids);
@@ -1022,6 +1156,13 @@ impl App {
                     && track.id == video_id
                 {
                     *uploaded = day;
+                }
+            }
+            Resp::SongPlays { video_id, plays } => {
+                if let Some(Dialog::SongInfo { track, plays: slot, .. }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *slot = plays;
                 }
             }
             Resp::Collaboration(c) => {
@@ -1226,6 +1367,7 @@ impl App {
             };
             self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
             self.selection.anchor = self.selection.anchor.and_then(shift);
+            self.selection.focused = self.selection.focused.and_then(shift);
         }
     }
 
@@ -1256,6 +1398,7 @@ impl App {
             let picked: HashSet<&str> = self.selection.rows.iter().filter_map(|&i| id(i)).collect();
             self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
             self.selection.anchor = self.selection.anchor.and_then(id).and_then(at);
+            self.selection.focused = self.selection.focused.and_then(id).and_then(at);
         }
         self.downloads = Some(new);
     }
@@ -1410,17 +1553,17 @@ impl App {
             }
             let upload = self.current().is_some_and(crate::ytm::is_upload);
             let reason = failure_reason(&msg, upload, without_premium && self.logged_in);
-            if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+            let (then, streak) = after_failure(has_next && !self.jam.guest(), self.radio_pending.is_some(), self.skip_streak);
+            self.skip_streak = streak;
+            if then == AfterFailure::Skip {
                 // Don't stall the queue on one unplayable song.
-                self.skip_streak += 1;
                 self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
                 self.next();
             } else {
-                self.skip_streak = 0;
                 // The last song: radio's next songs, when they come, go on from it.
-                self.ended = !has_next;
+                self.ended = !has_next && then == AfterFailure::Wait;
                 // A guest's song is the room's to start again (`jam::sync`).
-                if self.ended && !self.jam.guest() {
+                if !has_next && !self.jam.guest() {
                     self.park_at_start();
                     // Or the next page's, of a list still coming in.
                     self.queue.wait_for_more();
@@ -1489,12 +1632,19 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.queue_list = None;
+        self.played_search = None;
+        self.played_radio = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
+        // Signed out on that tab, its answer is dropped and the search itself shows: if it's
+        // here, nothing is waited for.
+        if !scoped && matches!(&self.page, Page::Search(q) if self.search.as_ref().is_some_and(|s| &s.query == q)) {
+            self.loading = false;
+        }
         if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
             self.refresh();
         }
@@ -1554,6 +1704,12 @@ impl App {
     }
 }
 
+/// Whether a search was `asked` for in another order than the one picked `now` (`true`: the
+/// account's own). `None`, signed out: there's none to pick, so it's never another.
+fn other_order(asked: Option<bool>, now: Option<bool>) -> bool {
+    asked.zip(now).is_some_and(|(asked, now)| asked != now)
+}
+
 /// Which waits a failed request ends: the page shown's, and Home's. `load` is the page
 /// load it was asked for, `page` the page shown's load, `home` the last Home request's;
 /// that one is the page's too while Home is shown. One asked for without a load (a page
@@ -1562,6 +1718,23 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
     let Some(load) = load else { return (true, true) };
     let home = load == home;
     (load == page || (home && on_home), home)
+}
+
+#[cfg(test)]
+mod other_order_tests {
+    use super::other_order;
+
+    #[test]
+    fn only_a_search_in_the_order_switched_from_is_dropped() {
+        for on in [true, false] {
+            assert!(other_order(Some(!on), Some(on)));
+            assert!(!other_order(Some(on), Some(on)));
+            // Sent signed out (the Spotify import's), or signed out since.
+            assert!(!other_order(None, Some(on)));
+            assert!(!other_order(Some(on), None));
+        }
+        assert!(!other_order(None, None));
+    }
 }
 
 #[cfg(test)]
@@ -1586,6 +1759,48 @@ mod ends_waits_tests {
 
 /// Unplayable songs skipped in a row before playback stops.
 const MAX_SKIPS: u32 = 3;
+
+#[derive(Debug, PartialEq)]
+enum AfterFailure {
+    Skip,
+    /// For more songs, to go on with them.
+    Wait,
+    Stop,
+}
+
+/// What follows a song that couldn't play, and the songs failed in a row by then. `coming`:
+/// autoplay's songs are on their way, and count on from here: each may fail as fast.
+fn after_failure(has_next: bool, coming: bool, streak: u32) -> (AfterFailure, u32) {
+    match (has_next, coming) {
+        (true, _) | (_, true) if streak >= MAX_SKIPS => (AfterFailure::Stop, 0),
+        (true, _) => (AfterFailure::Skip, streak + 1),
+        (false, true) => (AfterFailure::Wait, streak + 1),
+        (false, false) => (AfterFailure::Wait, 0),
+    }
+}
+
+#[cfg(test)]
+mod after_failure_tests {
+    use super::{AfterFailure, MAX_SKIPS, after_failure};
+
+    #[test]
+    fn songs_that_fail_stop_at_the_limit_even_when_each_is_the_last_until_the_next_comes() {
+        for (has_next, coming) in [(true, false), (false, true)] {
+            let mut streak = 0;
+            for _ in 0..MAX_SKIPS {
+                let after = after_failure(has_next, coming, streak);
+                assert_eq!(after, (if has_next { AfterFailure::Skip } else { AfterFailure::Wait }, streak + 1));
+                streak = after.1;
+            }
+            assert_eq!(after_failure(has_next, coming, streak), (AfterFailure::Stop, 0));
+        }
+        // A mix of both counts as one row.
+        assert_eq!(after_failure(false, true, MAX_SKIPS - 1), (AfterFailure::Wait, MAX_SKIPS));
+        assert_eq!(after_failure(true, false, MAX_SKIPS), (AfterFailure::Stop, 0));
+        // The last song with nothing on its way ends the row.
+        assert_eq!(after_failure(false, false, MAX_SKIPS), (AfterFailure::Wait, 0));
+    }
+}
 
 /// What a finished download of many songs did. A selection has an empty title.
 fn download_summary(r: &crate::backend::DownloadRun, title: &str) -> String {

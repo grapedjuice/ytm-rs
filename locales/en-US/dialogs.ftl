@@ -4,6 +4,9 @@ dialog-clear-cache-title = Clear cache?
 dialog-cache-freed-size = This frees up { $size }.
 dialog-clear-history-title = Clear listening history?
 dialog-clear-history-body = Every play noted on this computer is deleted, for every account. This can't be undone.
+dialog-clear-recognized-title = Clear recognized songs?
+dialog-clear-recognized-body = The list of songs you recognized is deleted from this computer. This can't be undone.
+dialog-clear-recognized = Clear recognized songs
 dialog-cache-frees-space = This frees up space.
 dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
@@ -136,3 +139,5 @@ dialog-pair-phone-address =
         [one] If your phone doesn't list this computer, type this address there: { $address }
        *[other] If your phone doesn't list this computer, type one of these addresses there: { $address }
     }
+# Below that, on Linux. { $port } is a number, such as 26541.
+dialog-pair-phone-firewall = If your phone can't connect, this computer's firewall may be blocking it. Allow TCP port { $port } from your network.

@@ -8,29 +8,117 @@ use std::time::{Duration, Instant};
 use super::theme_updates::{Updates, may_ask_unasked};
 use super::{App, Dialog};
 use crate::preset::{self, InstallError};
-use crate::themes_site::{self, Card, FetchError, Version};
+use crate::themes_site::{self, Card, FetchError, Page, Sort, Version};
 
-/// The list in Settings is asked for again after this long, while it's on show; sooner
+/// A list in Settings is asked for again after this long, while it's on show; sooner
 /// when the last answer was none.
-const TOP_FOR: Duration = Duration::from_secs(10 * 60);
-const TOP_RETRY: Duration = Duration::from_secs(60);
-/// The list as last heard, kept for the next run. A larger file isn't one.
-const TOP_FILE: &str = "theme-gallery.json";
-const TOP_FILE_MAX: u64 = 256 * 1024;
+const LIST_FOR: Duration = Duration::from_secs(10 * 60);
+const LIST_RETRY: Duration = Duration::from_secs(60);
+/// A larger file isn't a list kept from the last run (`list_file`).
+const LIST_FILE_MAX: u64 = 256 * 1024;
+/// In milliseconds, as the site's dates are.
+const DAY: u64 = 24 * 60 * 60 * 1000;
 
-/// How long until the list is asked for again: `asked` is how long ago it last was (never,
+/// How long until a list is asked for again: `asked` is how long ago it last was (never,
 /// if `None`) and `failed` whether that got no answer. Zero when it's due.
-fn top_due_in(asked: Option<Duration>, failed: bool) -> Duration {
-    let every = if failed { TOP_RETRY } else { TOP_FOR };
+fn due_in(asked: Option<Duration>, failed: bool) -> Duration {
+    let every = if failed { LIST_RETRY } else { LIST_FOR };
     asked.map_or(Duration::ZERO, |ago| every.saturating_sub(ago))
+}
+
+/// One of the site's lists, as it's known here.
+#[derive(Default)]
+struct List {
+    /// As last heard, in this run or (`read`) before it.
+    cards: Vec<Card>,
+    read: bool,
+    /// When its first page was asked for, whether the answer is still to come, and whether
+    /// the last one was none.
+    asked: Option<Instant>,
+    loading: bool,
+    failed: bool,
+    /// How many of its pages are in `cards`, whether the site has another, and whether that
+    /// one was asked for.
+    pages: usize,
+    more: bool,
+    more_loading: bool,
+    /// The pass it was last on show in.
+    shown: u64,
+}
+
+impl List {
+    /// The answer about a page of it, `None` for none. Whether its themes changed.
+    /// The first page again, with more of them here, goes before what the others brought:
+    /// nothing the listener loaded is lost, and a theme on two of them is listed once.
+    fn heard(&mut self, page: usize, answer: Option<Page>) -> bool {
+        if page == 0 {
+            (self.loading, self.failed) = (false, answer.is_none());
+        } else {
+            self.more_loading = false;
+        }
+        let Some(got) = answer else { return false };
+        self.read = true;
+        let before = std::mem::take(&mut self.cards);
+        let (first, rest) = match page {
+            0 if self.pages > 1 => (got.cards, before.as_slice()),
+            0 => (got.cards, &[][..]),
+            _ => (before.clone(), got.cards.as_slice()),
+        };
+        self.cards = first;
+        for card in rest {
+            if !self.cards.iter().any(|c| c.slug == card.slug) {
+                self.cards.push(card.clone());
+            }
+        }
+        // Whether there's another is for the last page here to say.
+        if page + 1 >= self.pages {
+            (self.pages, self.more) = (page + 1, got.more);
+        }
+        self.cards != before
+    }
+
+    /// It's on show in this `pass`. Whether its first page may be asked for again: not while
+    /// it stays there with more pages loaded, as new themes at its top would move the ones
+    /// being looked at.
+    fn on_show(&mut self, pass: u64) -> bool {
+        let stays = std::mem::replace(&mut self.shown, pass) + 1 >= pass;
+        !stays || self.pages <= 1
+    }
+}
+
+/// When a theme came out, unless the site has it further ahead than a clock set wrong
+/// explains.
+fn out_since(card: &Card, now: u64) -> Option<u64> {
+    card.published.filter(|at| *at <= now + DAY)
+}
+
+/// How many of `cards` came out after the newest one `seen`, or in the last week if none was
+/// yet, but for the ones installed.
+fn count_unseen(cards: &[Card], seen: Option<u64>, now: u64) -> usize {
+    let since = seen.unwrap_or(now.saturating_sub(7 * DAY));
+    cards.iter().filter(|c| out_since(c, now).is_some_and(|at| at > since) && !preset::is_installed(&c.slug)).count()
+}
+
+/// How long ago a theme came out, counted in days by the calendar here, `offset` minutes
+/// ahead of UTC. A date still to come is today.
+pub(super) fn age(published: u64, now: u64, offset: i32) -> String {
+    let day = |at: u64| at.saturating_add_signed(i64::from(offset) * 60_000) / DAY;
+    match day(now).saturating_sub(day(published)) {
+        0 => crate::tr!("themes-age-today").to_owned(),
+        1 => crate::tr!("themes-age-yesterday").to_owned(),
+        days @ 2..7 => crate::tr!("themes-age-days", count = days),
+        days @ 7..30 => crate::tr!("themes-age-weeks", count = days / 7),
+        days @ 30..365 => crate::tr!("themes-age-months", count = days / 30),
+        days => crate::tr!("themes-age-years", count = days / 365),
+    }
 }
 
 /// What came back from a thread or the backend.
 pub(super) enum Event {
     /// A theme's file from the site. `show`: it came by a link, so Settings opens on it.
     Downloaded { slug: String, file: Result<String, FetchError>, show: bool },
-    /// The most downloaded themes.
-    Top(Result<Vec<Card>, FetchError>),
+    /// A page of one of the site's lists.
+    Listed { sort: Sort, page: usize, answer: Result<Page, FetchError> },
     /// A theme file picked in Settings.
     Picked(Result<String, Failure>),
     /// The version of every theme on the site.
@@ -48,14 +136,11 @@ pub(super) struct Themes {
     rx: crossbeam_channel::Receiver<Event>,
     /// Being downloaded: asked for again meanwhile, a theme isn't fetched twice.
     installing: HashSet<String>,
-    /// The most downloaded themes, as last heard, in this run or (`top_read`) before it, when
-    /// they were asked for, whether the answer is still to come, and whether the last one
-    /// was none.
-    top: Vec<Card>,
-    top_read: bool,
-    top_asked: Option<Instant>,
-    top_loading: bool,
-    top_failed: bool,
+    /// The site's lists, by `Sort`, and the one picked in Settings.
+    lists: [List; 2],
+    pub(super) tab: Sort,
+    /// When the newest theme seen in the list of new ones came out, if any was.
+    pub(super) new_seen: Option<u64>,
     /// Each installed theme's picture on the site, read once from beside its file.
     images: HashMap<String, Option<String>>,
     /// The themes whose picture was asked for on its own in this run, whatever the answer.
@@ -66,8 +151,8 @@ pub(super) struct Themes {
 }
 
 impl Themes {
-    pub(super) fn new(updates: Updates) -> Self {
-        Self { updates, ..Self::default() }
+    pub(super) fn new(updates: Updates, new_seen: Option<u64>) -> Self {
+        Self { updates, new_seen, ..Self::default() }
     }
 
     /// A link to the theme `slug` came, with `showing` open: the newest is the one asked
@@ -106,7 +191,7 @@ impl Themes {
 impl Default for Themes {
     fn default() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
-        Self { tx, rx, installing: HashSet::new(), top: Vec::new(), top_read: false, top_asked: None, top_loading: false, top_failed: false, images: HashMap::new(), pictures_asked: HashSet::new(), link: None, updates: Updates::default() }
+        Self { tx, rx, installing: HashSet::new(), lists: Default::default(), tab: Sort::default(), new_seen: None, images: HashMap::new(), pictures_asked: HashSet::new(), link: None, updates: Updates::default() }
     }
 }
 
@@ -212,17 +297,25 @@ fn note_image(dir: &Path, id: &str, image: &str) {
     }
 }
 
+/// Where the first page of a list is kept for the next run.
+fn list_file(dir: &Path, sort: Sort) -> PathBuf {
+    dir.join(match sort {
+        Sort::Popular => "theme-gallery.json",
+        Sort::New => "theme-gallery-new.json",
+    })
+}
+
 /// The list as it was kept in `dir`, checked as the site's own answer is.
-fn kept_top(dir: &Path) -> Vec<Card> {
-    let file = dir.join(TOP_FILE);
-    if std::fs::metadata(&file).map_or(true, |m| m.len() > TOP_FILE_MAX) {
+fn kept_list(dir: &Path, sort: Sort) -> Vec<Card> {
+    let file = list_file(dir, sort);
+    if std::fs::metadata(&file).map_or(true, |m| m.len() > LIST_FILE_MAX) {
         return Vec::new();
     }
     std::fs::read_to_string(file).map(|text| themes_site::cards(&text)).unwrap_or_default()
 }
 
-fn keep_top(dir: &Path, cards: &[Card]) {
-    if let Err(e) = crate::cache::write_atomic(&dir.join(TOP_FILE), themes_site::cards_json(cards).as_bytes()) {
+fn keep_list(dir: &Path, sort: Sort, cards: &[Card]) {
+    if let Err(e) = crate::cache::write_atomic(&list_file(dir, sort), themes_site::cards_json(cards).as_bytes()) {
         log::warn!("themes: the list wasn't kept: {e}");
     }
 }
@@ -364,9 +457,9 @@ impl App {
         match preset::install(&dir, json) {
             Ok(p) => {
                 log::info!("themes: installed {}", p.id);
-                // Its picture: from the list at once, or asked for if it's a theme from the site
-                // that the list doesn't have. One noted before stays until there's an answer.
-                if let Some(image) = self.themes.top.iter().find(|c| c.slug == p.id).and_then(|c| c.image.clone()) {
+                // Its picture: from a list at once, or asked for if it's a theme from the site
+                // that no list has. One noted before stays until there's an answer.
+                if let Some(image) = self.themes.lists.iter().flat_map(|l| &l.cards).find(|c| c.slug == p.id).and_then(|c| c.image.clone()) {
                     note_image(&dir, &p.id, &image);
                 } else if slug.is_some() || themes_site::version_of(&p.source, &p.id).is_some() {
                     self.ask_picture(&p.id);
@@ -410,25 +503,28 @@ impl App {
                         }
                     }
                 }
-                Event::Top(top) => {
-                    self.themes.top_loading = false;
-                    self.themes.top_failed = top.is_err();
-                    match top {
-                        Ok(cards) => {
-                            // The pictures of the installed ones among them, which may be newer.
+                Event::Listed { sort, page, answer } => {
+                    match &answer {
+                        // The pictures of the installed ones among them, which may be newer.
+                        Ok(got) => {
                             let dir = self.themes_dir();
-                            for (c, image) in cards.iter().filter_map(|c| Some((c, c.image.as_deref()?))) {
+                            for (c, image) in got.cards.iter().filter_map(|c| Some((c, c.image.as_deref()?))) {
                                 self.themes.note_picture(&dir, &c.slug, image);
-                            }
-                            self.themes.top_read = true;
-                            if self.themes.top != cards {
-                                let (dir, kept) = (self.backend.data_dir().to_owned(), cards.clone());
-                                std::thread::spawn(move || keep_top(&dir, &kept));
-                                self.themes.top = cards;
                             }
                         }
                         // What was listed before stays; with nothing, that's said.
-                        Err(e) => log::warn!("themes: no list: {e:?}"),
+                        Err(e) => {
+                            log::warn!("themes: no list: {e:?}");
+                            if page > 0 {
+                                self.toast(Failure::from(*e).say());
+                            }
+                        }
+                    }
+                    let first = answer.as_ref().ok().filter(|_| page == 0).map(|got| got.cards.clone());
+                    let changed = self.themes.lists[sort as usize].heard(page, answer.ok());
+                    if let Some(cards) = first.filter(|_| changed) {
+                        let dir = self.backend.data_dir().to_owned();
+                        std::thread::spawn(move || keep_list(&dir, sort, &cards));
                     }
                 }
                 Event::Picked(Ok(json)) => {
@@ -446,43 +542,90 @@ impl App {
         }
     }
 
-    /// The most downloaded themes, for Settings › Themes while it's on show: asked for the
-    /// first time it is, and again every so often, sooner after no answer.
-    /// Until there's an answer it's the list the last run kept.
-    pub(super) fn top_themes(&mut self, ctx: &egui::Context) -> Vec<Card> {
-        let due_in = |t: &Themes| top_due_in(t.top_asked.map(|at| at.elapsed()), t.top_failed);
-        if due_in(&self.themes).is_zero() && !self.themes.top_loading {
-            self.themes.top_loading = true;
-            self.themes.top_asked = Some(Instant::now());
-            let (tx, backend) = (self.themes.tx.clone(), self.backend.clone());
-            self.backend.spawn(async move {
-                let _ = tx.send(Event::Top(themes_site::top().await));
-                backend.wake();
-            });
+    /// The themes of the list picked in Settings › Themes, while that's on show. Until there's
+    /// an answer it's the list the last run kept. The new ones count as seen once they're
+    /// shown; from the other list they're asked about too, for how many there are.
+    pub(super) fn site_themes(&mut self, ctx: &egui::Context) -> Vec<Card> {
+        let tab = self.themes.tab;
+        if self.themes.lists[tab as usize].on_show(ctx.cumulative_pass_nr()) {
+            self.ask_list(ctx, tab);
         }
-        // Left open and idle, it still asks again when that's due.
-        if !self.themes.top_loading {
-            ctx.request_repaint_after(due_in(&self.themes) + Duration::from_secs(1));
+        if tab != Sort::New {
+            self.ask_list(ctx, Sort::New);
         }
-        self.top_themes_known()
+        let cards = self.site_themes_known(tab);
+        if tab == Sort::New {
+            let now = crate::unix_ms();
+            self.themes.new_seen = cards.iter().filter_map(|c| out_since(c, now)).max().max(self.themes.new_seen);
+        }
+        cards
     }
 
-    /// The most downloaded themes as last heard, without asking.
-    pub(super) fn top_themes_known(&mut self) -> Vec<Card> {
-        if !std::mem::replace(&mut self.themes.top_read, true) {
-            self.themes.top = kept_top(self.backend.data_dir());
+    /// Asks for the first page of a list the first time it's wanted, and again every so
+    /// often, sooner after no answer.
+    fn ask_list(&mut self, ctx: &egui::Context, sort: Sort) {
+        let list = &mut self.themes.lists[sort as usize];
+        if list.loading {
+            return;
         }
-        self.themes.top.clone()
+        let due = due_in(list.asked.map(|at| at.elapsed()), list.failed);
+        if due.is_zero() {
+            (list.loading, list.asked) = (true, Some(Instant::now()));
+            self.ask_page(sort, 0);
+        } else {
+            // Left open and idle, it still asks again when that's due.
+            ctx.request_repaint_after(due + Duration::from_secs(1));
+        }
     }
 
-    /// Whether an answer about the list may still come, rather than having been none.
-    pub(super) fn top_themes_coming(&self) -> bool {
-        self.themes.top_loading || !self.themes.top_failed
+    fn ask_page(&self, sort: Sort, page: usize) {
+        let (tx, backend) = (self.themes.tx.clone(), self.backend.clone());
+        self.backend.spawn(async move {
+            let _ = tx.send(Event::Listed { sort, page, answer: themes_site::list(sort, page).await });
+            backend.wake();
+        });
     }
 
-    /// Asks for the list again now.
-    pub(super) fn retry_top_themes(&mut self) {
-        self.themes.top_asked = None;
+    /// The themes of a list as last heard, without asking.
+    pub(super) fn site_themes_known(&mut self, sort: Sort) -> Vec<Card> {
+        let list = &mut self.themes.lists[sort as usize];
+        if !std::mem::replace(&mut list.read, true) {
+            list.cards = kept_list(self.backend.data_dir(), sort);
+        }
+        list.cards.clone()
+    }
+
+    /// How many new themes the listener hasn't seen yet.
+    pub(super) fn new_themes_count(&mut self) -> usize {
+        count_unseen(&self.site_themes_known(Sort::New), self.themes.new_seen, crate::unix_ms())
+    }
+
+    /// Whether an answer about the list picked may still come, rather than having been none.
+    pub(super) fn site_themes_coming(&self) -> bool {
+        let list = &self.themes.lists[self.themes.tab as usize];
+        list.loading || !list.failed
+    }
+
+    /// Asks for the list picked again now.
+    pub(super) fn retry_site_themes(&mut self) {
+        self.themes.lists[self.themes.tab as usize].asked = None;
+    }
+
+    /// Whether the list picked goes on past what's here, and if so whether the rest is being
+    /// asked for.
+    pub(super) fn more_site_themes(&self) -> Option<bool> {
+        let list = &self.themes.lists[self.themes.tab as usize];
+        list.more.then_some(list.more_loading)
+    }
+
+    /// Asks for the next page of the list picked.
+    pub(super) fn load_more_site_themes(&mut self) {
+        let sort = self.themes.tab;
+        let list = &mut self.themes.lists[sort as usize];
+        if list.more && !std::mem::replace(&mut list.more_loading, true) {
+            let page = list.pages;
+            self.ask_page(sort, page);
+        }
     }
 
     /// The address of an installed theme's picture, if one was noted for it. For a theme from
@@ -587,42 +730,151 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_asked_for_again_sooner_after_no_answer() {
+    fn a_list_is_asked_for_again_sooner_after_no_answer() {
         let secs = Duration::from_secs;
         // Never asked: now.
-        assert_eq!(top_due_in(None, false), Duration::ZERO);
-        assert_eq!(top_due_in(None, true), Duration::ZERO);
+        assert_eq!(due_in(None, false), Duration::ZERO);
+        assert_eq!(due_in(None, true), Duration::ZERO);
         // Answered: ten minutes on.
-        assert_eq!(top_due_in(Some(secs(0)), false), TOP_FOR);
-        assert_eq!(top_due_in(Some(secs(90)), false), secs(510));
-        assert_eq!(top_due_in(Some(secs(600)), false), Duration::ZERO);
+        assert_eq!(due_in(Some(secs(0)), false), LIST_FOR);
+        assert_eq!(due_in(Some(secs(90)), false), secs(510));
+        assert_eq!(due_in(Some(secs(600)), false), Duration::ZERO);
         // No answer: a minute on, not ten, and not at once.
-        assert_eq!(top_due_in(Some(secs(0)), true), TOP_RETRY);
-        assert_eq!(top_due_in(Some(secs(20)), true), secs(40));
-        assert_eq!(top_due_in(Some(secs(90)), true), Duration::ZERO);
+        assert_eq!(due_in(Some(secs(0)), true), LIST_RETRY);
+        assert_eq!(due_in(Some(secs(20)), true), secs(40));
+        assert_eq!(due_in(Some(secs(90)), true), Duration::ZERO);
     }
 
     #[test]
-    fn the_list_is_kept_for_the_next_run() {
+    fn a_list_is_kept_for_the_next_run() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-theme-list-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(kept_top(&dir).is_empty());
-        let card = Card { slug: "midnight-drive".into(), name: "Midnight Drive".into(), owner: "Some One".into(), image: Some("/media/0123456789abcdef0123456789abcdef.webp".into()), downloads: 12 };
-        keep_top(&dir, std::slice::from_ref(&card));
-        assert_eq!(kept_top(&dir), [card]);
+        assert!(kept_list(&dir, Sort::Popular).is_empty());
+        let card = Card { slug: "midnight-drive".into(), name: "Midnight Drive".into(), owner: "Some One".into(), image: Some("/media/0123456789abcdef0123456789abcdef.webp".into()), downloads: 12, published: Some(1_798_515_650_948) };
+        keep_list(&dir, Sort::Popular, std::slice::from_ref(&card));
+        assert_eq!(kept_list(&dir, Sort::Popular), std::slice::from_ref(&card));
+        // Each list in its own file.
+        assert!(kept_list(&dir, Sort::New).is_empty());
+        let newer = Card { slug: "newer".into(), ..card.clone() };
+        keep_list(&dir, Sort::New, std::slice::from_ref(&newer));
+        assert_eq!((kept_list(&dir, Sort::Popular), kept_list(&dir, Sort::New)), (vec![card.clone()], vec![newer]));
+        // One kept before the dates were.
+        let file = list_file(&dir, Sort::Popular);
+        std::fs::write(&file, r#"{ "items": [{ "slug": "midnight-drive", "name": "Midnight Drive", "owner": { "name": "Some One" }, "image": "/media/0123456789abcdef0123456789abcdef.webp", "downloads": 12 }] }"#).unwrap();
+        assert_eq!(kept_list(&dir, Sort::Popular), [Card { published: None, ..card }]);
         // Damaged, another version's, too large, or with a picture from elsewhere.
-        let file = dir.join(TOP_FILE);
         for bad in ["", "{ \"items\": [{ \"slug\"", "[1, 2]", "{}", "\u{0}\u{0}"] {
             std::fs::write(&file, bad).unwrap();
-            assert!(kept_top(&dir).is_empty(), "{bad}");
+            assert!(kept_list(&dir, Sort::Popular).is_empty(), "{bad}");
         }
         std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
-        assert!(kept_top(&dir).is_empty());
+        assert!(kept_list(&dir, Sort::Popular).is_empty());
         std::fs::write(&file, r#"{ "items": [{ "slug": "midnight-drive", "image": "https://evil.example/x.png" }, { "slug": "../x" }] }"#).unwrap();
-        assert_eq!(kept_top(&dir).iter().map(|c| (c.slug.as_str(), c.image.is_none())).collect::<Vec<_>>(), [("midnight-drive", true)]);
-        std::fs::write(&file, format!(r#"{{ "items": [{{ "slug": "midnight-drive" }}], "x": "{}" }}"#, "a".repeat(TOP_FILE_MAX as usize))).unwrap();
-        assert!(kept_top(&dir).is_empty());
+        assert_eq!(kept_list(&dir, Sort::Popular).iter().map(|c| (c.slug.as_str(), c.image.is_none())).collect::<Vec<_>>(), [("midnight-drive", true)]);
+        std::fs::write(&file, format!(r#"{{ "items": [{{ "slug": "midnight-drive" }}], "x": "{}" }}"#, "a".repeat(LIST_FILE_MAX as usize))).unwrap();
+        assert!(kept_list(&dir, Sort::Popular).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn card(slug: &str, published: Option<u64>) -> Card {
+        Card { slug: slug.into(), name: slug.into(), owner: String::new(), image: None, downloads: 1, published }
+    }
+
+    fn page(slugs: &[&str], more: bool) -> Option<Page> {
+        Some(Page { cards: slugs.iter().map(|s| card(s, None)).collect(), more })
+    }
+
+    fn slugs(list: &List) -> Vec<&str> {
+        list.cards.iter().map(|c| c.slug.as_str()).collect()
+    }
+
+    #[test]
+    fn the_next_page_of_a_list_goes_after_the_last() {
+        let mut list = List { loading: true, ..List::default() };
+        assert!(list.heard(0, page(&["one", "two"], true)));
+        assert_eq!((slugs(&list), list.pages, list.more, list.loading), (vec!["one", "two"], 1, true, false));
+        // A theme that moved down a page since isn't there twice.
+        list.more_loading = true;
+        assert!(list.heard(1, page(&["two", "three"], true)));
+        assert_eq!((slugs(&list), list.pages, list.more, list.more_loading), (vec!["one", "two", "three"], 2, true, false));
+        // No answer: what's there stays, and it can be asked for again.
+        list.more_loading = true;
+        assert!(!list.heard(2, None));
+        assert_eq!((slugs(&list), list.pages, list.more, list.more_loading), (vec!["one", "two", "three"], 2, true, false));
+        assert!(!list.failed);
+        // Nothing on it that isn't here, and then the last.
+        assert!(!list.heard(2, page(&["one"], true)));
+        assert!(list.more);
+        assert!(list.heard(3, page(&["four"], false)));
+        assert_eq!((slugs(&list), list.pages, list.more), (vec!["one", "two", "three", "four"], 4, false));
+    }
+
+    #[test]
+    fn the_first_page_again_keeps_the_ones_after_it() {
+        let mut list = List::default();
+        list.heard(0, page(&["one", "two"], true));
+        // On its own, it's the whole list.
+        assert!(list.heard(0, page(&["new", "one"], true)));
+        assert_eq!(slugs(&list), ["new", "one"]);
+        assert!(!list.heard(0, page(&["new", "one"], true)));
+        list.heard(1, page(&["two", "three"], false));
+        assert!(list.heard(0, page(&["newer", "new"], true)));
+        // The end stays the end.
+        assert_eq!((slugs(&list), list.pages, list.more), (vec!["newer", "new", "one", "two", "three"], 2, false));
+        assert!(!list.heard(0, None));
+        assert_eq!((list.cards.len(), list.failed), (5, true));
+    }
+
+    #[test]
+    fn a_list_with_more_pages_stays_put_while_it_is_on_show() {
+        let mut list = List::default();
+        assert!(list.on_show(10) && list.on_show(11));
+        list.pages = 2;
+        assert!(!list.on_show(12) && !list.on_show(13));
+        // Away for a while, and back.
+        assert!(list.on_show(20));
+        assert!(!list.on_show(21));
+    }
+
+    #[test]
+    fn new_themes_are_counted_until_they_are_seen() {
+        let now = 1_798_515_650_948;
+        let cards = [card("ahead", Some(now + DAY / 2)), card("today", Some(now)), card("days", Some(now - 6 * DAY)), card("weeks", Some(now - 8 * DAY)), card("undated", None), card("nonsense", Some(u64::MAX))];
+        // Never looked: the last week's.
+        assert_eq!(count_unseen(&cards, None, now), 3);
+        assert_eq!(count_unseen(&cards, Some(now - 9 * DAY), now), 4);
+        assert_eq!(count_unseen(&cards, Some(now - 6 * DAY), now), 2);
+        assert_eq!(count_unseen(&cards, cards.iter().filter_map(|c| out_since(c, now)).max(), now), 0);
+        assert_eq!(count_unseen(&[], None, now), 0);
+        // One installed isn't news.
+        let dir = std::env::temp_dir().join(format!("ytm-rs-theme-unseen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = "test-store-unseen";
+        preset::install(&dir, &serde_json::json!({ "id": id, "name": "Unseen" }).to_string()).unwrap();
+        assert_eq!(count_unseen(&[card(id, Some(now)), card("today", Some(now))], None, now), 1);
+        assert!(preset::remove(&dir, id));
+        assert_eq!(count_unseen(&[card(id, Some(now)), card("today", Some(now))], None, now), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_themes_age_is_in_days_then_weeks_months_and_years() {
+        // Noon, UTC.
+        let now = 20_000 * DAY + DAY / 2;
+        let ago = |days: u64| age(now - days * DAY, now, 0);
+        for (days, said) in [(0, "today"), (1, "yesterday"), (2, "2 days ago"), (6, "6 days ago"), (7, "1 week ago"), (13, "1 week ago"), (14, "2 weeks ago"), (29, "4 weeks ago"), (30, "1 month ago"), (60, "2 months ago"), (364, "12 months ago"), (365, "1 year ago"), (800, "2 years ago")] {
+            assert_eq!(ago(days), said, "{days}");
+        }
+        // By the calendar, here: 13 hours ago was yesterday, but not 13 hours further east.
+        let hour = DAY / 24;
+        assert_eq!(age(now - 13 * hour, now, 0), "yesterday");
+        assert_eq!(age(now - 11 * hour, now, 0), "today");
+        assert_eq!(age(now - 13 * hour, now, 11 * 60), "today");
+        assert_eq!(age(now - 11 * hour, now, -5 * 60), "yesterday");
+        // A clock behind the site's, and nonsense.
+        assert_eq!(age(now + 3 * DAY, now, 0), "today");
+        assert_eq!(age(u64::MAX, now, 14 * 60), "today");
+        assert_eq!(age(1, 0, -12 * 60), "today");
     }
 
     #[test]

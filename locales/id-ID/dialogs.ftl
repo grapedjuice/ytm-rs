@@ -4,6 +4,9 @@ dialog-clear-cache-title = Bersihkan cache?
 dialog-cache-freed-size = Ini membebaskan { $size }.
 dialog-clear-history-title = Hapus riwayat dengar?
 dialog-clear-history-body = Setiap pemutaran yang dicatat di komputer ini akan dihapus, untuk semua akun. Tindakan ini tidak dapat dibatalkan.
+dialog-clear-recognized-title = Hapus lagu yang dikenali?
+dialog-clear-recognized-body = Daftar lagu yang pernah Anda kenali akan dihapus dari komputer ini. Tindakan ini tidak dapat dibatalkan.
+dialog-clear-recognized = Hapus lagu yang dikenali
 dialog-cache-frees-space = Ini membebaskan ruang penyimpanan.
 dialog-delete-playlist-title = Hapus playlist?
 dialog-delete-playlist = Hapus playlist
@@ -109,9 +112,24 @@ dialog-export-json = Simpan sebagai JSON…
 dialog-export-extension = Gunakan ekstensi file .{ $extension } untuk format ini.
 
 dialog-move-downloads-title = ytm-rs sekarang bernama Aeri
-dialog-move-downloads-body = Musik yang kamu unduh ada di folder lama. Pindahkan ke folder baru?
+dialog-move-downloads-body = Musik yang Anda unduh ada di folder lama. Pindahkan ke folder baru?
 dialog-move-downloads-from = Folder lama
 dialog-move-downloads-to = Folder baru
 dialog-move-downloads = Pindahkan ke Aeri
 dialog-move-downloads-keep = Tetap pakai folder lama
-dialog-move-downloads-moving = Memindahkan musikmu…
+dialog-move-downloads-moving = Memindahkan musik Anda…
+# The code to pair a phone by, from Settings › Connections › Aeri on your phone.
+dialog-pair-phone-title = Pasangkan ponsel
+dialog-pair-phone-body = Di ponsel Anda, buka Pengaturan › Komputer dan ketik kode ini. Berfungsi selama dua menit.
+# { $time } counts down, such as "1:45".
+dialog-pair-phone-left = { $time } tersisa
+dialog-pair-phone-out = Kode ini sudah habis.
+dialog-pair-phone-new = Kode baru
+# { $address } is where the phone reaches this computer, such as "192.168.1.20", or several of them, separated by commas.
+dialog-pair-phone-address =
+    { $count ->
+        [1] Jika perangkat ini tidak tercantum di ponsel Anda, ketik alamat ini di sana: { $address }
+       *[other] Jika perangkat ini tidak tercantum di ponsel Anda, ketik salah satu alamat ini di sana: { $address }
+    }
+# Below that, on Linux. { $port } is a number, such as 26541.
+dialog-pair-phone-firewall = Jika ponsel Anda tidak dapat terhubung, firewall komputer ini mungkin memblokirnya. Izinkan port TCP { $port } dari jaringan Anda.

@@ -27,7 +27,6 @@ themes-installed = Installiert
 themes-remove = Entfernen
 themes-update-available = Update verfügbar
 themes-import = Designdatei importieren
-themes-top = Top-Designs aus der Community
 themes-browse = Alle Designs durchsuchen
 themes-downloads =
     { $count ->

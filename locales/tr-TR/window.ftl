@@ -59,6 +59,7 @@ widget-hide-from-sidebar = Kenar çubuğundan gizle
 widget-show-in-sidebar = Kenar çubuğunda göster
 widget-pin-speed-dial = Tekrar dinle'ye sabitle
 widget-unpin-speed-dial = Tekrar dinle sabitlemesini kaldır
+widget-not-interested = İlgilenmiyorum
 widget-show-in-folder = Klasörde göster
 widget-delete-download = İndirilenler klasöründen sil
 palette-pages = Sayfalar

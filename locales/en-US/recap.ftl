@@ -16,6 +16,7 @@ recap-this-computer = Everyone on this PC
 recap-play-story = Play the story
 recap-share-card = Share card
 recap-error = Couldn't read the listening history
+recap-history-updating = The listening history is being updated. Try again in a moment.
 recap-empty = Nothing played in this stretch yet
 recap-empty-all = Nothing played yet
 recap-empty-desc = Your Recap fills in as you listen on this computer. A song of 30 seconds or more counts as a play once you've heard half of it, or 4 minutes.

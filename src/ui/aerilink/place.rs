@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use souvlaki::MediaControlEvent;
 
 use crate::aerilink::{Cmd, Give, cmd_message, probe_message, take_message, watch_message};
 use crate::audio::{AudioCmd, Elsewhere};
@@ -31,6 +32,8 @@ pub(super) struct Put {
     places: Vec<usize>,
     /// What the queue here plays from, by name.
     from: (Option<Target>, Option<QueueList>),
+    /// Track ids explicitly queued from this device while a phone was playing.
+    queued: std::collections::HashSet<String>,
 }
 
 fn mode_of(repeat: Repeat) -> RepeatMode {
@@ -112,6 +115,31 @@ impl App {
         let s = &away.view.shown;
         let cmd = if s.playing || s.loading { Cmd::Pause { moved: false } } else { Cmd::Play };
         self.ask_phone(cmd)
+    }
+
+    /// Play, pause or stop from outside the app (the OS's controls, a headset) while the phone
+    /// plays. A pause goes on only once the phone has sounded a while (`Sounding::drops`).
+    pub(in crate::ui) fn phone_from_outside(&mut self, ev: &MediaControlEvent) {
+        let on = *ev == MediaControlEvent::Play;
+        if !on && let Some(away) = &self.phones.place.away {
+            let now = Instant::now();
+            let sounding = self.phones.connected.iter().find(|p| Some(p.serial) == away.serial()).map(|p| p.sounding).unwrap_or_default();
+            let dropped = sounding.drops(ev, now);
+            let what = if *ev == MediaControlEvent::Stop { "stop" } else { "pause" };
+            let done = if dropped { "dropped" } else { "passed on" };
+            match sounding.lasted(now) {
+                Some(t) => log::info!("link: a {what} from outside {done}, {} ms after the phone started to sound", t.as_millis()),
+                None => log::info!("link: a {what} from outside {done}, the phone isn't sounding"),
+            }
+            if dropped {
+                // The OS may take it that it paused.
+                if let Some(m) = &mut self.media {
+                    m.resend_playback();
+                }
+                return;
+            }
+        }
+        self.set_playing(on);
     }
 
     /// What `a` asks for is the phone's to do: `None`, and it's asked to. Anything else comes
@@ -272,6 +300,7 @@ impl App {
         // Songs that go to the end aren't ones the next add waits behind.
         let marks = self.phones.place.away.as_ref().filter(|_| !next && !self.queue_up_next).map(Away::marks);
         for t in tracks {
+            self.phones.put.queued.insert(t.id.clone());
             let cmds = match self.phones.place.away.as_ref().filter(|_| !next) {
                 Some(away) if self.queue_up_next => away.adds_in_order(t),
                 Some(away) if let Some(to) = end => away.adds_at_end(t, to),
@@ -358,7 +387,8 @@ impl App {
     /// (`!moved`): it's the place from now on.
     pub(super) fn go_to_phone(&mut self, serial: u64, moved: bool) {
         let now = Instant::now();
-        let Some(p) = self.phones.connected.iter().find(|p| p.serial == serial) else { return };
+        let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) else { return };
+        p.sounding.restart(now);
         let (id, name, last) = (p.id.clone(), p.name.clone(), p.last.clone());
         log::info!("link: the music is on a phone now");
         let added = self.added_by_hand();
@@ -479,21 +509,38 @@ impl App {
         let entries = &self.queue.entries;
         if entries.len() == items.len() && entries.iter().zip(&items).all(|(e, (_, t))| e.track.id == t.id) {
             self.queue.index = Some(index);
+            for e in &mut self.queue.entries {
+                if self.phones.put.queued.contains(&e.track.id) {
+                    e.queued = true;
+                }
+            }
         } else {
             // It's still the album or playlist it was, as long as most of it is.
             let before: std::collections::HashSet<&str> = entries.iter().map(|e| e.track.id.as_str()).collect();
             let kept = items.iter().filter(|(_, t)| before.contains(t.id.as_str())).count();
-            if items.len() > 1 && kept * 2 < items.len() {
+            let replaced = items.len() > 1 && kept * 2 < items.len();
+            if replaced {
                 self.queue_source = None;
                 self.queue_list = None;
+                self.played_search = None;
+                self.played_radio = None;
                 self.phones.put.from = (None, None);
+                self.phones.put.queued.clear();
             }
             let rows: std::collections::HashMap<String, _> = entries.iter().filter_map(|e| Some((e.track.id.clone(), e.row.clone()?))).collect();
+            let prev_queued: std::collections::HashSet<String> = if replaced {
+                Default::default()
+            } else {
+                entries.iter().filter(|e| e.queued).map(|e| e.track.id.clone()).collect()
+            };
             let order = shuffle.then(|| items.iter().map(|(_, t)| t.id.clone()).collect());
             self.queue.adopt(items.into_iter().map(|(_, t)| t).collect(), index, order);
             for e in &mut self.queue.entries {
                 e.row = rows.get(&e.track.id).cloned();
+                e.queued = prev_queued.contains(&e.track.id) || self.phones.put.queued.contains(&e.track.id);
             }
+            let live: std::collections::HashSet<&str> = self.queue.entries.iter().skip(index + 1).map(|e| e.track.id.as_str()).collect();
+            self.phones.put.queued.retain(|id| live.contains(id.as_str()));
         }
         if another {
             let Some(track) = self.current().cloned() else { return };
@@ -632,6 +679,13 @@ impl App {
         let ids = |app: &App| app.queue.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
         let before = ids(self);
         let added = self.added_by_hand();
+        let queued: Vec<String> = self
+            .queue
+            .queued_to_come()
+            .into_iter()
+            .map(|e| e.track.id)
+            .chain(self.phones.put.queued.iter().cloned())
+            .collect();
         self.phones.place.here();
         self.phone_shown_no_more();
         self.phones.place.handing = Some(Handing::new(id, serial, Instant::now()));
@@ -639,6 +693,7 @@ impl App {
         self.joining = give.playing.then(|| (Instant::now(), speed));
         self.take_over(give);
         self.queue.mark_added(&added);
+        self.queue.restore_queued(queued);
         self.joining = None;
         if ids(self) == before {
             (self.queue_source, self.queue_list) = from;
@@ -724,12 +779,14 @@ impl App {
         let (id, now) = (away.id.clone(), Instant::now());
         let (mut at, dur) = (away.view.pos(now), away.view.shown.dur);
         let added = self.added_by_hand();
+        let queued: Vec<String> = self.phones.put.queued.iter().cloned().collect();
         self.phone_let_go();
         // The room's song comes in its place.
         if self.jam.guest() {
             return;
         }
         self.queue.mark_added(&added);
+        self.queue.restore_queued(queued);
         if self.queue.drop_unnamed() {
             at = Duration::ZERO;
         } else {

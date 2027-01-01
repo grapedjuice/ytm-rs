@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube 沒有正常回應
 backend-offline = 無法連線至 YouTube Music。已下載的歌曲仍可播放，請前往媒體庫 › 下載內容。
 backend-offline-in-downloads = 無法連線至 YouTube Music。已下載的歌曲仍可播放。
 backend-offline-proxy = 無法透過代理伺服器連線至 YouTube Music（設定 › 網路 › Proxy）。已下載的歌曲仍可播放。
+backend-offline-dns = 無法用你的 DNS over HTTPS 設定連線至 YouTube Music（設定 › 網路 › DNS over HTTPS）。已下載的歌曲仍可播放。
 backend-unreachable = 無法連線至 YouTube Music
 backend-stream-refused = YouTube 最近拒絕了這首歌所有可用的串流；請稍後再試
 backend-tool-downloading = { $name } 還在下載，請稍後再試

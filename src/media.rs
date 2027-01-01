@@ -28,6 +28,16 @@ const VOLUME_SETTLE: Duration = Duration::from_millis(500);
 /// Linux and the BSDs, where souvlaki goes through MPRIS.
 const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
 
+/// What the media controls leave to the window, in the order it came in.
+#[derive(Debug, PartialEq)]
+pub enum ForWindow {
+    Event(MediaControlEvent),
+    /// The player has paused or played on already (`Direct`), maybe ahead of a Next still
+    /// waiting here.
+    Paused,
+    Resumed,
+}
+
 /// Play and pause from the OS's media controls go straight to the player, the way psst,
 /// spotify-player and festival handle souvlaki's events, rather than waiting for a frame
 /// of the window: one that's covered or in the tray can be held back for up to a second
@@ -52,28 +62,29 @@ impl Direct {
     }
 
     /// Handles `ev` if it's the volume, or play or pause and those are the player's:
-    /// whether it did.
-    fn handle(&self, ev: &MediaControlEvent) -> bool {
+    /// what's left for the window.
+    fn handle(&self, ev: MediaControlEvent) -> Option<ForWindow> {
         use crate::audio::AudioCmd;
-        if let MediaControlEvent::SetVolume(v) = *ev {
+        if let MediaControlEvent::SetVolume(v) = ev {
             if let Some(v) = volume_from_os(v) {
                 self.audio.set_volume(v);
             }
-            return true;
+            return None;
         }
         if !self.open.load(Ordering::Relaxed) {
-            return false;
+            return Some(ForWindow::Event(ev));
         }
         let cmd = match ev {
             MediaControlEvent::Pause | MediaControlEvent::Stop => AudioCmd::Pause,
             MediaControlEvent::Play => AudioCmd::Resume,
             MediaControlEvent::Toggle if self.audio.status.playing.load(Ordering::Relaxed) => AudioCmd::Pause,
             MediaControlEvent::Toggle => AudioCmd::Resume,
-            _ => return false,
+            _ => return Some(ForWindow::Event(ev)),
         };
         log::debug!("media controls: {ev:?} straight to the player");
+        let left = if matches!(cmd, AudioCmd::Pause) { ForWindow::Paused } else { ForWindow::Resumed };
         self.audio.send(cmd);
-        true
+        Some(left)
     }
 }
 
@@ -81,11 +92,13 @@ pub struct Media {
     /// None while Settings › Window › Media controls is off, or where the OS has none.
     controls: Option<MediaControls>,
     hwnd: Option<*mut std::ffi::c_void>,
-    tx: Sender<MediaControlEvent>,
+    tx: Sender<ForWindow>,
     wake: Arc<dyn Fn() + Send + Sync>,
     direct: Direct,
     /// What was last sent, so the per-frame sync only reports changes.
     sent: Option<Sent>,
+    /// How many positions went out while playing (macOS), for `anew`.
+    sends: u32,
     /// New metadata went out, which the position has to follow.
     resend: bool,
     /// The play state last shown on the taskbar buttons.
@@ -96,7 +109,7 @@ pub struct Media {
     reported: Option<f32>,
     /// The song the OS was last told about.
     track: Option<Track>,
-    /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
+    /// Shuffle and repeat as the OS was last told them (MPRIS and Windows' media controls show them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
     #[cfg(windows)]
@@ -107,7 +120,7 @@ impl Media {
     /// The taskbar buttons go in at once; the OS's media controls wait for `set_enabled`.
     pub fn new(
         hwnd: Option<*mut std::ffi::c_void>,
-        tx: Sender<MediaControlEvent>,
+        tx: Sender<ForWindow>,
         direct: Direct,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
@@ -121,6 +134,7 @@ impl Media {
             wake,
             direct,
             sent: None,
+            sends: 0,
             resend: false,
             playing: None,
             volume: None,
@@ -164,8 +178,8 @@ impl Media {
         controls
             .attach(move |ev| {
                 // Either way the window catches up, to show the new state.
-                if !direct.handle(&ev) {
-                    let _ = tx.send(ev);
+                if let Some(left) = direct.handle(ev) {
+                    let _ = tx.send(left);
                 }
                 wake();
             })
@@ -180,13 +194,14 @@ impl Media {
     }
 
     pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
+        let len = secs.filter(|&s| s > 0).map(|s| Duration::from_secs(s as u64));
         self.track = Some(Track {
             title: title.into(),
             artist: artist.into(),
             album: album.map(Into::into),
             cover: cover.map(Into::into),
-            listed: secs.is_some(),
-            len: secs.map(|s| Duration::from_secs(s as u64)),
+            listed: len.is_some(),
+            len,
         });
         self.show();
     }
@@ -199,13 +214,17 @@ impl Media {
         }
     }
 
-    /// The stream's length for the song, for one listed without a length. A length the
-    /// player only falls back to (a music video's, standing in) isn't the song's.
-    pub fn sync_length(&mut self, len: Option<Duration>) {
+    /// The stream's length for the song, for one listed without a length, or cleared for a
+    /// live stream. A length the player only falls back to (a music video's, standing in)
+    /// isn't the song's.
+    pub fn sync_length(&mut self, len: Option<Duration>, live: bool) {
         if let Some(t) = &mut self.track
-            && takes_length(t.listed, t.len, len)
+            && let Some(len) = next_length(t.listed, t.len, len, live)
         {
             t.len = len;
+            if live {
+                t.listed = false;
+            }
             self.show();
         }
     }
@@ -228,15 +247,15 @@ impl Media {
 
     /// A song starts playing at `at`.
     pub fn start(&mut self, at: Duration) {
-        self.send(true, at, Instant::now());
+        self.send(true, Some(at), Instant::now());
     }
 
     /// Called every frame with the player's state, so pausing or seeking from anywhere (a
     /// headset, the Windows media flyout, a song ending, a SponsorBlock skip) reaches the
     /// OS and the taskbar. The OS moves the position on by itself while playing, so it's
     /// only sent again when that goes wrong. `loading`: a song is starting, and the
-    /// player's position is still the last one's.
-    pub fn sync(&mut self, playing: bool, loading: bool, pos: Duration) {
+    /// player's position is still the last one's. `pos`: `None` for a live stream.
+    pub fn sync(&mut self, playing: bool, loading: bool, pos: Option<Duration>) {
         let now = Instant::now();
         // MPRIS widgets count on from the last position by themselves, so a jump goes out
         // with `Seeked`.
@@ -245,16 +264,25 @@ impl Media {
         if let Some(pos) = due(self.sent.as_ref(), self.resend, playing, loading, pos, now) {
             self.send(playing, pos, now);
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            if jumped && let Some(controls) = &mut self.controls {
+            if jumped
+                && let Some(pos) = pos
+                && let Some(controls) = &mut self.controls
+            {
                 let _ = controls.seeked(pos);
             }
         }
     }
 
-    fn send(&mut self, playing: bool, pos: Duration, now: Instant) {
+    fn send(&mut self, playing: bool, pos: Option<Duration>, now: Instant) {
         self.resend = false;
+        let pos = if cfg!(target_os = "macos") && playing {
+            self.sends = self.sends.wrapping_add(1);
+            pos.map(|p| anew(p, self.sends))
+        } else {
+            pos
+        };
         self.sent = Some(Sent { playing, pos, at: now });
-        let progress = Some(MediaPosition(pos));
+        let progress = pos.map(MediaPosition);
         if let Some(controls) = &mut self.controls {
             let _ = controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
         }
@@ -291,25 +319,32 @@ impl Media {
         None
     }
 
-    /// The app's shuffle and repeat, where the OS shows them: only MPRIS does. Each goes
-    /// out when it changes.
+    /// The app's shuffle and repeat, where the OS shows them: MPRIS and Windows' media
+    /// controls (which media sessions, the taskbar and media overlays read). Each goes out
+    /// when it changes.
     pub fn sync_modes(&mut self, shuffle: bool, repeat: Repeat) {
-        if !MPRIS {
+        if !MPRIS && !cfg!(windows) {
             return;
         }
         let repeat = loop_status(repeat);
         if self.shuffle.replace(shuffle) != Some(shuffle) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_shuffle(shuffle);
             }
         }
         if self.repeat.replace(repeat) != Some(repeat) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_loop_status(repeat);
             }
         }
+    }
+
+    /// The OS asked for a pause that wasn't done: play or pause goes out again on the next
+    /// sync, changed or not, as `resend_shuffle` does.
+    pub fn resend_playback(&mut self) {
+        self.resend = true;
     }
 
     /// The OS asked for shuffle: it goes out again on the next sync, changed or not, so a
@@ -355,28 +390,42 @@ struct Track {
     len: Option<Duration>,
 }
 
-/// Whether the OS is to take the stream's `len` for a song: only one not `listed` with a
-/// length, and when it differs (to the second) from what the OS has.
-fn takes_length(listed: bool, shown: Option<Duration>, len: Option<Duration>) -> bool {
-    !listed && len.is_some_and(|l| shown.is_none_or(|s| s.as_secs() != l.as_secs()))
+/// The stream length the OS should switch to, if any: `Some(None)` clears it for a live
+/// stream, `Some(Some(len))` fills in a song not `listed` with a length when it differs
+/// (to the second) from what the OS has, and `None` leaves it alone.
+fn next_length(listed: bool, shown: Option<Duration>, len: Option<Duration>, live: bool) -> Option<Option<Duration>> {
+    if live {
+        return shown.is_some().then_some(None);
+    }
+    let len = len.filter(|l| !l.is_zero());
+    (!listed && len.is_some_and(|l| shown.is_none_or(|s| s.as_secs() != l.as_secs()))).then_some(len)
 }
 
-/// What the OS was told: playing or paused, at `pos`, at `at`.
+/// What the OS was told: playing or paused, at `pos` (`None` for a live stream), at `at`.
 struct Sent {
     playing: bool,
-    pos: Duration,
+    pos: Option<Duration>,
     at: Instant,
 }
 
 impl Sent {
     /// Where the OS has the position by `now`: it counts on while playing.
-    fn shown(&self, now: Instant) -> Duration {
-        if self.playing { self.pos + now.saturating_duration_since(self.at) } else { self.pos }
+    fn shown(&self, now: Instant) -> Option<Duration> {
+        self.pos.map(|p| if self.playing { p + now.saturating_duration_since(self.at) } else { p })
     }
 }
 
-/// The position to send, if the OS needs telling. `resend`: new metadata went out.
-fn due(sent: Option<&Sent>, resend: bool, playing: bool, loading: bool, pos: Duration, now: Instant) -> Option<Duration> {
+/// `pos`, or up to 60 ms after it, so that no two of four in a row (`nth`) are the same.
+/// macOS drops a position it has already (10 ms apart is still the same), and with it the
+/// time it was taken: a song sent back to its start would count on from where it was. It
+/// can also miss one that comes right after another, so differing from the last isn't enough.
+fn anew(pos: Duration, nth: u32) -> Duration {
+    pos + Duration::from_millis(20) * (nth % 4)
+}
+
+/// The position to send (`Some(None)` for a live stream), if the OS needs telling.
+/// `resend`: new metadata went out.
+fn due(sent: Option<&Sent>, resend: bool, playing: bool, loading: bool, pos: Option<Duration>, now: Instant) -> Option<Option<Duration>> {
     // Until the song plays, the OS keeps the position `start` gave it.
     let pos = match sent {
         Some(s) if loading => s.shown(now),
@@ -385,21 +434,33 @@ fn due(sent: Option<&Sent>, resend: bool, playing: bool, loading: bool, pos: Dur
     (resend || stale(sent, playing, pos, now)).then_some(pos)
 }
 
-/// Whether the OS needs telling: nothing sent yet, play or pause, or a position away
-/// from where the OS has it by now (a seek, a stall). Paused, any move is a seek.
-fn stale(sent: Option<&Sent>, playing: bool, pos: Duration, now: Instant) -> bool {
+/// Whether the OS needs telling: nothing sent yet, play or pause, a switch to or from a
+/// live stream, or a position away from where the OS has it by now (a seek, a stall).
+/// Paused, any move is a seek.
+fn stale(sent: Option<&Sent>, playing: bool, pos: Option<Duration>, now: Instant) -> bool {
     sent.is_none_or(|s| {
-        let slack = if s.playing { DRIFT } else { Duration::ZERO };
-        s.playing != playing || pos.abs_diff(s.shown(now)) > slack
+        if s.playing != playing {
+            return true;
+        }
+        match (s.shown(now), pos) {
+            (Some(shown), Some(pos)) => {
+                let slack = if s.playing { DRIFT } else { Duration::ZERO };
+                pos.abs_diff(shown) > slack
+            }
+            (None, None) => false,
+            (Some(_), None) | (None, Some(_)) => true,
+        }
     })
 }
 
 /// Whether `pos` is away from where the song would be by now (a seek, a skip, a stall, a
 /// song slow to start), not the song going on: what MPRIS's `Seeked` is for. Not while
-/// a song is loading, when the player's position is still the last one's.
+/// a song is loading, when the player's position is still the last one's, nor for live
+/// streams.
 #[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
-fn jumped(sent: Option<&Sent>, loading: bool, pos: Duration, now: Instant) -> bool {
-    !loading && sent.is_some_and(|s| pos.abs_diff(s.shown(now)) > DRIFT)
+fn jumped(sent: Option<&Sent>, loading: bool, pos: Option<Duration>, now: Instant) -> bool {
+    let Some(pos) = pos else { return false };
+    !loading && sent.and_then(|s| s.shown(now)).is_some_and(|shown| pos.abs_diff(shown) > DRIFT)
 }
 
 /// How long until `volume`, unchanged `since`, is to be reported (zero: now). `None` if
@@ -476,25 +537,43 @@ mod tests {
     #[test]
     fn the_streams_length_fills_in_for_a_song_listed_without_one() {
         let ms = Duration::from_millis;
-        assert!(takes_length(false, None, Some(ms(160_400))));
-        assert!(takes_length(false, Some(s(158)), Some(ms(160_400))));
-        assert!(!takes_length(false, Some(s(160)), Some(ms(160_400))));
-        assert!(!takes_length(false, None, None));
+        assert_eq!(next_length(false, None, Some(ms(160_400)), false), Some(Some(ms(160_400))));
+        assert_eq!(next_length(false, Some(s(158)), Some(ms(160_400)), false), Some(Some(ms(160_400))));
+        assert_eq!(next_length(false, Some(s(160)), Some(ms(160_400)), false), None);
+        assert_eq!(next_length(false, None, None, false), None);
+        assert_eq!(next_length(false, None, Some(Duration::ZERO), false), None);
         // A listed length stays, whatever the stream says.
-        assert!(!takes_length(true, Some(s(181)), Some(s(300))));
+        assert_eq!(next_length(true, Some(s(181)), Some(s(300)), false), None);
+        // A live stream clears any listed or previously known length once.
+        assert_eq!(next_length(true, Some(s(181)), None, true), Some(None));
+        assert_eq!(next_length(false, Some(s(181)), Some(s(300)), true), Some(None));
+        assert_eq!(next_length(false, None, None, true), None);
+    }
+
+    #[test]
+    fn a_song_sent_back_to_its_start_is_new_to_macos_each_time() {
+        for nth in 0..8 {
+            // Also with up to two in between that macOS missed.
+            for later in nth + 1..nth + 4 {
+                assert!(anew(s(0), nth).abs_diff(anew(s(0), later)) >= Duration::from_millis(20), "{nth} and {later}");
+            }
+            assert!(anew(s(42), nth) - s(42) <= Duration::from_millis(60));
+        }
+        // The count goes on after the last number there is.
+        assert_ne!(anew(s(0), u32::MAX), anew(s(0), u32::MAX.wrapping_add(1)));
     }
 
     #[test]
     fn a_loading_song_keeps_its_start_and_new_metadata_resends() {
         let t = Instant::now();
-        let started = Sent { playing: true, pos: s(0), at: t };
+        let started = Sent { playing: true, pos: Some(s(0)), at: t };
         // Loading, the player still has the last song's 3:00: the OS keeps the start.
-        assert_eq!(due(Some(&started), false, true, true, s(180), t + s(2)), None);
+        assert_eq!(due(Some(&started), false, true, true, Some(s(180)), t + s(2)), None);
         // New metadata mid-load: the start point again, not the last song's position.
-        assert_eq!(due(Some(&started), true, true, true, s(180), t + s(2)), Some(s(2)));
+        assert_eq!(due(Some(&started), true, true, true, Some(s(180)), t + s(2)), Some(Some(s(2))));
         // Playing, it goes by the player.
-        assert_eq!(due(Some(&started), true, true, false, s(1), t + s(2)), Some(s(1)));
-        assert_eq!(due(None, false, false, false, s(30), t), Some(s(30)));
+        assert_eq!(due(Some(&started), true, true, false, Some(s(1)), t + s(2)), Some(Some(s(1))));
+        assert_eq!(due(None, false, false, false, Some(s(30)), t), Some(Some(s(30))));
     }
 
     #[test]
@@ -511,55 +590,91 @@ mod tests {
         let direct = Direct::new(audio.clone());
         // Nothing loaded, or a jam guest: play waits for the window, the volume doesn't (#1385).
         direct.set_open(false);
-        assert!(!direct.handle(&MediaControlEvent::Play));
-        assert!(direct.handle(&MediaControlEvent::SetVolume(0.25)));
+        assert_eq!(direct.handle(MediaControlEvent::Play), Some(ForWindow::Event(MediaControlEvent::Play)));
+        assert_eq!(direct.handle(MediaControlEvent::SetVolume(0.25)), None);
         assert_eq!(audio.volume(), 0.25);
         assert!(matches!(cmds.try_recv(), Ok(crate::audio::AudioCmd::Volume(v)) if v == 0.25));
         // One that's no volume changes nothing.
-        assert!(direct.handle(&MediaControlEvent::SetVolume(f64::NAN)));
+        assert_eq!(direct.handle(MediaControlEvent::SetVolume(f64::NAN)), None);
         assert_eq!(audio.volume(), 0.25);
         assert!(cmds.try_recv().is_err());
     }
 
     #[test]
+    fn play_and_pause_straight_to_the_player_still_reach_the_window_after_the_next_before_them() {
+        use crate::audio::AudioCmd;
+        let (audio, cmds) = crate::audio::AudioHandle::unplayed();
+        let direct = Direct::new(audio.clone());
+        direct.set_open(true);
+        let left: Vec<_> = [MediaControlEvent::Next, MediaControlEvent::Pause, MediaControlEvent::Play].into_iter().filter_map(|ev| direct.handle(ev)).collect();
+        assert_eq!(left, [ForWindow::Event(MediaControlEvent::Next), ForWindow::Paused, ForWindow::Resumed]);
+        assert!(matches!(cmds.try_recv(), Ok(AudioCmd::Pause)));
+        assert!(matches!(cmds.try_recv(), Ok(AudioCmd::Resume)));
+        assert_eq!(direct.handle(MediaControlEvent::Stop), Some(ForWindow::Paused));
+        // The one key for both: a pause only while it plays.
+        audio.status.playing.store(true, Ordering::Relaxed);
+        assert_eq!(direct.handle(MediaControlEvent::Toggle), Some(ForWindow::Paused));
+        audio.status.playing.store(false, Ordering::Relaxed);
+        assert_eq!(direct.handle(MediaControlEvent::Toggle), Some(ForWindow::Resumed));
+    }
+
+    #[test]
     fn position_is_sent_only_when_the_os_has_it_wrong() {
         let t = Instant::now();
-        let playing = Sent { playing: true, pos: s(10), at: t };
-        let paused = Sent { playing: false, pos: s(10), at: t };
-        assert!(stale(None, true, s(0), t));
+        let playing = Sent { playing: true, pos: Some(s(10)), at: t };
+        let paused = Sent { playing: false, pos: Some(s(10)), at: t };
+        assert!(stale(None, true, Some(s(0)), t));
         // Playing on as the OS expects, or near enough.
-        assert!(!stale(Some(&playing), true, s(15), t + s(5)));
-        assert!(!stale(Some(&playing), true, Duration::from_millis(14_500), t + s(5)));
+        assert!(!stale(Some(&playing), true, Some(s(15)), t + s(5)));
+        assert!(!stale(Some(&playing), true, Some(Duration::from_millis(14_500)), t + s(5)));
         // A seek, or a stall the OS kept counting through.
-        assert!(stale(Some(&playing), true, s(60), t + s(5)));
-        assert!(stale(Some(&playing), true, s(10), t + s(5)));
+        assert!(stale(Some(&playing), true, Some(s(60)), t + s(5)));
+        assert!(stale(Some(&playing), true, Some(s(10)), t + s(5)));
         // Paused stays put until it's moved, however little.
-        assert!(!stale(Some(&paused), false, s(10), t + s(60)));
-        assert!(stale(Some(&paused), false, s(30), t + s(60)));
-        assert!(stale(Some(&paused), false, s(11), t));
-        assert!(stale(Some(&paused), false, Duration::from_millis(9_500), t));
+        assert!(!stale(Some(&paused), false, Some(s(10)), t + s(60)));
+        assert!(stale(Some(&paused), false, Some(s(30)), t + s(60)));
+        assert!(stale(Some(&paused), false, Some(s(11)), t));
+        assert!(stale(Some(&paused), false, Some(Duration::from_millis(9_500)), t));
         // Play and pause always go.
-        assert!(stale(Some(&paused), true, s(10), t));
-        assert!(stale(Some(&playing), false, s(10), t));
+        assert!(stale(Some(&paused), true, Some(s(10)), t));
+        assert!(stale(Some(&playing), false, Some(s(10)), t));
+    }
+
+    #[test]
+    fn live_streams_clear_progress_and_never_seek() {
+        let t = Instant::now();
+        let buffering = Sent { playing: true, pos: Some(s(0)), at: t };
+        // Transitioning from buffering start(0) to a live stream sends None once.
+        assert_eq!(due(Some(&buffering), false, true, false, None, t + s(1)), Some(None));
+        let live_playing = Sent { playing: true, pos: None, at: t + s(1) };
+        assert_eq!(due(Some(&live_playing), false, true, false, None, t + s(30)), None);
+        // Pause and resume still update the OS with progress: None.
+        assert_eq!(due(Some(&live_playing), false, false, false, None, t + s(30)), Some(None));
+        let live_paused = Sent { playing: false, pos: None, at: t + s(30) };
+        assert_eq!(due(Some(&live_paused), false, true, false, None, t + s(40)), Some(None));
+        // Live streams never emit MPRIS Seeked jumps.
+        assert!(!jumped(Some(&buffering), false, None, t + s(5)));
+        assert!(!jumped(Some(&live_playing), false, None, t + s(5)));
+        assert!(!jumped(Some(&live_playing), false, Some(s(5)), t + s(5)));
     }
 
     #[test]
     fn only_a_jump_in_the_position_is_seeked() {
         let t = Instant::now();
-        let playing = Sent { playing: true, pos: s(10), at: t };
-        let paused = Sent { playing: false, pos: s(10), at: t };
+        let playing = Sent { playing: true, pos: Some(s(10)), at: t };
+        let paused = Sent { playing: false, pos: Some(s(10)), at: t };
         // The song going on, or near enough, and play or pause where it was.
-        assert!(!jumped(Some(&playing), false, s(15), t + s(5)));
-        assert!(!jumped(Some(&playing), false, Duration::from_millis(15_500), t + s(5)));
-        assert!(!jumped(Some(&paused), false, s(10), t + s(60)));
-        assert!(!jumped(Some(&playing), false, s(12), t + s(2)));
+        assert!(!jumped(Some(&playing), false, Some(s(15)), t + s(5)));
+        assert!(!jumped(Some(&playing), false, Some(Duration::from_millis(15_500)), t + s(5)));
+        assert!(!jumped(Some(&paused), false, Some(s(10)), t + s(60)));
+        assert!(!jumped(Some(&playing), false, Some(s(12)), t + s(2)));
         // A seek either way, short ones too, a stall, a seek while paused.
-        assert!(jumped(Some(&playing), false, s(13), t + s(1)));
-        assert!(jumped(Some(&playing), false, s(5), t + s(1)));
-        assert!(jumped(Some(&playing), false, s(10), t + s(5)));
-        assert!(jumped(Some(&paused), false, s(30), t + s(60)));
+        assert!(jumped(Some(&playing), false, Some(s(13)), t + s(1)));
+        assert!(jumped(Some(&playing), false, Some(s(5)), t + s(1)));
+        assert!(jumped(Some(&playing), false, Some(s(10)), t + s(5)));
+        assert!(jumped(Some(&paused), false, Some(s(30)), t + s(60)));
         // Not while a song loads, nor before anything was sent.
-        assert!(!jumped(Some(&playing), true, s(0), t + s(1)));
-        assert!(!jumped(None, false, s(30), t));
+        assert!(!jumped(Some(&playing), true, Some(s(0)), t + s(1)));
+        assert!(!jumped(None, false, Some(s(30)), t));
     }
 }

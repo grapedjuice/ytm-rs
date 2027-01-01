@@ -59,6 +59,7 @@ widget-hide-from-sidebar = Ẩn khỏi thanh bên
 widget-show-in-sidebar = Hiện trên thanh bên
 widget-pin-speed-dial = Ghim vào Nghe lại
 widget-unpin-speed-dial = Bỏ ghim khỏi Nghe lại
+widget-not-interested = Không quan tâm
 widget-show-in-folder = Hiển thị trong thư mục
 widget-delete-download = Xóa khỏi thư mục tải xuống
 palette-pages = Trang

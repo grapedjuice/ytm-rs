@@ -31,6 +31,7 @@ status-library-saved = 라이브러리에 저장되었습니다
 status-library-removed = 라이브러리에서 제거되었습니다.
 status-speed-dial-pinned = “다시 들어보세요”에 고정했습니다
 status-speed-dial-unpinned = “다시 들어보세요”에서 고정을 해제했습니다
+status-not-interested = 홈에서 제거됨
 status-artist-hidden = { $name }이(가) 숨겨졌습니다. 설정 › 콘텐츠 및 등급에서 다시 표시할 수 있습니다.
 status-hidden-from-sidebar = 사이드바에서 숨겼습니다. 보관함 › 재생목록의 해당 메뉴에서 다시 표시할 수 있습니다.
 status-unsubscribed = 구독 취소됨

@@ -18,6 +18,7 @@ backend-unexpected-reply = Răspuns nevalid de la YouTube
 backend-offline = Nu se poate accesa YouTube Music. Poți asculta în continuare piesele din Bibliotecă › Descărcări.
 backend-offline-in-downloads = Nu se poate accesa YouTube Music. Poți asculta în continuare piesele descărcate.
 backend-offline-proxy = Nu se poate accesa YouTube Music prin proxy (Setări › Rețea › Proxy). Poți asculta în continuare piesele descărcate.
+backend-offline-dns = Nu se poate accesa YouTube Music cu setarea actuală pentru DNS prin HTTPS (Setări › Rețea › DNS prin HTTPS). Poți reda în continuare piesele descărcate.
 backend-unreachable = nu se poate accesa YouTube Music
 backend-stream-refused = YouTube a refuzat recent toate fluxurile disponibile pentru această piesă. Încearcă din nou mai târziu
 backend-tool-downloading = { $name } încă se descarcă; încearcă din nou peste puțin timp

@@ -73,10 +73,27 @@ settings-pick-up-queue = 從其他裝置接續待播清單
 settings-pick-up-queue-desc = 這裡沒播東西時，將上次在其他裝置上播放的待播清單匯入並暫停。需要 Premium。
 settings-resume-on-open = 開啟應用程式時繼續播放
 settings-resume-on-open-desc = 從上次停下的地方繼續播放最後一首歌，應用程式在登入時從系統匣啟動時也一樣。
+settings-shuffle-mode = 隨機播放模式
+settings-shuffle-mode-desc = 「平衡」會將藝人與專輯均勻分散在佇列中。「純隨機」則使用單純的隨機排序，不調整藝人間距。
+settings-shuffle-mode-balanced = 平衡
+settings-shuffle-mode-random = 純隨機
 settings-shuffle-unplayed-albums = 只隨機播放專輯裡還沒播的曲目
 settings-shuffle-unplayed-albums-desc = 播專輯時打開隨機播放，接下來只會打亂這個待播清單裡還沒開始播的曲目。
 settings-smart-shuffle = 智慧隨機播放
-settings-smart-shuffle-desc = 隨機播放時，每三首會混入一首和現在這首歌相近的歌。關掉隨機播放後，這些歌就不會再出現。
+settings-smart-shuffle-desc = 允許將隨機播放切換為智慧隨機，依設定間隔穿插與目前歌曲相似的曲目。關閉後會移除穿插的推薦曲目，並將隨機按鈕維持為兩種狀態。
+settings-shuffle-off = 已關閉隨機播放
+settings-shuffle-tip-off = 隨機播放已關閉（按一下以開啟）
+settings-shuffle-tip-off-menu = 按一下以隨機播放 · 按右鍵查看選項
+settings-shuffle-tip-on = 隨機播放已開啟（按一下以關閉）
+settings-shuffle-tip-on-smart = 隨機播放已開啟（按一下以切換為智慧隨機播放）
+settings-shuffle-tip-smart = 智慧隨機播放已開啟（按一下以關閉）
+settings-smart-shuffle-interval = 智慧隨機間隔
+settings-smart-shuffle-interval-desc = 穿插一首推薦曲目前要播放的佇列歌曲數（預設：3）。
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } 首歌
+       *[other] { $count } 首歌
+    }
 settings-gapless-playback = 無縫播放
 settings-gapless-playback-desc = 歌和歌之間不停頓直接接著播，適合本來就連在一起的專輯和現場錄音。
 settings-crossfade-songs = 淡入淡出
@@ -94,7 +111,13 @@ settings-skip-silence-desc = 歌曲後半段安靜幾秒就直接下一首。會
 settings-keep-screen-on = 播音樂時保持螢幕開啟
 settings-keep-screen-on-desc = 播歌時請系統保持螢幕開啟，就像播音樂影片時一樣。反正音樂本來就會請電腦不要睡著。
 settings-double-click-play = 按兩下播放歌曲
-settings-double-click-play-desc = 在清單裡按一下歌曲只會選取、不會播；按兩下才會播。
+settings-double-click-play-desc = 按一下歌曲列只會反白標示，不會進入選取模式；按兩下（或點封面的播放圖示）才會播放。按住 Ctrl 點選、按住 Shift 點選或使用「選取」仍可挑選多個項目。
+settings-queue-up-next = 加入待播清單先播
+settings-queue-up-next-desc = 加進待播清單的歌會排在播放清單剩下的歌和自動播放前面，依你加入的順序播放。
+settings-keep-queued-on-play = 播放其他內容時保留佇列歌曲
+settings-keep-queued-on-play-desc = 將透過「下一首播放」或「加入佇列」新增的曲目保留在新播放清單、專輯或歌曲之前，而不是清除它們。
+settings-hide-disconnected-outputs = 隱藏無法使用的音訊輸出
+settings-hide-disconnected-outputs-desc = 隱藏未接上螢幕且已中斷連線的 HDMI 與 DisplayPort 音訊輸出。
 settings-hide-explicit-songs = 隱藏兒童不宜歌曲
 settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待播清單和自動播放。已經在播的會播完。
 settings-hidden-artists = 已隱藏的藝人
@@ -203,7 +226,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 速度與效果
-settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響，也能從播放器列上的按鈕調。歌詞會跟著走。除了你要求記住的歌以外，每次重開 Aeri 就回到正常。
+settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響或增強低音，也能從播放器列上的按鈕調。歌詞會跟著走。除了你要求記住的歌以外，每次重開 Aeri 就回到正常。
 settings-speed = 速度
 settings-podcast-speed = Podcast 播放速度
 settings-podcast-speed-desc = Podcast 單集改以這個速度播放，重開 Aeri 後也會保留。播放單集時，播放器列的速度會跟著調整這個值。
@@ -217,7 +240,9 @@ settings-reverb-room-size = 房間大小
 settings-reverb-room = 房間
 settings-reverb-hall = 大廳
 settings-reverb-big-hall = 大禮堂
+settings-bass-desc = 把低音往上提，效果疊在等化器之後。只有你聽得到：下載的不會有。
 settings-playback-speed-jam-note = 在一起聽裡會回到正常，這樣大家聽到的才一樣。
+settings-playback-speed-phone-note = 目前由你的手機播放，使用手機原本的速度且不含這些效果。切換回這台電腦播放時效果就會回來。
 settings-remembered-songs = 已記住的歌曲
 settings-remembered-eq = 等化器：{ $preset }
 settings-remembered-forget = 忘記
@@ -275,6 +300,8 @@ settings-skip-non-music-parts-desc = 照 SponsorBlock 社群標的，把音樂�
 
 settings-romanization = 羅馬拼音
 settings-romanization-desc = 日文、韓文、中文、西里爾字母等轉成拉丁字母。有來源的話會跟歌詞對時。
+settings-skip-romanization = 這些語言不要轉羅馬拼音
+settings-skip-romanization-desc = 來源判定是這些語言之一時，保留原本的文字。翻譯還是能用。
 settings-roman-only = 只顯示拼音歌詞
 settings-roman-only-desc = 用拼音取代每一行。沒有拼音的地方留原文。
 settings-translation = 翻譯
@@ -327,6 +354,7 @@ settings-earlier = 早一點
 settings-netease-source-desc = 用歌名、藝人和長度去網易雲音樂找。中文歌很齊，常有中文翻譯和拼音。
 settings-lyrics-sources = 歌詞來源
 settings-lyrics-sources-note = 照這個順序試。關掉一個就跳過它；在正在播放的 ⋯ 選單裡可以幫單首歌換來源。
+settings-lyrics-sources-no-key = Better Lyrics、BiniLyrics、QQ 音樂（Portato）與酷狗（Legato）僅支援官方版本的 Aeri；其他來源在這裡也都能使用。
 settings-lower = 往下
 settings-higher = 往上
 
@@ -345,12 +373,16 @@ settings-accent-coloured-controls = 強調色控制項
 settings-accent-coloured-controls-desc = 播放鍵和音量滑桿用強調色，和進度線一樣。
 settings-always-show-seek-knob = 永遠顯示進度把手
 settings-always-show-seek-knob-desc = 進度線上的圓點一直留著，不只停在上面時才出現（有把手的主題才有效）。
+settings-waveform-seek-bar = 波形進度條
+settings-waveform-seek-bar-desc = 看得到整首歌各處的音量大小：正在播放的進度線上會有，滑鼠停在其他進度線上時也會出現。歌曲下載後才顯示。
 settings-quality-badge = 歌名旁顯示音質
 settings-quality-badge-desc = 把音質標籤顯示在歌名旁，而不是「正在播放」的標頭裡。
 settings-centered-search-bar = 置中搜尋列
 settings-centered-search-bar-desc = 把搜尋框放到頂端列中間，而不是導覽按鈕旁邊。
 settings-artist-column = 歌曲清單裡的藝人欄
 settings-artist-column-desc = 比較寬的歌曲清單裡，把藝人放在自己一欄，不要放在標題下面。
+settings-playlist-track-numbers = 播放清單中的曲目編號
+settings-playlist-track-numbers-desc = 在播放清單中於每首歌封面左側顯示其順序編號。
 settings-hide-covers = 隱藏封面圖
 settings-hide-covers-desc = 把每張封面保留為中性色塊且不抓圖，讓背景與強調色都來自主題而非歌曲。
 settings-animated-background = 動態背景
@@ -365,8 +397,14 @@ settings-brighter = 更亮
 settings-darker = 更暗
 settings-animation-speed = 動畫速度
 settings-animation-speed-desc = 頁面、選單和面板淡入滑入多快。歌詞還是跟著歌走。100% 就是主題自己的速度。
+settings-high-refresh = 高更新率
+settings-high-refresh-desc = 播放和動畫以螢幕的更新率運行，例如 120 fps。視窗顯示時會多用一點電。
 settings-smooth-scrolling = 平滑捲動
 settings-smooth-scrolling-desc = 滑鼠滾輪一格一格滑順過去。關掉就一格跳一格。觸控板兩種一樣。
+settings-always-show-scrollbars = 一律顯示捲軸
+settings-always-show-scrollbars-desc = 即使在預設隱藏捲軸的主題中也顯示捲軸。
+settings-compact-collection-actions = 精簡播放清單標題列操作
+settings-compact-collection-actions-desc = 將「媒體庫」與「下載」改為圖示按鈕，將「選取」與「電台」移入更多選單，並將搜尋框與「排序」獨立放在歌曲上方一列。
 settings-rubber-band-scrolling = 橡皮筋捲動
 settings-rubber-band-scrolling-desc = 頁面可以拉過最上或最下再彈回來。關掉就停在兩端。
 settings-flat-background = 純色背景
@@ -374,6 +412,14 @@ settings-flat-background-desc = 頁面和正在播放後面只用一種顏色，
 settings-flat-background-colour = 背景顏色
 settings-frosted-glass = 毛玻璃
 settings-frosted-glass-desc = 選單和浮動列把後面糊掉，有在用的主題才有效。關掉就實一點。
+settings-np-playlist = 正在播放中顯示播放清單連結
+settings-np-playlist-desc = 隱藏「即將播放」時，在標頭顯示播放清單。按一下清單名稱即可找到正在播的歌。
+settings-up-next-beside-lyrics = 即將播放放在歌詞旁邊
+settings-up-next-beside-lyrics-desc = 在正在播放裡，「歌詞」和「待播清單」按鈕（還有 L 和 Q 鍵）可以同時開啟，待播清單會在歌詞旁邊佔一欄。需要比較寬的視窗，而且主題要在歌詞旁邊顯示封面。
+settings-lyrics-hide-bar = 顯示歌詞時隱藏播放器列
+settings-lyrics-hide-bar-desc = 在「正在播放」顯示歌詞時，播放器列會自動滑開隱藏。把指標移到視窗底部就能叫回來。
+settings-lyrics-hide-title = 在歌詞中隱藏歌名與藝人
+settings-lyrics-hide-title-desc = 在「正在播放」顯示歌詞時，封面單獨呈現，不顯示歌名與藝人。
 settings-classic-title-bar = 經典標題列
 settings-classic-title-bar-desc = 方形視窗按鈕排在右上角，而不是嵌在凹槽裡。正在播放的按鈕和帳戶按鈕在它們旁邊。
 settings-pulse-with-the-music = 跟著音樂跳
@@ -405,8 +451,11 @@ settings-auto-mini-player = 沒在前景時切到迷你播放器
 settings-auto-mini-player-desc = 切到別的應用程式時，視窗會變成迷你播放器。回到 Aeri 會變回完整視窗；按迷你播放器就維持迷你播放器。
 settings-pill-mini-player = 膠囊迷你播放器
 settings-mini-autohide = 自動隱藏控制項
+settings-mini-scroll-action = 捲動動作
+settings-mini-scroll-action-desc = 在迷你播放器上捲動滑鼠滾輪時執行的動作。
+settings-mini-scroll-volume = 音量
+settings-mini-scroll-seek = 跳轉播放進度
 settings-mini-swipe = 滑到角落
-settings-mini-swipe-desc = 在迷你播放器上用觸控板兩指滑，會把它送到螢幕角落，而不是調音量。
 settings-mini-autohide-desc = 歌詞模式下，頂端列和播放控制項滑開，只留歌詞。停在迷你播放器上它們就回來。
 settings-mini-next-line = 顯示下一行歌詞
 settings-mini-next-line-desc = 兩行都放得下時，在目前這行下方以較淡的顏色顯示下一行。
@@ -454,6 +503,59 @@ settings-app-icon-warp = 穿梭
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 讓這部電腦上的 Stream Deck 外掛控制播放。
+settings-stream-deck-playlists = 管理播放清單
+settings-stream-deck-playlists-desc = 讓 Stream Deck 外掛或其他控制器列出你的播放清單並加入歌曲。
+settings-link-phone = 手機上的 Aeri
+settings-link = Aeri Link
+settings-link-desc = 在家庭網路上透過這台電腦或已配對的手機播放音樂，彼此遙控並保持同步。
+settings-link-pair = 配對手機
+settings-link-pair-desc = 取得一組代碼以便在手機上輸入。兩台裝置必須連上同一個網路。
+settings-link-show-code = 顯示代碼
+settings-link-paired = 已與 { $name } 配對。
+settings-link-here-now = 目前已連線
+settings-link-here-moment = 剛才還在線上
+settings-link-here-minutes =
+    { $count ->
+        [one] 上次在線是 { $count } 分鐘前
+       *[other] 上次在線是 { $count } 分鐘前
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] 上次在線是 { $count } 小時前
+       *[other] 上次在線是 { $count } 小時前
+    }
+settings-link-here-days =
+    { $count ->
+        [one] 上次在線是 { $count } 天前
+       *[other] 上次在線是 { $count } 天前
+    }
+settings-link-forget = 忘記
+settings-link-not-forgotten = 無法永久忘記 { $name }，下次啟動 Aeri 時它仍會出現。
+settings-link-your-phone = 你的手機
+settings-link-open-there = 在手機上開啟 Aeri 以連線
+settings-link-reconnecting = 正在重新連線…
+settings-link-reconnecting-to = 正在重新連線到 { $name }…
+settings-link-not-moved = 無法將音樂移轉到 { $name }
+settings-link-not-back = 無法從 { $name } 取回音樂播放
+settings-link-cant-play = { $name } 無法播放這台電腦上的檔案
+settings-link-their-song = { $name } 上的一首歌
+settings-link-share-sources = 與 { $name } 分享我的來源
+settings-link-share-sources-desc = 透過加密連線將你的來源位址（包含其中的任何金鑰）傳送到 { $name }。
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] 已排除這台電腦本機上的 { $count } 個來源。
+       *[other] 已排除這台電腦本機上的 { $count } 個來源。
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] 已從 { $name } 新增 { $count } 個來源。已啟用，但不會用於下載。
+       *[other] 已從 { $name } 新增 { $count } 個來源。已啟用，但不會用於下載。
+    }
+settings-link-share-plays = 與 { $name } 分享我的收聽紀錄
+settings-link-share-plays-desc = 透過加密連線將你的收聽紀錄傳送給 { $name } 並接收對方的紀錄。合併後的紀錄很難再拆分，因此在這裡與 { $name } 上都開啟前會維持關閉。
+settings-link-sync = 立即同步
+settings-link-sync-desc = 立即向手機傳送這裡的變更並取得那邊的變更，不必等它自動同步。
+settings-link-sync-done = 已檢查所有同步項目並通知手機。
 settings-lastfm-connected = 正在把你聽的歌記錄到 { $name } 的個人檔案。
 settings-lastfm-allow = 在瀏覽器開啟的 Last.fm 頁面上允許 Aeri。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -507,10 +609,12 @@ settings-hidden-home-show = 顯示
 ## Window
 
 settings-window = 視窗
+settings-window-on-top = 視窗保持在最上層
+settings-window-on-top-desc = 完整視窗會一直停在其他視窗上面。迷你播放器有它自己的設定。
 settings-open-on = 啟動頁面
 settings-open-on-desc = 應用程式開啟時停哪一頁。媒體庫的分頁要登入才進得去（下載除外）；沒登入就停在首頁。
 settings-home = 首頁
-settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示可顯示或隱藏視窗，或用選單顯示、隱藏或結束。在 GNOME 等部分桌面上，按一下會打開選單。點系統媒體控制裡的歌也可以叫回視窗，Ctrl+Q 直接結束。
+settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示可顯示或隱藏視窗，或用選單顯示、隱藏或結束。在 GNOME 等部分桌面上，按一下會打開選單。若桌面環境支援，在圖示上滾動滑鼠滾輪可調整音量。點系統媒體控制裡的歌也可以叫回視窗，Ctrl+Q 直接結束。
 settings-close-to-tray-desc = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示可顯示或隱藏視窗，右鍵可以隱藏、顯示或結束。
 settings-close-to-tray = 關閉時收到系統匣
 settings-autostart = 隨系統啟動
@@ -579,6 +683,12 @@ settings-no-opus = 歌沒有 Opus 時
 settings-no-opus-desc = 少數歌只有 AAC。
 settings-no-opus-aac = 存成 AAC
 settings-no-opus-skip = 略過
+settings-opus-as-ogg = 將 Opus 下載存成 .ogg
+settings-opus-as-ogg-desc = 使用 .ogg 副檔名而非 .opus，以獲得更好的其他播放器相容性。不會進行轉檔；音訊、封面、中繼資料與歌詞皆維持完全相同。
+settings-opus-as-ogg-prompt = 是否也將 { $count } 個現有的 .opus 檔案重新命名為 .ogg？
+settings-opus-as-ogg-rename = 立即重新命名
+settings-opus-as-ogg-keep = 保留為 .opus
+settings-opus-as-ogg-renamed = 已將 { $count } 個 .opus 檔案重新命名為 .ogg。
 
 ## Network
 
@@ -630,6 +740,19 @@ settings-proxy-timed-out = Proxy 來不及回應。
 settings-proxy-sign-in-refused = Proxy 不接受帳號或密碼。
 settings-proxy-not-found = 找不到那個 Proxy 位址。
 settings-proxy-restart-desc = 下次啟動時才用新的 Proxy 設定。
+settings-dns = DNS over HTTPS
+settings-dns-desc = 用 HTTPS 查詢伺服器位址，不用系統 DNS。開啟 Proxy 時會略過這項。
+settings-dns-desc-macos = 用 HTTPS 查詢伺服器位址，不用系統 DNS。開啟 Proxy 時會略過這項；在 macOS 上，登入視窗還是用系統 DNS。
+settings-dns-system = 使用系統 DNS
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = 任何符合 RFC 8484 的 DNS-over-HTTPS 伺服器位址（https://）。
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = 那不是 DNS-over-HTTPS URL，例如 https://1.1.1.1/dns-query
+settings-dns-scheme = 要用 https:// 開頭的位址
+settings-dns-no-host = 位址要有主機
+settings-dns-restart-desc = 下次啟動時才用新的 DNS 設定。
 
 ## Storage
 
@@ -649,7 +772,7 @@ settings-audio-cache-limit = 播過的歌可用空間
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = 已用 { $used } / { $limit }
 settings-history = 保留聆聽紀錄
-settings-history-desc = 記下你播放的內容和聽了多少，供聆聽統計使用。紀錄只留在這台電腦上，不會傳到任何地方。關閉後不再記下新內容。
+settings-history-desc = 記下你播了什麼、聽了多少，用來產生收聽統計。除非透過 Aeri Link 與手機分享，否則只會留在這台電腦上。關掉後不會再記新的。
 settings-history-data = 聆聽紀錄
 settings-clear-history = 清除紀錄
 settings-export-history = 匯出紀錄

@@ -266,6 +266,9 @@ pub fn ensure_theme_file(path: &std::path::Path, accent: Color32) -> std::io::Re
 /// Open a text file to edit: Notepad on Windows (a .conf file has no program of its own
 /// there), the system's text editor elsewhere.
 pub fn open_in_editor(path: &std::path::Path) {
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     let cmd = std::process::Command::new("notepad").arg(path).spawn();
     #[cfg(target_os = "macos")]
@@ -899,6 +902,17 @@ fn rubber_band() -> bool {
     cfg!(target_os = "macos") && RUBBER_BAND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Settings › Appearance › Always show scrollbars (overrides themes that hide them).
+static ALWAYS_SHOW_SCROLLBARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn always_show_scrollbars() -> bool {
+    ALWAYS_SHOW_SCROLLBARS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_always_show_scrollbars(on: bool) -> bool {
+    ALWAYS_SHOW_SCROLLBARS.swap(on, std::sync::atomic::Ordering::Relaxed) != on
+}
+
 /// Set whether pages pull past their ends on macOS.
 pub fn set_rubber_band(ctx: &egui::Context, on: bool) {
     if RUBBER_BAND.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
@@ -1064,6 +1078,10 @@ pub mod icon {
     pub const CHART: char = '\u{f0000}';
     /// Not in the icon font either: `icon_at` draws Lucide's ban for it.
     pub const BAN: char = '\u{f0001}';
+    /// Not in the icon font: `icon_at` draws Lucide's eye / eye-off / mic-vocal-off for it.
+    pub const EYE: char = '\u{f0002}';
+    pub const EYE_OFF: char = '\u{f0003}';
+    pub const MIC_VOCAL_OFF: char = '\u{f0004}';
     pub const COPY: char = '\u{e09e}';
     pub const LINK: char = '\u{e102}';
     pub const CROWN: char = '\u{e1d6}';
@@ -1608,11 +1626,17 @@ const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
     ("C:\\Windows\\Fonts\\LeelawUI.ttf", [("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0), ("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0)]),
     ("C:\\Windows\\Fonts\\ebrima.ttf", [("C:\\Windows\\Fonts\\ebrimabd.ttf", 0), ("C:\\Windows\\Fonts\\ebrimabd.ttf", 0)]),
 ];
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[(MAC_TELUGU, [(MAC_TELUGU, 1), (MAC_TELUGU, 3)])];
+#[cfg(not(any(windows, target_os = "macos")))]
 const HEAVIER: &[(&str, [(&str, u32); 2])] = &[];
 
 #[cfg(target_os = "macos")]
+const MAC_TELUGU: &str = "/System/Library/Fonts/KohinoorTelugu.ttc";
+#[cfg(target_os = "macos")]
 const CANDIDATES: &[(&str, u32)] = &[
+    // Before Arial Unicode, which has Telugu's letters but not the rules that join them.
+    (MAC_TELUGU, 0),
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
     ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
     ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
@@ -1876,7 +1900,7 @@ pub fn install_style(ctx: &egui::Context) {
         // back (#190). On macOS it springs back, as the system's scrolling does, while the
         // listener's setting is on (#831).
         s.spacing.scroll.kinetic.rubber_band = rubber_band();
-        if crate::preset::active().app.hide_scrollbars {
+        if crate::preset::active().app.hide_scrollbars && !always_show_scrollbars() {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
             (bar.dormant_background_opacity, bar.active_background_opacity, bar.interact_background_opacity) = (0.0, 0.0, 0.0);
@@ -1980,6 +2004,27 @@ mod tests {
         assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет love")), "dmsans-0");
         assert_eq!(name(font_for_text("dmsans", w, 20.0, "Привет love")), "inter-0");
         assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет")), "inter-0");
+    }
+
+    /// The fallback that draws Telugu has to join its letters: స్త్రీ is six characters, drawn
+    /// as one letter with the others over and under it, not as six in a row.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn telugu_letters_join() {
+        for w in 0..3 {
+            let mut defs = FontDefinitions::empty();
+            for &(path, index) in CANDIDATES {
+                let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
+                let (path, index) = heavy.unwrap_or((path, index));
+                let Some(bytes) = map(path) else { continue };
+                defs.font_data.insert(path.into(), Arc::new(FontData { index, ..FontData::from_static(bytes) }));
+                defs.families.entry(FontFamily::Proportional).or_default().push(path.into());
+            }
+            let mut fonts = egui::epaint::text::Fonts::new(Default::default(), defs);
+            let g = fonts.with_pixels_per_point(1.0).layout_no_wrap("స్త్రీ".into(), FontId::proportional(30.0), Color32::WHITE);
+            let drawn = g.rows.iter().flat_map(|r| &r.row.glyphs).filter(|gl| !gl.uv_rect.is_nothing()).count();
+            assert!((1..=3).contains(&drawn), "weight {w}: {drawn} glyphs");
+        }
     }
 
     #[test]

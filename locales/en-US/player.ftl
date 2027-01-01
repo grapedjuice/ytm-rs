@@ -6,6 +6,8 @@ player-time-show-left = { $time }. Show time remaining
 player-time-show-length = { $time }. Show song length
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Explicit
+# Shown in place of the song length or progress bar while a live stream is playing.
+player-live = LIVE
 
 # From the interface-wide catalog (#228).
 player-full-screen = Full screen
@@ -80,6 +82,11 @@ player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist
 player-playing-podcast = Playing from podcast
+player-playing-library = Playing from library
+player-playing-search = Playing from search
+player-playing-radio = Playing from radio
+player-playing-from = Playing from
+player-reshuffle = Reshuffle
 player-shuffle-on = Shuffle on
 player-shuffle-off = Shuffle off
 player-repeat-off = Repeat off
@@ -102,6 +109,14 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
 player-search-lyrics = Search lyrics…
 player-reset-lyrics = Reset to automatic lyrics
+
+# How Now playing shows the song
+np-look-theme = Cover
+np-look-record = Record
+np-look-poster = Poster
+np-look-words = Just lyrics
+np-look-previous = Previous look
+np-look-next = Next look
 
 # Sing: turns the singer down so you can sing along
 sing = Sing

@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Показати час, що лишився
 player-time-show-length = { $time }. Показати тривалість треку
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Ненормативна лексика
+player-live = НАЖИВО
 
 # From the interface-wide catalog (#228).
 player-full-screen = Повноекранний режим
@@ -66,12 +67,22 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } півтону
 }
 player-reverb-amount = Реверберація { $percent }%
+player-bass-amount = Бас +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Прискорено
 player-sound-saved = Збережено для цього треку
 player-remember-song = Запам’ятати для цього треку
 player-playing-playlist = Зі списку відтворення
 player-playing-album = З альбому
 player-playing-artist = Зі сторінки виконавця
 player-playing-podcast = З подкасту
+player-playing-library = Відтворення з медіатеки
+player-playing-search = Відтворення з пошуку
+player-playing-radio = Грає з радіо
+player-playing-from = Грає з
+player-reshuffle = Перемішати знову
 player-shuffle-on = Увімкнути перемішування
 player-shuffle-off = Вимкнути перемішування
 player-repeat-off = Вимкнути повтор

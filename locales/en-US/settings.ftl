@@ -70,14 +70,33 @@ settings-music-premium-desc = Turn on if songs are slow to start while signed in
 
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
+settings-autoplay-from = Autoplay from
+settings-autoplay-from-desc = Radio plays songs in the same style. Related adds one song at a time from "You might also like", so the music varies more.
 settings-pick-up-queue = Pick up the queue from other devices
 settings-pick-up-queue-desc = When nothing is playing here, bring in the queue you last played on your phone or elsewhere, paused. Needs Premium.
 settings-resume-on-open = Resume playback when the app opens
 settings-resume-on-open-desc = Play the last song on from where you left it, also when the app starts in the tray at sign-in.
+settings-shuffle-mode = Shuffle mode
+settings-shuffle-mode-desc = Balanced spreads artists and albums evenly across the queue. True random uses a plain random shuffle with no artist spacing.
+settings-shuffle-mode-balanced = Balanced
+settings-shuffle-mode-random = True random
 settings-shuffle-unplayed-albums = Shuffle only unplayed album tracks
 settings-shuffle-unplayed-albums-desc = When you turn on shuffle during an album, only tracks that haven't started playing in this queue are shuffled next.
 settings-smart-shuffle = Smart shuffle
-settings-smart-shuffle-desc = While shuffling, songs like the one playing are mixed in, one after every three. They go again when shuffle is switched off.
+settings-smart-shuffle-desc = Allow cycling shuffle to Smart shuffle, mixing in songs like the one playing at a set interval. Turning this off removes mixed recommendations and keeps shuffle controls 2-state.
+settings-shuffle-off = Shuffle off
+settings-shuffle-tip-off = Shuffle off (click to shuffle)
+settings-shuffle-tip-off-menu = Click to shuffle · Right-click for options
+settings-shuffle-tip-on = Shuffle on (click to turn off)
+settings-shuffle-tip-on-smart = Shuffle on (click for Smart shuffle)
+settings-shuffle-tip-smart = Smart shuffle on (click to turn off)
+settings-smart-shuffle-interval = Smart shuffle interval
+settings-smart-shuffle-interval-desc = Number of queue songs to play before mixing in a recommended track (default: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 settings-gapless-playback = Gapless playback
 settings-gapless-playback-desc = Play consecutive songs without a pause between them, for albums and live sets that run together.
 settings-crossfade-songs = Crossfade songs
@@ -95,15 +114,21 @@ settings-skip-silence-desc = When a song goes quiet for a few seconds in its sec
 settings-keep-screen-on = Keep the screen on while music plays
 settings-keep-screen-on-desc = While a song plays, the app asks the system to keep the display on, as it does for a music video. Either way, music asks the computer not to go to sleep.
 settings-double-click-play = Double-click to play songs
-settings-double-click-play-desc = A single click on a song in a list selects it instead of playing; double-click to play.
+settings-double-click-play-desc = A single click highlights a song row without entering selection mode; double-click (or click the cover's play icon) to play. Ctrl-click, Shift-click, or Select still pick rows.
 settings-queue-up-next = Add to queue plays next
-settings-queue-up-next-desc = Place tracks added to the queue ahead of remaining playlist and autoplay songs, in the order you add them.
+settings-queue-up-next-desc = Place tracks added to the queue ahead of remaining playlist and autoplay songs, in the order you add them. When this is off, they go before the first autoplay song to come, or at the end if there are none.
+settings-keep-queued-on-play = Keep queued songs when playing something else
+settings-keep-queued-on-play-desc = Keep tracks added with Play next or Add to queue ahead of the new playlist, album, or song instead of clearing them.
+settings-hide-disconnected-outputs = Hide unavailable audio outputs
+settings-hide-disconnected-outputs-desc = Hide disconnected HDMI and DisplayPort audio outputs that have no monitor plugged in.
 settings-hide-explicit-songs = Hide explicit songs
 settings-hide-explicit-songs-desc = Leave songs marked E out of lists, search, the queue and autoplay. Ones already playing finish.
 settings-hidden-artists = Hidden artists
 settings-hidden-artists-none = No artists are hidden. To hide one, use Hide artist on their page or in a song's menu.
 settings-hidden-songs = Hidden songs
 settings-hidden-songs-none = No songs are hidden. To hide one, use Hide song in its menu.
+settings-personal-search = Personalized search results
+settings-personal-search-desc = YouTube Music orders songs, videos and the top result for your account. Off, they come as they do signed out, which often finds exact titles better.
 settings-playlist-suggestions = Suggested songs in playlists
 settings-playlist-suggestions-desc = Under your own playlists, songs YouTube Music suggests for them, each with a button to add it.
 settings-show-podcasts = Show podcasts
@@ -289,7 +314,7 @@ settings-skip-non-music-parts-desc = Jump over talking, skits and sponsor breaks
 settings-romanization = Romanization
 settings-romanization-desc = Japanese, Korean, Chinese, Cyrillic and other scripts in Latin letters. Timed with the lyrics when the source has it.
 settings-skip-romanization = Don't romanize these languages
-settings-skip-romanization-desc = Keep the original script when the lyrics source identifies one of these languages. Translation still works.
+settings-skip-romanization-desc = Keep the original script for these languages, even when the lyrics source doesn't name one. Translation still works.
 settings-roman-only = Romanized lyrics only
 settings-roman-only-desc = Show the romanization in place of each line. Keep the original where no romanization is available.
 settings-translation = Translation
@@ -299,7 +324,7 @@ settings-translate-fallback = Fallback translation language
 settings-translate-fallback-desc = Used when the song's lyrics are already in the main translation language.
 settings-translate-fallback-none = None
 settings-skip-translation = Don't translate these languages
-settings-skip-translation-desc = Keep the original lyrics when the source identifies one of these languages. Romanization still works.
+settings-skip-translation-desc = Keep the original lyrics in these languages. Romanization still works.
 settings-lyrics-look = Lyrics style
 settings-lyrics-look-desc = Another installed theme's lyrics, while the rest of the app keeps yours.
 settings-text-size = Text size
@@ -342,6 +367,7 @@ settings-earlier = Earlier
 settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
 settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the ⋯ menu in Now playing picks a different one for a single song.
+settings-lyrics-sources-no-key = Better Lyrics, BiniLyrics, QQ Music (Portato) and KuGou (Legato) only work in official Aeri releases. The other sources work here too.
 settings-lower = Lower
 settings-higher = Higher
 
@@ -368,6 +394,8 @@ settings-centered-search-bar = Centered search bar
 settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
 settings-artist-column = Artist column in song lists
 settings-artist-column-desc = Show artists in their own column on wide song lists instead of under the title.
+settings-playlist-track-numbers = Track numbers in playlists
+settings-playlist-track-numbers-desc = Show each song's position number to the left of its cover in playlists.
 settings-hide-covers = Hide cover art
 settings-hide-covers-desc = Leave every cover as its neutral tile and fetch none, so the backdrop and accent colors come from the theme instead of the song.
 settings-animated-background = Animated background
@@ -386,6 +414,10 @@ settings-high-refresh = High refresh rate
 settings-high-refresh-desc = Playback and animations run as fast as your screen refreshes, such as 120 fps. Uses more power while the window is visible.
 settings-smooth-scrolling = Smooth scrolling
 settings-smooth-scrolling-desc = A mouse wheel's notches glide. Off, each one scrolls at once. Touchpads scroll the same either way.
+settings-always-show-scrollbars = Always show scrollbars
+settings-always-show-scrollbars-desc = Show scrollbars even in themes that hide them.
+settings-compact-collection-actions = Compact playlist header actions
+settings-compact-collection-actions-desc = Use icon buttons for Library and Download, move Select and Radio into the overflow menu, and put the find box and Sort on a row of their own above the songs.
 settings-rubber-band-scrolling = Rubber band scrolling
 settings-rubber-band-scrolling-desc = A page pulls past its top or bottom and springs back. Off, it stops at its ends.
 settings-flat-background = Flat background
@@ -393,8 +425,18 @@ settings-flat-background-desc = One color behind the pages and Now playing, with
 settings-flat-background-colour = Background color
 settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menus and floating bars blur what's behind them, in themes that use it. Off, they're a little more solid.
+settings-np-playlist = Playlist link in Now playing
+settings-np-playlist-desc = When Up next is hidden, show the playlist in the header. Click its name to find the current song.
 settings-up-next-beside-lyrics = Up next beside lyrics
 settings-up-next-beside-lyrics-desc = In Now playing, the Lyrics and Queue buttons (and L and Q) can be on together, with the queue in a column beside the lyrics. Needs a wide window, and a theme that shows the cover beside the lyrics.
+settings-np-look = Now playing look
+settings-np-look-desc = How Now playing shows the song. The dots under the cover change it too.
+settings-np-rest = Fade out the controls
+settings-np-rest-desc = In Now playing, the buttons, the player bar and the mouse pointer fade away while music plays and nothing moves. Move the mouse to bring them back.
+settings-lyrics-hide-bar = Hide the player bar in lyrics
+settings-lyrics-hide-bar-desc = In Now playing, the bar slides away while lyrics show. Point at the bottom of the window to bring it back.
+settings-lyrics-hide-title = Hide the title and artist in lyrics
+settings-lyrics-hide-title-desc = In Now playing, the cover stands on its own while lyrics show.
 settings-classic-title-bar = Classic title bar
 settings-classic-title-bar-desc = Square window buttons along the top right, instead of in a notch. Now playing's buttons and the account button sit beside them.
 settings-pulse-with-the-music = Pulse with the music
@@ -426,8 +468,11 @@ settings-auto-mini-player = Switch to mini player when unfocused
 settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to Aeri brings back the full window; clicking the mini player keeps it.
 settings-pill-mini-player = Pill mini player
 settings-mini-autohide = Auto-hide controls
+settings-mini-scroll-action = Scroll action
+settings-mini-scroll-action-desc = What scrolling over the mini player does.
+settings-mini-scroll-volume = Volume
+settings-mini-scroll-seek = Seek track
 settings-mini-swipe = Swipe to a corner
-settings-mini-swipe-desc = A two-finger touchpad swipe over the mini player sends it to a screen corner, instead of changing the volume.
 settings-mini-autohide-desc = In lyrics mode, the top bar and player controls slide away, leaving only the lyrics. They come back while you point at the mini player.
 settings-mini-next-line = Show the next lyric line
 settings-mini-next-line-desc = Show the next line below the current one in a dimmer color when both lines fit.
@@ -443,6 +488,8 @@ settings-mini-cover-blur = Cover blur index
 settings-mini-cover-opacity = Cover opacity
 settings-mini-pill-opacity = Pill opacity
 settings-mini-pill-opacity-desc = How solid the pill's background is, and the card's without cover art. The text, cover and buttons stay solid.
+settings-mini-scale = Mini player scale
+settings-mini-scale-desc = Size of the mini player's text, artwork and controls, independent of the main window's zoom. Ctrl + plus / minus / 0 also adjusts it while the mini player is open.
 settings-keep-on-top = Keep on top
 settings-keep-on-top-desc = The mini player stays above other windows.
 settings-mini-all-spaces = Show on all desktops
@@ -474,7 +521,9 @@ settings-app-icon-warp = Warp
 ## Connections
 
 settings-stream-deck = Stream Deck
-settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
+settings-stream-deck-desc = Let a Stream Deck plugin or another app on this computer control playback and show the lyrics.
+settings-stream-deck-playlists = Manage playlists
+settings-stream-deck-playlists-desc = Let a Stream Deck plugin or other controller list your playlists and add songs to them.
 # The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
 settings-link-phone = Aeri on your phone
 # A name, like the app's own.
@@ -538,6 +587,14 @@ settings-link-sources-added =
         [one] Added { $count } source from { $name }. It's on, but not used for downloads.
        *[other] Added { $count } sources from { $name }. They're on, but not used for downloads.
     }
+# { $name } is the phone's name.
+settings-link-share-plays = Share my listening history with { $name }
+settings-link-share-plays-desc = Sends the plays of your history to { $name }, and takes its own in, over the encrypted connection. It's off until you turn it on, here and on { $name }, because a history joined with another one is hard to take apart again.
+# The button that sends what has changed here and asks for what has changed there, in everything the phones keep the same.
+settings-link-sync = Sync now
+settings-link-sync-desc = Send the phones what has changed here, and ask for what has changed there, now rather than as it happens.
+# A notice when that was done.
+settings-link-sync-done = Everything that syncs was looked through, and the phones told.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -599,7 +656,8 @@ settings-window-on-top-desc = The full window stays above other windows. The min
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
-settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or use its menu to show, hide or quit. On some desktops, such as GNOME, a click opens the menu. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
+settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or use its menu to show, hide or quit. On some desktops, such as GNOME, a click opens the menu. The mouse wheel over the icon changes the volume, where the desktop passes it on. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
+settings-close-to-tray-desc-macos = Keeps an icon in the menu bar. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit. Scrolling over the icon changes the volume.
 settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit.
 settings-close-to-tray = Close to tray
 settings-autostart = Open when you sign in
@@ -668,6 +726,12 @@ settings-no-opus = When a song has no Opus
 settings-no-opus-desc = A few songs only come as AAC.
 settings-no-opus-aac = Save it as AAC
 settings-no-opus-skip = Skip it
+settings-opus-as-ogg = Save Opus downloads as .ogg
+settings-opus-as-ogg-desc = Use the .ogg file extension instead of .opus for better compatibility with other players. No conversion happens; audio, cover art, metadata, and lyrics stay identical.
+settings-opus-as-ogg-prompt = Rename { $count } existing .opus file(s) to .ogg too?
+settings-opus-as-ogg-rename = Rename now
+settings-opus-as-ogg-keep = Keep as .opus
+settings-opus-as-ogg-renamed = Renamed { $count } .opus file(s) to .ogg.
 
 ## Network
 
@@ -675,7 +739,7 @@ settings-network = Network
 settings-backup-stream = Backup stream when songs stop
 settings-backup-stream-desc = Signed in, when YouTube stops a song with a bot check (this can happen on a VPN), play it from a stream that comes with the video. Uses more data.
 settings-local-network = Find speakers on your network
-settings-local-network-desc = Look for AirPlay and Chromecast speakers on your network, so the music can play on them. Your firewall may ask once to let the app through.
+settings-local-network-desc = Look for AirPlay, Chromecast and DLNA speakers (many TVs and smart monitors are one) on your network, so the music can play on them. Your firewall may ask once to let the app through.
 settings-local-network-hint = Your firewall may ask to let the app through
 settings-airplay-searching = Looking for speakers…
 settings-speakers-searching-more = Looking for more…
@@ -751,7 +815,7 @@ settings-audio-cache-limit = Space for played songs
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } of { $limit } used
 settings-history = Keep listening history
-settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer and isn't sent anywhere. Turned off, nothing new is noted.
+settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer unless you share it with a phone over Aeri Link. Turned off, nothing new is noted.
 settings-history-data = Listening history
 settings-clear-history = Clear history
 settings-export-history = Export history

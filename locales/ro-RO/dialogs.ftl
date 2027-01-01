@@ -4,6 +4,9 @@ dialog-clear-cache-title = Golești memoria cache?
 dialog-cache-freed-size = Se vor elibera { $size }.
 dialog-clear-history-title = Golești istoricul de ascultare?
 dialog-clear-history-body = Toate redările notate pe acest computer sunt șterse, pentru toate conturile. Acțiunea nu poate fi anulată.
+dialog-clear-recognized-title = Ștergi lista de piese identificate?
+dialog-clear-recognized-body = Lista de piese identificate va fi ștearsă de pe acest computer. Acțiunea nu poate fi anulată.
+dialog-clear-recognized = Șterge lista de piese identificate
 dialog-cache-frees-space = Se va elibera spațiu.
 dialog-delete-playlist-title = Ștergi playlistul?
 dialog-delete-playlist = Șterge playlistul
@@ -115,3 +118,13 @@ dialog-move-downloads-to = Dosarul nou
 dialog-move-downloads = Mută în Aeri
 dialog-move-downloads-keep = Păstrează dosarul vechi
 dialog-move-downloads-moving = Se mută muzica…
+dialog-pair-phone-title = Asociază un telefon
+dialog-pair-phone-body = Pe telefon, deschide Setări › Computer și introdu acest cod. Codul este valabil două minute.
+dialog-pair-phone-left = Timp rămas: { $time }
+dialog-pair-phone-out = Codul a expirat.
+dialog-pair-phone-new = Cod nou
+dialog-pair-phone-address =
+    { $count ->
+        [one] Dacă acest computer nu apare în lista de pe telefon, introdu adresa { $address }
+       *[other] Dacă acest computer nu apare în lista de pe telefon, introdu una dintre aceste adrese: { $address }
+    }

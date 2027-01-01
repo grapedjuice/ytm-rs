@@ -189,10 +189,14 @@ pub fn try_gpu_again() {
     if let Err(e) = std::fs::remove_file(cpu_fallback_file()) {
         log::warn!("sing: couldn't forget that the GPU failed: {e}");
     }
-    GPU_FAILED.store(false, Ordering::Relaxed);
-    CPU_UNPROVEN.store(false, Ordering::Relaxed);
+    let stopped = {
+        let failed = FAILED.lock().unwrap();
+        GPU_FAILED.store(false, Ordering::Relaxed);
+        CPU_UNPROVEN.store(false, Ordering::Relaxed);
+        failed.is_some()
+    };
     // The CPU failed too: the song's feeder has given up, and only starts anew this way.
-    if on() && failed().is_some() {
+    if on() && stopped {
         set_on(false);
         set_on(true);
     }
@@ -378,24 +382,28 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
         return Err(err);
     }
     e.job_model.store(model, Ordering::Relaxed);
-    e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
     let t = Instant::now();
-    let mut res = c.separate(rate, l, r, wanted);
-    // `try_gpu_again` came while the CPU had this segment, and the CPU failed: the GPU's turn.
-    if res.is_err() && wanted() && !on_cpu_after_failure() && c.try_gpu() {
+    let res = loop {
         e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
-        res = c.separate(rate, l, r, wanted);
-    }
+        let res = c.separate(rate, l, r, wanted);
+        let Err(err) = &res else { break res };
+        // Stopped because it's no longer wanted: not a failure.
+        if !wanted() {
+            break res;
+        }
+        // Under the lock `try_gpu_again` takes: it came while the CPU had this segment, and the
+        // GPU gets it now, or it finds the failure, and starts the song's vocals anew.
+        let mut failed = FAILED.lock().unwrap();
+        if on_cpu_after_failure() || !c.try_gpu() {
+            *failed = Some(format!("{err:#}"));
+            break res;
+        }
+    };
     log::debug!("sing: {:.1} s of song separated in {:.2} s", l.len() as f32 / rate as f32, t.elapsed().as_secs_f32());
     e.busy_since.store(0, Ordering::Relaxed);
     *e.last_used.lock().unwrap() = Instant::now();
     match &res {
-        // Stopped because it's no longer wanted: not a failure.
-        Err(_) if !wanted() => c.stop(),
-        Err(err) => {
-            c.stop();
-            *FAILED.lock().unwrap() = Some(format!("{err:#}"));
-        }
+        Err(_) => c.stop(),
         // Working again (on the processor, say): no longer failed.
         Ok(_) => {
             *FAILED.lock().unwrap() = None;

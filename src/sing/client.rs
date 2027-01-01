@@ -80,6 +80,14 @@ impl Client {
         self.conn = None;
     }
 
+    /// Go back to the GPU after it failed: the next segment starts a worker there.
+    pub fn try_gpu(&mut self) {
+        if self.ep() != self.preferred {
+            self.cpu = false;
+            self.conn = None;
+        }
+    }
+
     fn fall_back(&mut self, e: &anyhow::Error) {
         log::warn!("sing: {} worker failed, using the CPU from now on: {e:#}", self.ep().arg());
         self.cpu = true;
@@ -362,6 +370,24 @@ mod tests {
         let mut c = Client::new(spawn, Ep::DirectMl, true, Box::new(|| {}));
         c.separate(44_100, &[0.0], &[0.0], &|| true).unwrap();
         assert_eq!(*s.lock().unwrap(), [Ep::Cpu]);
+    }
+
+    #[test]
+    fn the_gpu_can_be_tried_again() {
+        let (mut c, spawned, fallbacks) = client(Some(Some(1)), false);
+        for _ in 0..3 {
+            c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
+        }
+        assert_eq!(c.ep(), Ep::Cpu);
+        c.try_gpu();
+        c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
+        assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu, Ep::DirectMl]);
+        // A working worker on the GPU is left alone, and another failure counts again.
+        c.try_gpu();
+        assert!(c.running());
+        c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
+        assert_eq!(c.ep(), Ep::Cpu);
+        assert_eq!(fallbacks.load(Ordering::Relaxed), 2);
     }
 
     #[test]

@@ -69,3 +69,4 @@ recognize-cancel = Cancel
 recognize-dismiss = Dismiss
 toast-lyrics-saved = Lyrics saved
 toast-lyrics-reset-failed = Couldn't reset the lyrics
+toast-sing-on-cpu = Sing failed on the graphics card. It runs on the CPU now, which is slower.

@@ -121,6 +121,10 @@ pub fn supported() -> bool {
 pub static CTL: source::Ctl = source::Ctl::new();
 /// Sing failed for good (no worker would start), for the UI.
 static FAILED: Mutex<Option<String>> = Mutex::new(None);
+/// Sing is on the CPU because the GPU failed, now or before.
+static GPU_FAILED: AtomicBool = AtomicBool::new(false);
+/// It failed just now, and the UI hasn't said so yet.
+static FELL_BACK: AtomicBool = AtomicBool::new(false);
 
 pub fn on() -> bool {
     CTL.on()
@@ -168,6 +172,24 @@ pub fn failed() -> Option<String> {
     FAILED.lock().unwrap().clone()
 }
 
+pub fn on_cpu_after_failure() -> bool {
+    GPU_FAILED.load(Ordering::Relaxed)
+}
+
+/// Whether Sing has moved to the CPU since this was last asked.
+pub fn take_fell_back() -> bool {
+    FELL_BACK.swap(false, Ordering::Relaxed)
+}
+
+/// Go back to the GPU from the next segment on.
+pub fn try_gpu_again() {
+    log::info!("sing: trying the GPU again");
+    if let Err(e) = std::fs::remove_file(cpu_fallback_file()) {
+        log::warn!("sing: couldn't forget that the GPU failed: {e}");
+    }
+    GPU_FAILED.store(false, Ordering::Relaxed);
+}
+
 /// The worker (and the shared client to it), started on the first segment.
 struct Engine {
     client: Mutex<client::Client>,
@@ -210,6 +232,7 @@ fn note_gpu_failed(file: &Path) {
 static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
     let (jobs, rx) = crossbeam_channel::unbounded::<source::Job>();
     let cpu = gpu_failed(&cpu_fallback_file());
+    GPU_FAILED.store(cpu, Ordering::Relaxed);
     let engine = Arc::new_cyclic(|weak: &std::sync::Weak<Engine>| {
         let weak = weak.clone();
         let spawn = Box::new(move |ep| match weak.upgrade() {
@@ -224,6 +247,8 @@ static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
         let on_fallback = Box::new(|| {
             let _ = std::fs::create_dir_all(dir());
             note_gpu_failed(&cpu_fallback_file());
+            GPU_FAILED.store(true, Ordering::Relaxed);
+            FELL_BACK.store(true, Ordering::Relaxed);
         });
         Engine {
             client: Mutex::new(client::Client::new(spawn, client::Ep::preferred(), cpu, on_fallback)),
@@ -325,6 +350,9 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
     }
     if e.killed.swap(false, Ordering::SeqCst) {
         c.stop();
+    }
+    if !on_cpu_after_failure() {
+        c.try_gpu();
     }
     // Another model chosen since it started (a segment was in it as it was chosen).
     let model = CTL.model();

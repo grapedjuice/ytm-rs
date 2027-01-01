@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lyrics::{LyricsSet, Provider, SyncKind};
+use crate::lyrics::{LyricsSet, Provider};
 
 /// Bumped when what an entry holds changes, so old entries read as misses (`Entry::current`).
 const VERSION: u32 = 3;
@@ -43,9 +43,7 @@ impl Entry {
     /// is kept whatever it shows.
     fn current(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> bool {
         self.version == VERSION
-            || (self.version == 1 || self.version == 2)
-                && (self.set.get(Provider::LrclibWord).is_some()
-                    || shown(&self.video_id, &self.set).is_some_and(|p| matches!(p.sync(), SyncKind::Syllable | SyncKind::Word)))
+            || (self.version == 1 || self.version == 2) && !self.set.missing_lrclib_word(shown(&self.video_id, &self.set))
     }
 }
 
@@ -137,8 +135,11 @@ impl DiskCache {
     }
 
     /// The kept lyrics (`Some(empty)` for a kept "no lyrics"), unless there are none, they've
-    /// expired or the file can't be read. Blocking IO: call from `spawn_blocking`.
-    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<LyricsSet> {
+    /// expired or the file can't be read. The `bool` says the entry is from before LRCLib's
+    /// word-timed lyrics were a source, kept only because a fresh look wouldn't change what
+    /// shows: whoever keeps or saves them keeps that with them. Blocking IO: call from
+    /// `spawn_blocking`.
+    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<(LyricsSet, bool)> {
         let path = self.file(video_id, netease)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode::<Entry>(&bytes) {
@@ -158,7 +159,7 @@ impl DiskCache {
         }
         // Its modified time is when it was last used, which is what the sweep trims by.
         crate::cache::touch(&path);
-        Some(entry.set)
+        Some((entry.set, entry.version < VERSION))
     }
 
     /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
@@ -236,7 +237,9 @@ mod tests {
     fn stores_then_loads() {
         let c = cache("roundtrip");
         c.store("abc_DEF-123", false, &set("hello"), 10);
-        assert_eq!(text(&c.load("abc_DEF-123", false, 20).unwrap()), "hello");
+        let (got, old) = c.load("abc_DEF-123", false, 20).unwrap();
+        assert_eq!(text(&got), "hello");
+        assert!(!old, "just stored, at the current version");
         // Another NetEase setting is another entry.
         assert!(c.load("abc_DEF-123", true, 20).is_none());
         assert!(c.load("other", false, 20).is_none());
@@ -261,7 +264,7 @@ mod tests {
     fn no_lyrics_is_served_within_its_ttl() {
         let c = cache("negative");
         c.store("none", false, &LyricsSet::default(), 0);
-        let got = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'");
+        let (got, _) = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'");
         assert!(got.sources.is_empty());
         // The longer wait is for lyrics that were found, not for these.
         assert!(c.load("none", false, NONE + 1).is_none());
@@ -318,9 +321,11 @@ mod tests {
         // Plain lyrics likewise, of either old version.
         keep("plain", 1, Provider::YoutubePlain);
         assert!(c.load("plain", false, 1).is_none());
-        // Already showing word-timed lyrics: kept, to spare the lyrics service.
+        // Already showing word-timed lyrics: kept, to spare the lyrics service, but
+        // still old: saving them for a download mustn't mark them freshly looked up.
         keep("rich", 2, Provider::BLyricsRich);
-        assert!(c.load("rich", false, 1).is_some());
+        let (got, old) = c.load("rich", false, 1).unwrap();
+        assert!(!got.sources.is_empty() && old);
         // The sweep goes by the same.
         keep("lrclib-line", 2, Provider::LrclibSynced);
         c.sweep_to(1, u64::MAX);

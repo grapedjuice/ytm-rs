@@ -405,6 +405,15 @@ impl LyricsSet {
         self.sources.iter().find(|l| l.provider == p)
     }
 
+    /// Whether lyrics looked up before LRCLib's word-timed ones were a source are worth
+    /// looking up again for them: they don't hold LRCLib's, and what shows (`shown` says
+    /// which source does) isn't word-timed either, so a fresh look could change what
+    /// shows. Otherwise it wouldn't, and sparing it spares the lyrics service.
+    pub fn missing_lrclib_word(&self, shown: Option<Provider>) -> bool {
+        self.get(Provider::LrclibWord).is_none()
+            && !shown.is_some_and(|p| matches!(p.sync(), SyncKind::Syllable | SyncKind::Word))
+    }
+
     /// Unison lyrics saved before they carried its credit get one crediting Unison alone,
     /// linked to `video_id`'s page there: who submitted them comes with the next fresh look.
     pub fn credit_unison(&mut self, video_id: &str) {
@@ -635,9 +644,21 @@ pub struct Client {
     /// this run.
     key_refused: AtomicBool,
     /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    recent: std::sync::Mutex<std::collections::VecDeque<Recent>>,
     /// What's kept between runs, behind `recent`.
     disk: std::sync::Arc<crate::lyrics_cache::DiskCache>,
+}
+
+/// A song's lyrics kept for replays. `old` ones were looked up before LRCLib's
+/// word-timed lyrics were a source, and are kept only while a fresh look wouldn't
+/// change what shows (`LyricsSet::missing_lrclib_word`): the listener putting a
+/// line-timed source first sends the next play back for that look, and a download
+/// saving them keeps them old rather than marking them freshly looked up.
+struct Recent {
+    video_id: String,
+    netease: bool,
+    set: LyricsSet,
+    old: bool,
 }
 
 const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
@@ -691,11 +712,13 @@ impl Client {
     }
 
     /// Every source's lyrics for a song: the Better Lyrics stream, Unison, LRCLib and
-    /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together.
-    pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<LyricsSet> {
+    /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together. The `bool` says
+    /// they are `old` (see `Recent`): kept from before LRCLib's word-timed lyrics were
+    /// a source, with no fresh look behind them.
+    pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<(LyricsSet, bool)> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
-            return Ok(l.clone());
+        if let Some(hit) = self.recent_hit(q.video_id, netease_on, crate::downloads::chosen_source) {
+            return Ok(hit);
         }
         let kept = tokio::task::spawn_blocking({
             let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
@@ -704,10 +727,10 @@ impl Client {
         .await
         .ok()
         .flatten();
-        if let Some(set) = kept {
+        if let Some((set, old)) = kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            self.remember(q.video_id, netease_on, &set);
-            return Ok(set);
+            self.remember(q.video_id, netease_on, &set, old);
+            return Ok((set, old));
         }
         log::info!("lyrics cache: miss for {}", q.video_id);
         let netease = async {
@@ -781,13 +804,28 @@ impl Client {
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
-        self.remember(q.video_id, netease_on, &set);
-        Ok(set)
+        self.remember(q.video_id, netease_on, &set, false);
+        Ok((set, false))
+    }
+
+    /// A replay's kept lyrics, unless they are old and what shows has changed since
+    /// they were kept (`shown` says which source does now): those go, and the play
+    /// looks again instead of the old set hiding LRCLib's word-timed lyrics.
+    fn recent_hit(&self, video_id: &str, netease_on: bool, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<(LyricsSet, bool)> {
+        let hit = {
+            let recent = self.recent.lock().unwrap();
+            recent.iter().find(|r| r.video_id == video_id && r.netease == netease_on).map(|r| (r.set.clone(), r.old))?
+        };
+        if hit.1 && hit.0.missing_lrclib_word(shown(video_id, &hit.0)) {
+            self.recent.lock().unwrap().retain(|r| !(r.video_id == video_id && r.netease == netease_on));
+            return None;
+        }
+        Some(hit)
     }
 
     /// Keeps a song's lyrics for replays, unless there are none or a source failed: like
     /// what's kept on disk, a partial answer is looked up again on the next play.
-    fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
+    fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet, old: bool) {
         if set.sources.is_empty() || set.incomplete {
             return;
         }
@@ -795,11 +833,11 @@ impl Client {
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((video_id.to_owned(), netease_on, set.clone()));
+        recent.push_back(Recent { video_id: video_id.to_owned(), netease: netease_on, set: set.clone(), old });
     }
 
     pub fn invalidate_recent(&self, video_id: &str) {
-        self.recent.lock().unwrap().retain(|(id, _, _)| id != video_id);
+        self.recent.lock().unwrap().retain(|r| r.video_id != video_id);
     }
 
     pub fn load_custom(&self, video_id: &str) -> Option<LyricsSet> {
@@ -2864,13 +2902,39 @@ mod incomplete_tests {
         let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-{}", std::process::id()));
         let client = Client::new(reqwest::Client::new(), &dir);
         let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
-        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
-        client.remember("partial", false, &LyricsSet::new(sources.clone(), true));
+        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|r| r.video_id == id);
+        client.remember("partial", false, &LyricsSet::new(sources.clone(), true), false);
         assert!(!kept("partial"), "a source failed: the next play looks again");
-        client.remember("none", false, &LyricsSet::default());
+        client.remember("none", false, &LyricsSet::default(), false);
         assert!(!kept("none"));
-        client.remember("whole", false, &LyricsSet::new(sources, false));
+        client.remember("whole", false, &LyricsSet::new(sources, false), false);
         assert!(kept("whole"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_lyrics_kept_for_replays_are_checked_against_what_shows_now() {
+        use super::{parse_plain, Client, Lyrics, Provider};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-old-{}", std::process::id()));
+        let client = Client::new(reqwest::Client::new(), &dir);
+        // Looked up before LRCLib's word-timed lyrics were a source: rich ones show,
+        // so they were kept, but its line-timed ones are there too.
+        let sources = vec![
+            Lyrics::new(Provider::BLyricsRich, parse_plain("a line"), None, vec![]).unwrap(),
+            Lyrics::new(Provider::LrclibSynced, parse_plain("a line"), None, vec![]).unwrap(),
+        ];
+        client.remember("old", false, &LyricsSet::new(sources.clone(), false), true);
+        // Rich still shows: kept, and still old, so a download saving them keeps them so.
+        let hit = client.recent_hit("old", false, |_, _| Some(Provider::BLyricsRich)).unwrap();
+        assert!(hit.1, "no fresh look behind them");
+        // The listener puts the line-timed source first: the next play looks again,
+        // and the old set is gone rather than hiding LRCLib's word-timed lyrics.
+        assert!(client.recent_hit("old", false, |_, _| Some(Provider::LrclibSynced)).is_none());
+        assert!(client.recent_hit("old", false, |_, _| Some(Provider::BLyricsRich)).is_none());
+        // A fresh look's lyrics are kept whatever shows.
+        client.remember("fresh", false, &LyricsSet::new(sources, false), false);
+        let hit = client.recent_hit("fresh", false, |_, _| Some(Provider::LrclibSynced)).unwrap();
+        assert!(!hit.1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

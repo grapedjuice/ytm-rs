@@ -1418,14 +1418,17 @@ fn file_age(file: &Path) -> Option<std::time::Duration> {
 
 /// Keep a downloaded song's lyrics for offline, and bring the file's lyrics tag (for
 /// other players) up to date. Nothing for a song that isn't downloaded, or lyrics that
-/// are empty.
+/// are empty. The listener's own lyrics, with nothing to look up again for.
 pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
-    save_lyrics_if(video_id, set, || true);
+    save_lyrics_if(video_id, set, false, || true);
 }
 
 /// `save_lyrics`, when `keep` (asked once it's this write's turn) still wants it: an
 /// automatic look that finished after custom lyrics were saved doesn't write over them.
-pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, keep: impl FnOnce() -> bool) {
+/// `old` lyrics, from before LRCLib's word-timed ones were a source and kept only
+/// because a fresh look wouldn't change what shows, are saved as old (version 0): the
+/// look that finds LRCLib's is still owed when what shows changes.
+pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, old: bool, keep: impl FnOnce() -> bool) {
     let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return };
     if set.sources.is_empty() {
         return;
@@ -1434,15 +1437,21 @@ pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, keep: impl FnOnce() -> bo
     // back what they replace.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if keep() {
-        save_locked(&settled(&audio), &file, video_id, set, chosen_source);
+        save_locked(&settled(&audio), &file, video_id, set, saved_version(old), chosen_source);
     }
+}
+
+/// The version lyrics are saved at: old ones (see `save_lyrics_if`) stay at 0, so
+/// they're looked up again once a fresh look could change what shows.
+fn saved_version(old: bool) -> u32 {
+    if old { 0 } else { SAVED_LYRICS_VERSION }
 }
 
 /// Write `set` to the lyrics `file` and `audio`'s tag. Call with `WRITING` held. A tag
 /// that couldn't be written isn't noted: it's tried again the next time the song plays.
-fn save_locked(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) {
+fn save_locked(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, version: u32, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) {
     let tagged = tag_lyrics_locked(audio, video_id, set, chosen).map(tag_key);
-    let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged, version: SAVED_LYRICS_VERSION }).unwrap_or_default();
+    let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged, version }).unwrap_or_default();
     let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(file, json));
     if let Err(e) = saved {
         log::warn!("couldn't save the lyrics of {video_id}: {e}");
@@ -1455,19 +1464,19 @@ fn save_locked(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chose
 /// nothing leaves the file and tag alone. Nothing when `keep` (asked once it's this
 /// write's turn) no longer wants it, as when custom lyrics were saved again meanwhile.
 /// The saved lyrics that couldn't be removed are an error.
-pub fn reset_lyrics(video_id: &str, set: &LyricsSet, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
+pub fn reset_lyrics(video_id: &str, set: &LyricsSet, old: bool, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
     let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return Ok(()) };
-    reset_files(&audio, &file, video_id, set, chosen_source, keep)
+    reset_files(&audio, &file, video_id, set, old, chosen_source, keep)
 }
 
-fn reset_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
+fn reset_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, old: bool, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if !keep() {
         return Ok(());
     }
     let audio = &settled(audio);
     if !set.sources.is_empty() {
-        save_locked(audio, file, video_id, set, chosen);
+        save_locked(audio, file, video_id, set, saved_version(old), chosen);
         return Ok(());
     }
     if set.incomplete {
@@ -1503,7 +1512,7 @@ fn keep_custom_files(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(
         Some(saved) if json(&saved.set) == json(&set) => {
             sync_tag_locked(audio, file, video_id, chosen, saved, false);
         }
-        _ => save_locked(audio, file, video_id, &set, chosen),
+        _ => save_locked(audio, file, video_id, &set, SAVED_LYRICS_VERSION, chosen),
     }
 }
 
@@ -3725,25 +3734,33 @@ mod tests {
 
         // A look that failed part way and found nothing leaves them, file and tag.
         let failed = LyricsSet { incomplete: true, ..Default::default() };
-        reset_files(&audio, &file, "o", &failed, local, || true).unwrap();
+        reset_files(&audio, &file, "o", &failed, false, local, || true).unwrap();
         assert_eq!(read_saved(&file).unwrap().set.sources[0].lines[0].text, "mine");
         assert!(read_tags(&audio).unwrap().lyrics.is_some_and(|l| l.contains("mine")));
 
         // A reset that a newer save came before leaves them.
-        reset_files(&audio, &file, "o", &LyricsSet::default(), local, || false).unwrap();
+        reset_files(&audio, &file, "o", &LyricsSet::default(), false, local, || false).unwrap();
         assert!(file.is_file());
 
         // Reset with nobody having lyrics: the saved ones go, the tag goes, the title stays.
-        reset_files(&audio, &file, "o", &LyricsSet::default(), local, || true).unwrap();
+        reset_files(&audio, &file, "o", &LyricsSet::default(), false, local, || true).unwrap();
         assert!(!file.exists());
         let tags = read_tags(&audio).unwrap();
         assert_eq!((tags.lyrics, tags.title.as_deref()), (None, Some("Song")));
         // Again, with nothing left to remove: fine.
-        reset_files(&audio, &file, "o", &LyricsSet::default(), local, || true).unwrap();
+        reset_files(&audio, &file, "o", &LyricsSet::default(), false, local, || true).unwrap();
 
         // Custom lyrics cleared meanwhile aren't put back.
         keep_custom_files(&audio, &file, "o", local, || None);
         assert!(!file.exists());
+
+        // Old automatic lyrics, from before LRCLib's word-timed ones were a source,
+        // stay old when a reset saves them: the fresh look is still owed. A fresh
+        // look's are saved at the current version.
+        reset_files(&audio, &file, "o", &custom, true, local, || true).unwrap();
+        assert_eq!(read_saved(&file).unwrap().version, 0);
+        reset_files(&audio, &file, "o", &custom, false, local, || true).unwrap();
+        assert_eq!(read_saved(&file).unwrap().version, SAVED_LYRICS_VERSION);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3755,7 +3772,7 @@ mod tests {
         let (audio, file) = (dir.join("song.mp3"), dir.join("lyrics").join("o.json"));
         std::fs::create_dir_all(file.join("inside")).unwrap();
         let none = |_: &str, _: &LyricsSet| None;
-        assert!(reset_files(&audio, &file, "o", &LyricsSet::default(), none, || true).is_err());
+        assert!(reset_files(&audio, &file, "o", &LyricsSet::default(), false, none, || true).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

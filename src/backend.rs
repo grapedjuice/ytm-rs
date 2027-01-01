@@ -2127,12 +2127,12 @@ impl Backend {
                             Resp::Lyrics { video_id: track.id, lyrics, custom, edit }
                         }
                         Ok(true) => {
-                            let set = self.fetch_lyrics(&track).await;
+                            let (set, old) = self.fetch_lyrics(&track).await;
                             let (store, id, keep) = (self.lyrics.clone(), track.id.clone(), set.clone());
                             let reset = tokio::task::spawn_blocking(move || {
                                 let edits = lyrics_edits();
                                 if lyrics_edit_now(&edits, &id) == Some(edit) {
-                                    crate::downloads::reset_lyrics(&id, &keep, || !store.has_custom(&id))
+                                    crate::downloads::reset_lyrics(&id, &keep, old, || !store.has_custom(&id))
                                 } else {
                                     Ok(())
                                 }
@@ -3169,7 +3169,7 @@ impl Backend {
             return (custom_set, true);
         }
         if crate::downloads::path(&t.id).is_none() {
-            return (self.fetch_lyrics(t).await, false);
+            return (self.fetch_lyrics(t).await.0, false);
         }
         let (saved, age) = tokio::task::spawn_blocking({
             let id = t.id.clone();
@@ -3203,14 +3203,15 @@ impl Backend {
         let id = t.id.clone();
         let started = tokio::task::spawn_blocking(move || lyrics_edit_now(&lyrics_edits(), &id)).await.unwrap_or_default();
         let fresh = tokio::spawn(async move {
-            let set = this.fetch_lyrics(&t).await;
+            let (set, old) = this.fetch_lyrics(&t).await;
             let keep = set.clone();
             let store = this.lyrics.clone();
             // Custom lyrics saved meanwhile stay: checked once it's this write's turn.
+            // Old lyrics kept from the cache are saved as old, not as a fresh look's.
             let _ = tokio::task::spawn_blocking(move || {
                 let edits = lyrics_edits();
                 if lyrics_edit_now(&edits, &t.id) == started {
-                    crate::downloads::save_lyrics_if(&t.id, &keep, || !store.has_custom(&t.id));
+                    crate::downloads::save_lyrics_if(&t.id, &keep, old, || !store.has_custom(&t.id));
                 }
             })
             .await;
@@ -3247,7 +3248,9 @@ impl Backend {
         (set, false)
     }
 
-    async fn fetch_lyrics(&self, t: &Track) -> LyricsSet {
+    /// A song's lyrics, and whether they are old ones kept from the cache with no
+    /// fresh look behind them (see `lyrics::Client::fetch`).
+    async fn fetch_lyrics(&self, t: &Track) -> (LyricsSet, bool) {
         let artist = t.artist_line();
         let (bare_song, main_artist) = ytm::lyrics_names(t);
         let query = lyrics::Query {
@@ -3262,15 +3265,15 @@ impl Backend {
             bare_song: &bare_song,
             main_artist: &main_artist,
         };
-        let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id, query.duration.unwrap_or(0) as i32 * 1000)).await.unwrap_or_else(|e| {
+        let (mut set, old) = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id, query.duration.unwrap_or(0) as i32 * 1000)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
-            LyricsSet { incomplete: true, ..Default::default() }
+            (LyricsSet { incomplete: true, ..Default::default() }, false)
         });
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
             set.sources.retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));
         }
-        set
+        (set, old)
     }
 
     /// The song's length from its stream, for a track listed without one (some home,
@@ -6898,9 +6901,7 @@ fn saved_lyrics_current(saved: &LyricsSet, version: u32, age: Option<std::time::
         && !saved.incomplete
         && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
         && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
-        && (version >= crate::downloads::SAVED_LYRICS_VERSION
-            || saved.get(lyrics::Provider::LrclibWord).is_some()
-            || shown.is_some_and(|p| matches!(p.sync(), lyrics::SyncKind::Syllable | lyrics::SyncKind::Word)))
+        && (version >= crate::downloads::SAVED_LYRICS_VERSION || !saved.missing_lrclib_word(shown))
 }
 
 #[cfg(test)]

@@ -101,6 +101,12 @@ impl Entry {
         Self { id: EntryId::next(), track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
     }
 
+    /// A queue entry with an already allocated identity, for a row that keeps its place
+    /// while its source is redrawn.
+    pub(super) fn with_id(id: EntryId, track: Track, jam: Option<JamEntry>) -> Self {
+        Self { id, track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
+    }
+
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.

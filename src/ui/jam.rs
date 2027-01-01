@@ -825,23 +825,47 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
         return;
     }
     app.queue.index = Some(state.index.min(state.queue.len() - 1));
-    app.queue.entries = room_entries(state);
+    let entries = room_entries(state, &app.queue.entries);
+    app.queue.entries = entries;
     app.jam.last = Some((tick, at));
     sync(app);
 }
 
-fn room_entries(state: RoomState) -> Vec<Entry> {
+fn room_entries(state: RoomState, previous: &[Entry]) -> Vec<Entry> {
     let RoomState { queue, entries, by, owner, .. } = state;
-    if entries.len() == queue.len() {
-        return queue.into_iter().zip(entries).map(|(track, jam)| Entry::new(track, jam)).collect();
-    }
-    // Older hosts only provided one attribution per song.
-    queue.into_iter().map(|track| {
-        let by = by.get(&track.id).cloned();
-        let owner = owner.get(&track.id).cloned();
-        let jam = (by.is_some() || owner.is_some()).then(|| QueueEntry::new(owner.unwrap_or_default(), by));
-        Entry::new(track, jam)
-    }).collect()
+    let rows: Vec<(Track, Option<QueueEntry>)> = if entries.len() == queue.len() {
+        queue.into_iter().zip(entries).collect()
+    } else {
+        // Older hosts only provided one attribution per song.
+        queue
+            .into_iter()
+            .map(|track| {
+                let by = by.get(&track.id).cloned();
+                let owner = owner.get(&track.id).cloned();
+                let jam = (by.is_some() || owner.is_some()).then(|| QueueEntry::new(owner.unwrap_or_default(), by));
+                (track, jam)
+            })
+            .collect()
+    };
+    let mut available: Vec<&Entry> = previous.iter().collect();
+    rows.into_iter()
+        .map(|(track, jam)| {
+            let id = available.iter().position(|old| same_room_row(old, &track, jam.as_ref())).map(|at| available.remove(at).id);
+            match id {
+                Some(id) => Entry::with_id(id, track, jam),
+                None => Entry::new(track, jam),
+            }
+        })
+        .collect()
+}
+
+fn same_room_row(entry: &Entry, track: &Track, jam: Option<&QueueEntry>) -> bool {
+    entry.track.id == track.id
+        && match (entry.jam.as_deref(), jam) {
+            (None, None) => true,
+            (Some(old), Some(new)) => old.owner == new.owner && old.by == new.by,
+            _ => false,
+        }
 }
 
 /// Whether a guest crossfades into the room's next song: from a song that was ending,
@@ -1275,7 +1299,7 @@ mod order_tests {
         let state = host_state(&entries, 0, &tick, GuestCap::default(), false);
         assert_eq!(state.queue, vec![song; 3]);
         let wire = serde_json::to_vec(&state).unwrap();
-        let queue = room_entries(serde_json::from_slice(&wire).unwrap());
+        let queue = room_entries(serde_json::from_slice(&wire).unwrap(), &[]);
         assert_eq!(queue[0].jam.as_deref(), Some(&a));
         assert!(queue[1].jam.is_none());
         assert_eq!(queue[2].jam.as_deref(), Some(&b));
@@ -1283,8 +1307,25 @@ mod order_tests {
 
         let legacy = RoomState { entries: vec![], ..state };
         let wire = serde_json::to_vec(&legacy).unwrap();
-        let queue = room_entries(serde_json::from_slice(&wire).unwrap());
+        let queue = room_entries(serde_json::from_slice(&wire).unwrap(), &[]);
         assert!(queue.iter().all(|e| e.jam.as_ref().is_some_and(|j| j.owner == "b" && j.by.as_deref() == Some("Bob"))));
+    }
+
+    #[test]
+    fn room_state_updates_keep_the_row_ids() {
+        let song = Track { id: "dQw4w9WgXcQ".into(), ..Default::default() };
+        let other = Track { id: "other".into(), ..Default::default() };
+        let a = QueueEntry::new("a".into(), Some("Alice".into()));
+        let rows = [Entry::new(song.clone(), None), Entry::new(other, Some(a))];
+        let tick = Tick { vid: song.id.clone(), pos: 0, playing: true };
+        let playing = host_state(&rows, 0, &tick, GuestCap::default(), false);
+        let guest = room_entries(playing.clone(), &[]);
+        let ids: Vec<_> = guest.iter().map(|entry| entry.id).collect();
+
+        // A pause changes only the playback fields of the host's state.
+        let paused = RoomState { playing: false, ..playing };
+        let updated = room_entries(paused, &guest);
+        assert_eq!(updated.iter().map(|entry| entry.id).collect::<Vec<_>>(), ids);
     }
 
     /// The owners in By listener's order.

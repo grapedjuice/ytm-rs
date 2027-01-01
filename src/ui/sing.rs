@@ -277,7 +277,9 @@ fn controls(app: &mut App, ui: &mut Ui) {
             text(ui, &s, 12.5, color);
         }
         if sing::on_cpu_after_failure() {
-            text(ui, crate::tr!("sing-on-cpu"), 12.5, theme::text_dim());
+            if sing::failed().is_none() {
+                text(ui, crate::tr!("sing-on-cpu"), 12.5, theme::text_dim());
+            }
             if widgets::pill(ui, crate::tr!("sing-try-gpu"), None, false).clicked() {
                 sing::try_gpu_again();
             }

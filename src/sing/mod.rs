@@ -123,7 +123,9 @@ pub static CTL: source::Ctl = source::Ctl::new();
 static FAILED: Mutex<Option<String>> = Mutex::new(None);
 /// Sing is on the CPU because the GPU failed, now or before.
 static GPU_FAILED: AtomicBool = AtomicBool::new(false);
-/// It failed just now, and the UI hasn't said so yet.
+/// It failed, and the CPU hasn't finished a segment in its place yet.
+static CPU_UNPROVEN: AtomicBool = AtomicBool::new(false);
+/// The CPU has taken over from it, and the UI hasn't said so yet.
 static FELL_BACK: AtomicBool = AtomicBool::new(false);
 
 pub fn on() -> bool {
@@ -188,6 +190,12 @@ pub fn try_gpu_again() {
         log::warn!("sing: couldn't forget that the GPU failed: {e}");
     }
     GPU_FAILED.store(false, Ordering::Relaxed);
+    CPU_UNPROVEN.store(false, Ordering::Relaxed);
+    // The CPU failed too: the song's feeder has given up, and only starts anew this way.
+    if on() && failed().is_some() {
+        set_on(false);
+        set_on(true);
+    }
 }
 
 /// The worker (and the shared client to it), started on the first segment.
@@ -248,7 +256,7 @@ static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
             let _ = std::fs::create_dir_all(dir());
             note_gpu_failed(&cpu_fallback_file());
             GPU_FAILED.store(true, Ordering::Relaxed);
-            FELL_BACK.store(true, Ordering::Relaxed);
+            CPU_UNPROVEN.store(true, Ordering::Relaxed);
         });
         Engine {
             client: Mutex::new(client::Client::new(spawn, client::Ep::preferred(), cpu, on_fallback)),
@@ -384,7 +392,12 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
             *FAILED.lock().unwrap() = Some(format!("{err:#}"));
         }
         // Working again (on the processor, say): no longer failed.
-        Ok(_) => *FAILED.lock().unwrap() = None,
+        Ok(_) => {
+            *FAILED.lock().unwrap() = None;
+            if CPU_UNPROVEN.swap(false, Ordering::Relaxed) {
+                FELL_BACK.store(true, Ordering::Relaxed);
+            }
+        }
     }
     res
 }

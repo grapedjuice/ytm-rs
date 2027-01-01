@@ -27,11 +27,6 @@ themes-installed = Yüklü
 themes-remove = Kaldır
 themes-update-available = Güncelleme var
 themes-import = Tema dosyası içe aktar
-themes-community = Topluluk temaları
-themes-popular = Popüler
-themes-new = Yeni
-themes-show-more = Daha fazla göster
-themes-all-installed = Bunların hepsi sizde zaten var.
 themes-browse = Tüm temalara göz at
 themes-downloads =
     { $count ->
@@ -39,29 +34,6 @@ themes-downloads =
        *[other] { $count } indirme
     }
 themes-by-and-downloads = { $name } tarafından · { $downloads }
-themes-by-and-age = { $name } · { $age }
-themes-age-today = bugün
-themes-age-yesterday = dün
-themes-age-days =
-    { $count ->
-        [one] { $count } gün önce
-       *[other] { $count } gün önce
-    }
-themes-age-weeks =
-    { $count ->
-        [one] { $count } hafta önce
-       *[other] { $count } hafta önce
-    }
-themes-age-months =
-    { $count ->
-        [one] { $count } ay önce
-       *[other] { $count } ay önce
-    }
-themes-age-years =
-    { $count ->
-        [one] { $count } yıl önce
-       *[other] { $count } yıl önce
-    }
 themes-link-install = Bu temayı yükle
 themes-applied = { $name } teması uygulandı
 themes-installed-toast = { $name } yüklendi

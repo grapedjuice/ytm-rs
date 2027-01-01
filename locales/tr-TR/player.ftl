@@ -100,12 +100,6 @@ player-sleep-minutes = { $minutes } dk
 player-sleep-song-end = Şarkının sonu
 player-search-lyrics = Şarkı sözü ara…
 player-reset-lyrics = Otomatik şarkı sözlerine dön
-np-look-theme = Kapak
-np-look-record = Plak
-np-look-poster = Poster
-np-look-words = Yalnızca sözler
-np-look-previous = Önceki görünüm
-np-look-next = Sonraki görünüm
 # Sing: turns the singer down so you can sing along
 sing = Birlikte söyle
 sing-tip = Birlikte söyleyin: şarkıcının sesini kısın

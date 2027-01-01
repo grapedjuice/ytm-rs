@@ -1269,13 +1269,15 @@ mod tests {
         stream.set_volume(0.3);
         fake.expect(&["SetVolume 15"]);
 
-        // What it has is dropped for a new stream, which goes on from there.
+        // What it has is dropped for a new stream, which goes on from there. So is a chunk
+        // that was taken up and hadn't gone out yet.
         stream.flush();
         fake.expect(&["Set", "Play"]);
         let old = fake.hears(0, AHEAD).len();
         let new = fake.hears(1, 10_000);
         let sent = (old - 44) as i32 / 4;
-        assert!((frames(&new)[0] - (sent % 30_000 + 1)).abs() <= 1, "{} after {sent}", frames(&new)[0]);
+        let past = (frames(&new)[0] - sent).rem_euclid(30_000);
+        assert!((0..=CHUNK as i32 + 2).contains(&past), "{} after {sent}", frames(&new)[0]);
 
         drop(stream);
         fake.expect(&["Stop"]);

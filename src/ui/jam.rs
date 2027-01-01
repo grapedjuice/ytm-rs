@@ -91,6 +91,10 @@ pub struct Session {
     last: Option<(Tick, Instant)>,
     /// The song we started for the room, and when we asked for it.
     loaded: Option<String>,
+    /// Our copy of the loaded song played out. A guest playing ahead reaches the end
+    /// before the host does, and a host repeating the song keeps its ID, so the loaded
+    /// song never changes and nothing would start it again.
+    pub finished: bool,
     /// The last song reported to YouTube as played, so pauses don't count it twice.
     reported: Option<String>,
     load_started: Option<Instant>,
@@ -465,6 +469,15 @@ fn resolve_sync_seek(mode: SyncMode, pending: bool, live: bool, off_ms: i64, fad
         SyncMode::Force => !fading,
     };
     (seek, false)
+}
+
+/// Whether a guest whose copy of the room's song played out starts it again: the host is
+/// still playing that song, and the host's position (plus the open-ahead the guest
+/// starts with) is before the end. At or past the end the host is finishing or repeating
+/// the song, whose next tick brings the position to start from: starting it again then
+/// would only loop at the very end.
+fn guest_restart(finished: bool, tick_playing: bool, target: Duration, end: Duration, ahead: Duration) -> bool {
+    finished && tick_playing && target.saturating_add(ahead) < end
 }
 
 /// The part of the queue the room sees, the playing song's position, and a signature
@@ -927,6 +940,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
         app.queue.entries.clear();
         app.queue.index = None;
         app.jam.loaded = None;
+        app.jam.finished = false;
         app.audio.send(AudioCmd::Stop);
         app.jam.last = None;
         return;
@@ -1007,6 +1021,7 @@ fn sync_with(app: &mut App, mode: SyncMode) {
             app.jam.reported = Some(tick.vid.clone());
             app.jam.loaded = Some(tick.vid.clone());
             app.jam.load_started = Some(Instant::now());
+            app.jam.finished = false;
             app.jam.fading = fade.then(|| Instant::now() + Duration::from_secs(app.crossfade_secs as u64));
             let was = std::mem::replace(&mut app.handoff, fade);
             app.play_current_at(target + ahead, report);
@@ -1023,6 +1038,7 @@ fn sync_with(app: &mut App, mode: SyncMode) {
             // Paused: show the song at the host's position without loading it.
             app.audio.send(AudioCmd::Stop);
             app.jam.loaded = None;
+            app.jam.finished = false;
             app.resume_at = Some(target);
             app.audio.status.position_ms.store(target.as_millis() as u64, Ordering::Relaxed);
             app.audio.status.duration_ms.store(app.current().and_then(|t| t.duration).map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
@@ -1031,6 +1047,30 @@ fn sync_with(app: &mut App, mode: SyncMode) {
                 app.show_in_media(&t);
             }
         }
+        return;
+    }
+    // Our copy of the room's song played out while the host is still on it: a guest with
+    // a positive latency offset plays ahead, so its copy ends first, and the host
+    // repeating the song keeps the same ID, so nothing would reload it. Start it again
+    // where the host is, as the room's next song starts.
+    let end = app
+        .audio
+        .status
+        .duration()
+        .or_else(|| app.current().and_then(|t| t.duration).map(|d| Duration::from_secs(u64::from(d))));
+    let ahead = Duration::from_millis(app.jam.load_ms);
+    if let Some(end) = end
+        && !app.is_live()
+        && guest_restart(app.jam.finished, tick.playing, target, end, ahead)
+    {
+        app.jam.latency_sync_pending = false;
+        app.jam.fade_wait = None;
+        app.jam.fading = None;
+        app.jam.loaded = Some(tick.vid.clone());
+        app.jam.load_started = Some(Instant::now());
+        app.jam.finished = false;
+        // The same song again, not a new play: it doesn't count twice in the history.
+        app.play_current_at(target + ahead, false);
         return;
     }
     app.jam.fade_wait = None;
@@ -1856,5 +1896,27 @@ mod play_now_tests {
         assert_eq!(resolve_sync_seek(SyncMode::Settle, false, false, 41, false, true), (true, false));
         assert_eq!(resolve_sync_seek(SyncMode::Settle, false, false, 40, false, true), (false, false));
         assert_eq!(resolve_sync_seek(SyncMode::Settle, false, false, 41, false, false), (false, false));
+    }
+
+    #[test]
+    fn a_guest_starts_the_song_again_only_while_the_host_is_still_on_it() {
+        use std::time::Duration;
+        use super::guest_restart;
+
+        let end = Duration::from_secs(200);
+        let ahead = Duration::from_millis(800);
+        // Our copy played out while the host is still on the song (repeating it keeps
+        // the same ID): start it again where the host is.
+        assert!(guest_restart(true, true, Duration::from_secs(150), end, ahead));
+        assert!(guest_restart(true, true, Duration::from_secs(199), end, ahead));
+        // At or past the end the host is finishing or repeating it: wait for its next
+        // tick rather than start the song over and over.
+        assert!(!guest_restart(true, true, Duration::from_secs(200), end, ahead));
+        assert!(!guest_restart(true, true, Duration::from_secs(210), end, ahead));
+        // Within the open-ahead of the end, the start would land past it.
+        assert!(!guest_restart(true, true, Duration::from_millis(199_500), end, ahead));
+        // Only a copy that finished, and only while the host plays.
+        assert!(!guest_restart(false, true, Duration::from_secs(150), end, ahead));
+        assert!(!guest_restart(true, false, Duration::from_secs(150), end, ahead));
     }
 }

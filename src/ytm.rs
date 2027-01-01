@@ -397,6 +397,7 @@ fn top_card(r: &Value) -> Option<Card> {
                 music_video: music_video(&[nav]),
                 video: has_video(&[nav]),
                 explicit: explicit(&r["subtitleBadges"]),
+                live: live_badge(&r["subtitleBadges"]),
                 ..Default::default()
             })
         }
@@ -3482,6 +3483,7 @@ fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link], e
             music_video: music_video(&[tap]),
             video: has_video(&[tap]),
             explicit,
+            live: None,
             stands_for: None,
         }));
     }
@@ -3600,6 +3602,7 @@ fn two_row(r: &Value) -> Option<Card> {
             music_video: music_video(&[nav]),
             video: has_video(&[nav]),
             explicit: explicit(&r["subtitleBadges"]),
+            live: live_badge(&r["subtitleBadges"]),
             stands_for: None,
         })
     } else if let Some(playlist) = nav["watchPlaylistEndpoint"]["playlistId"].as_str() {
@@ -3752,6 +3755,24 @@ fn explicit(badges: &Value) -> bool {
     arr(badges).iter().any(|b| b["musicInlineBadgeRenderer"]["icon"]["iconType"] == "MUSIC_EXPLICIT_BADGE")
 }
 
+/// Live broadcast or artist station badge (`liveBadgeRenderer`) among `badges` or `subtitleBadges`.
+/// YouTube Music sends localized label text (`"STATION"` in English, `"STASIUN"` in Indonesian, etc.)
+/// with the same `watchEndpoint` shape as regular live streams.
+fn live_badge(badges: &Value) -> Option<crate::model::LiveKind> {
+    for b in arr(badges) {
+        let r = &b["liveBadgeRenderer"];
+        if r.is_null() {
+            continue;
+        }
+        let up = text(&r["label"]).unwrap_or_default().trim().to_uppercase();
+        if up.contains("STATION") || up.contains("STASIUN") || up.contains("STAZIONE") || up.contains("ESTACIÓN") || up.contains("ESTACAO") || up.contains("ESTAÇÃO") {
+            return Some(crate::model::LiveKind::Station);
+        }
+        return Some(crate::model::LiveKind::Live);
+    }
+    None
+}
+
 fn list_item(r: &Value) -> Option<Track> {
     let cols = arr(&r["flexColumns"]);
     let col = |i: usize| cols.get(i).map(|c| &c["musicResponsiveListItemFlexColumnRenderer"]["text"]);
@@ -3822,7 +3843,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
-    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
+    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), live: live_badge(&r["badges"]), stands_for })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -3865,6 +3886,7 @@ fn panel_item(r: &Value) -> Option<Track> {
         music_video: music_video(&[&r["navigationEndpoint"]]),
         video: has_video(&[&r["navigationEndpoint"]]),
         explicit: explicit(&r["badges"]),
+        live: live_badge(&r["badges"]),
         stands_for: None,
     })
 }
@@ -6945,6 +6967,39 @@ mod tests {
         let old = serde_json::from_value::<Card>(saved).unwrap();
         assert!(!old.album_explicit);
         assert!(serde_json::to_value(old).unwrap().get("album_explicit").is_none());
+    }
+
+    #[test]
+    fn live_and_station_badges_are_parsed_from_rows_panel_and_cards() {
+        let live_badge_json = |label: &str| json!([{"liveBadgeRenderer": {"label": {"runs": [{"text": label}]}}}]);
+        let mut r = serde_json::from_str::<Value>(PLAYLIST_ROW).unwrap()["musicResponsiveListItemRenderer"].clone();
+        assert_eq!(list_item(&r).unwrap().live, None);
+        r["badges"] = live_badge_json("Live");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Live));
+        r["badges"] = live_badge_json("STATION");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("STASIUN");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("Estación");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("Estação");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+
+        let mut p = serde_json::from_str::<Value>(PANEL_ITEM).unwrap()["playlistPanelVideoRenderer"].clone();
+        assert_eq!(panel_item(&p).unwrap().live, None);
+        p["badges"] = live_badge_json("STATION");
+        assert_eq!(panel_item(&p).unwrap().live, Some(crate::model::LiveKind::Station));
+
+        let card = json!({"title": {"runs": [{"text": "Radio"}]}, "navigationEndpoint": {"watchEndpoint": {"videoId": "x"}}, "subtitleBadges": live_badge_json("Live")});
+        assert!(matches!(two_row(&card).unwrap().target, Target::Song(t) if t.live == Some(crate::model::LiveKind::Live)));
+
+        let top = json!({
+            "title": {"runs": [{"text": "the olivia rodrigo station"}]},
+            "onTap": {"watchEndpoint": {"videoId": "liqwjH623lA"}},
+            "subtitle": {"runs": [{"text": "Olivia Rodrigo"}]},
+            "subtitleBadges": live_badge_json("STATION"),
+        });
+        assert!(matches!(top_card(&top).unwrap().target, Target::Song(t) if t.live == Some(crate::model::LiveKind::Station)));
     }
 
     /// What leads a few signed-out searches, as answered. Run alone:

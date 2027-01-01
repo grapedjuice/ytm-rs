@@ -3627,8 +3627,8 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
     }
     let font = theme::regular(11.0);
     widgets::time_at(ui, pos2(bar.left(), bar.bottom() + 7.0), egui::Align2::LEFT_TOP, &fmt_time(pos as u32), font.clone(), theme::text_faint());
-    if live {
-        widgets::live_badge_at(ui, pos2(bar.right(), bar.bottom() + 7.0), egui::Align2::RIGHT_TOP, theme::semibold(11.0), theme::text_faint());
+    if let Some(kind) = app.live_kind() {
+        widgets::live_badge_at(ui, pos2(bar.right(), bar.bottom() + 7.0), egui::Align2::RIGHT_TOP, kind, theme::semibold(11.0), theme::text_faint());
         return;
     }
     let g = widgets::time_galley(ui, &super::fmt_end(pos, total, app.time_left), font.clone(), theme::text_faint());
@@ -3972,13 +3972,13 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
     let thick = 4.0 + 2.0 * h;
     let line = Rect::from_min_max(pos2(r.left(), r.bottom() - thick), r.max);
     ui.painter().rect_filled(line, 0.0, theme::glass(0.2));
-    if live {
+    if let Some(kind) = app.live_kind() {
         ui.painter().rect_filled(line, 0.0, theme::RED);
         if h > 0.0 {
-            let size = widgets::live_badge_size(ui, theme::semibold(11.5)) + vec2(12.0, 5.0);
+            let size = widgets::live_badge_size(ui, kind, theme::semibold(11.5)) + vec2(12.0, 5.0);
             let bg = Rect::from_center_size(pos2(r.center().x, line.top() - 13.0), size);
             ui.painter().rect_filled(bg, theme::menu_radius() as f32, theme::shade(0.8).gamma_multiply(h));
-            widgets::live_badge_at(ui, bg.center(), egui::Align2::CENTER_CENTER, theme::semibold(11.5), Color32::WHITE.gamma_multiply(h));
+            widgets::live_badge_at(ui, bg.center(), egui::Align2::CENTER_CENTER, kind, theme::semibold(11.5), Color32::WHITE.gamma_multiply(h));
         }
         return;
     }

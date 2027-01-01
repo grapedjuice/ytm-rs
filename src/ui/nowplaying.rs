@@ -1575,9 +1575,9 @@ fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     }
     let bar_r = app.np_look().now_playing.fullscreen_progress_radius;
     ui.painter().rect_filled(r, bar_r, theme::with_alpha(Color32::WHITE, 0.12));
-    if live {
+    if let Some(kind) = app.live_kind() {
         let font = theme::semibold((px * 0.55).clamp(10.0, 14.0));
-        widgets::live_badge_at(ui, pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, font, Color32::WHITE);
+        widgets::live_badge_at(ui, pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, kind, font, Color32::WHITE);
     } else if total > 0.0 {
         let filled = Rect::from_min_size(r.min, vec2(r.width() * pos / total, r.height()));
         ui.painter().rect_filled(filled, bar_r, theme::with_alpha(Color32::WHITE, 0.32));
@@ -1927,10 +1927,10 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     };
     // The seek bar over the row, the time so far and the song's length above its ends.
     let live = app.is_live();
-    if live {
+    if let Some(kind) = app.live_kind() {
         let font = theme::semibold(12.0 * s);
         let dim = theme::with_alpha(Color32::WHITE, 0.85);
-        widgets::live_badge_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, font, dim);
+        widgets::live_badge_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, kind, font, dim);
     } else if times.1 > 0.0 {
         let font = theme::semibold(12.0 * s);
         let dim = theme::with_alpha(Color32::WHITE, 0.75);
@@ -2249,8 +2249,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         ui.painter().rect_filled(cap, 17.0, theme::shade(0.4));
         let font = theme::semibold(12.0);
-        if live {
-            widgets::live_badge_at(ui, cap.center(), egui::Align2::CENTER_CENTER, font, Color32::WHITE);
+        if let Some(kind) = app.live_kind() {
+            widgets::live_badge_at(ui, cap.center(), egui::Align2::CENTER_CENTER, kind, font, Color32::WHITE);
         } else {
             widgets::time_at(ui, cap.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, &super::fmt_time(pos as u32), font.clone(), Color32::WHITE);
             widgets::time_at(ui, cap.right_center() - vec2(14.0, 0.0), egui::Align2::RIGHT_CENTER, &super::fmt_end(pos, total, app.time_left), font, Color32::WHITE);
@@ -2785,10 +2785,10 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let (slider, _) = left.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
     super::shell::volume_slider(app, &mut left, slider, "video-full-vol");
     left.add_space(14.0);
-    if app.is_live() {
-        let size = widgets::live_badge_size(&left, theme::semibold(13.0));
+    if let Some(kind) = app.live_kind() {
+        let size = widgets::live_badge_size(&left, kind, theme::semibold(13.0));
         let (r, _) = left.allocate_exact_size(size, Sense::hover());
-        widgets::live_badge_at(&left, r.left_center(), egui::Align2::LEFT_CENTER, theme::semibold(13.0), Color32::WHITE);
+        widgets::live_badge_at(&left, r.left_center(), egui::Align2::LEFT_CENTER, kind, theme::semibold(13.0), Color32::WHITE);
     } else if total > 0.0 {
         let g = widgets::time_galley(&left, &super::fmt_running(pos, total, app.time_left), theme::regular(13.5), Color32::WHITE);
         // Room for the widest it gets (all the time left), so a second click doesn't land on

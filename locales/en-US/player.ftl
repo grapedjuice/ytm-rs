@@ -8,6 +8,8 @@ player-time-show-length = { $time }. Show song length
 player-song-explicit = { $title }, Explicit
 # Shown in place of the song length or progress bar while a live stream is playing.
 player-live = LIVE
+# Shown in place of the song length or progress bar while an artist live station is playing.
+player-station = STATION
 
 # From the interface-wide catalog (#228).
 player-full-screen = Full screen

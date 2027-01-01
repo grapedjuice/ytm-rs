@@ -180,7 +180,7 @@ impl Rows {
             show_album,
             plays_col: t.plays.is_some(),
             plays: None,
-            dur_w: widgets::list_dur_w([t]),
+            dur_w: t.duration.map_or(0.0, widgets::time_col_w),
             current: self.current.is(&t.id),
             playing: self.playing,
             accent: self.accent,
@@ -356,7 +356,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     let cols = ((avail + 16.0) / (360.0 + 16.0)).round().max(1.0);
     let col_w = ((avail + 16.0) / cols - 16.0).max(1.0);
     let mut picked = None;
-    let dur_w = widgets::list_dur_w(tracks.iter().copied());
+    let dur_w = widgets::list_dur_w(ui, tracks.iter().copied());
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
         for (c, col) in tracks.chunks(rows.max(1)).enumerate() {
@@ -429,7 +429,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
-    let dur_w = widgets::list_dur_w(tracks);
+    let dur_w = widgets::list_dur_w(ui, tracks);
     // Only the whole list in its own order has an order to change. Hidden explicit songs
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
     let reordered = find.reordered(page);
@@ -1437,7 +1437,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             });
             ui.add_space(8.0);
             let plays_col = tracks.iter().take(4).any(|t| t.plays.is_some());
-            let dur_w = widgets::list_dur_w(tracks.iter().copied().take(4));
+            let dur_w = widgets::list_dur_w(ui, tracks.iter().copied().take(4));
             let g = arrive::group(ui, "search-songs");
             for (i, t) in tracks.iter().copied().take(4).enumerate() {
                 // Its own scope, so a picked-up row dims alone.
@@ -1480,7 +1480,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
         ui.add_space(10.0);
         let plays_col = videos.iter().take(VIDEOS_SHOWN).any(|t| t.plays.is_some());
-        let dur_w = widgets::list_dur_w(videos.iter().copied().take(VIDEOS_SHOWN));
+        let dur_w = widgets::list_dur_w(ui, videos.iter().copied().take(VIDEOS_SHOWN));
         for (i, t) in videos.iter().copied().take(VIDEOS_SHOWN).enumerate() {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
@@ -1500,7 +1500,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
         ui.add_space(10.0);
         let plays_col = tracks.iter().skip(4).any(|t| t.plays.is_some());
-        let dur_w = widgets::list_dur_w(tracks.iter().copied().skip(4));
+        let dur_w = widgets::list_dur_w(ui, tracks.iter().copied().skip(4));
         let g = arrive::group(ui, "search-more");
         for (i, t) in tracks.iter().copied().skip(4).enumerate() {
             ui.push_id(("more", i), |ui| {
@@ -1523,7 +1523,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         ui.add_space(26.0);
         ui.label(RichText::new(crate::tr!("nav-episodes")).font(theme::bold(24.0)));
         ui.add_space(10.0);
-        let dur_w = widgets::list_dur_w(episodes.iter().copied().take(6));
+        let dur_w = widgets::list_dur_w(ui, episodes.iter().copied().take(6));
         for (i, t) in episodes.iter().copied().take(6).enumerate() {
             ui.push_id(("episodes", i), |ui| {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
@@ -1663,7 +1663,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
     ui.add_space(10.0);
     let list = egui::Id::unique(("search-all", section));
     let plays_col = found.iter().any(|t| t.plays.is_some());
-    let dur_w = widgets::list_dur_w(found.iter().copied());
+    let dur_w = widgets::list_dur_w(ui, found.iter().copied());
     let g = arrive::group(ui, ("search-all", section));
     for (i, t) in found.iter().copied().enumerate() {
         ui.push_id(i, |ui| {
@@ -1771,8 +1771,15 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let pos = pos2(x, img.bottom() + 52.0);
         let font = theme::regular(14.0);
         let color = theme::text_dim();
-        let badge_w = widgets::album_badge_before(ui, pos, c.album_explicit, &font, color);
-        widgets::linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, rect.width() - 20.0 - 82.0 - badge_w, acts);
+        let mut badge_w = widgets::album_badge_before(ui, pos, c.album_explicit, &font, color);
+        if let Target::Song(t) = &c.target
+            && let Some(kind) = t.live
+        {
+            let pill = widgets::live_pill_at(ui, pos2(pos.x + badge_w, img.bottom() + 60.0), egui::Align2::LEFT_CENTER, kind, theme::bold(10.5));
+            badge_w += pill.width() + 8.0;
+        }
+        let sub_w = (rect.width() - 20.0 - 82.0 - badge_w).max(0.0);
+        widgets::linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, sub_w, acts);
         // Floating play button
         let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));
@@ -2402,7 +2409,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         });
         ui.add_space(12.0);
         let plays_col = top.iter().take(5).any(|t| t.plays.is_some());
-        let dur_w = widgets::list_dur_w(top.iter().copied().take(if uploaded { top.len() } else { 8 }));
+        let dur_w = widgets::list_dur_w(ui, top.iter().copied().take(if uploaded { top.len() } else { 8 }));
         // They can be dragged onto a playlist in the sidebar.
         let list = egui::Id::unique(("artist-top", id));
         // Two columns on a wide page, in the themes that have them.

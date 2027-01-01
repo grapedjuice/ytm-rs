@@ -337,6 +337,18 @@ impl App {
         !self.phone_plays() && self.audio.status.is_live(self.generation)
     }
 
+    /// Broadcast badge kind for the currently playing live stream, preserving `Station`
+    /// when YouTube Music labeled it as an artist station.
+    pub(super) fn live_kind(&self) -> Option<crate::model::LiveKind> {
+        self.is_live().then(|| {
+            [self.current(), self.playing_as()]
+                .into_iter()
+                .flatten()
+                .find_map(|t| t.live)
+                .unwrap_or(crate::model::LiveKind::Live)
+        })
+    }
+
     /// What the audio playing here is (codec, bitrate, where it came from), once the song
     /// has started; for `id` only when that's the song playing (as listed, or standing in).
     pub(super) fn stream_info_for(&self, id: &str) -> Option<crate::quality::StreamInfo> {
@@ -1712,6 +1724,9 @@ impl App {
         self.buffering = false;
         self.seek_drag = None;
         let track = self.current().cloned().unwrap_or(staged.track);
+        if !self.audio.status.is_live(generation) {
+            self.queue.clear_live(&track.id);
+        }
         // Gapless is on by default: most songs of a playlist played through start here.
         self.note_list_place(&track.id);
         let shown = match staged.song {

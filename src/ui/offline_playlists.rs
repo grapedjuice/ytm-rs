@@ -230,7 +230,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     if tracks.is_empty() {
         ui.label(crate::tr!("nav-empty"));
     }
-    let dur_w = widgets::list_dur_w(tracks.iter().copied());
+    let dur_w = widgets::list_dur_w(ui, tracks.iter().copied());
     let top = ui.cursor().top();
     if let Some(target_id) = widgets::scroll_to_song_target(ui)
         && let Some(k) = tracks.iter().position(|t| t.id == target_id)

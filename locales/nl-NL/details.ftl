@@ -19,6 +19,7 @@ backend-unexpected-reply = Onverwacht antwoord van YouTube
 backend-offline = YouTube Music is niet bereikbaar. Gedownloade nummers blijven spelen, via Bibliotheek › Downloads.
 backend-offline-in-downloads = YouTube Music is niet bereikbaar. Gedownloade nummers blijven spelen.
 backend-offline-proxy = YouTube Music is via de proxy niet bereikbaar (Instellingen › Netwerk › Proxy). Gedownloade nummers blijven spelen.
+backend-offline-dns = Kan YouTube Music niet bereiken via je instelling voor DNS over HTTPS (Instellingen › Netwerk › DNS over HTTPS). Gedownloade nummers spelen nog wel af.
 backend-unreachable = YouTube Music is niet bereikbaar
 backend-stream-refused = YouTube heeft de laatste tijd elke stream voor dit nummer geweigerd; probeer het later opnieuw
 backend-tool-downloading = { $name } wordt nog gedownload; probeer het zo opnieuw

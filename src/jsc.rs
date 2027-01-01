@@ -313,6 +313,8 @@ impl Turns {
             let first = first.take();
             std::thread::Builder::new().name("jsc-prepare".into()).spawn(move || {
                 let done = job(&stop);
+                // The 250 MB it took are freed, but can stay with the app for minutes.
+                crate::trim::heap();
                 // Before the turn, or the TV one would begin only to make way for it again.
                 drop(first);
                 drop(turn);
@@ -674,6 +676,29 @@ mod tests {
         assert_eq!((most.load(Ordering::Relaxed), begun.load(Ordering::Relaxed)), (1, 5));
         // Nor is a failure of its own tried again.
         assert!(turns.take(Script::Tv, |_: &Stop| Err::<(), _>(anyhow::anyhow!("not a player"))).await.is_err());
+    }
+
+    /// glibc keeps memory that's freed below something still in use, so what preparing a
+    /// player took would stay with the app until the next round of `trim_heap_periodically`.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[tokio::test]
+    async fn the_memory_preparing_took_goes_back_at_once() {
+        // 20 MB in small pieces, and one more after them that's still in use at the end.
+        let job = |_: &Stop| {
+            let pieces: Vec<_> = (0..20 << 10).map(|_| Box::new([1u8; 1000])).collect();
+            let kept = Box::new([1u8; 1000]);
+            Ok((pieces.iter().map(|p| p.as_ptr() as usize).collect::<Vec<_>>(), kept))
+        };
+        let (pieces, _kept) = Turns::default().take(Script::Web, job).await.unwrap();
+        // Where each was, rather than what the app uses: the other tests move that too.
+        // SAFETY: neither touches the memory asked about, and one byte is enough for one page.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let in_ram = |at: &&usize| {
+            let mut state = 0u8;
+            unsafe { libc::mincore((**at / page * page) as *mut _, 1, &mut state) == 0 && state & 1 == 1 }
+        };
+        let left = pieces.iter().filter(in_ram).count();
+        assert!(left < pieces.len() / 2, "{left} of {} pieces are still in RAM", pieces.len());
     }
 
     #[test]

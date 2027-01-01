@@ -59,6 +59,7 @@ widget-hide-from-sidebar = 从侧边栏隐藏
 widget-show-in-sidebar = 在侧边栏显示
 widget-pin-speed-dial = 固定到再听一遍
 widget-unpin-speed-dial = 从再听一遍取消固定
+widget-not-interested = 不感兴趣
 widget-show-in-folder = 在文件夹中显示
 widget-delete-download = 从下载文件夹删除
 palette-pages = 页数

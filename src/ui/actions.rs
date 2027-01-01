@@ -111,24 +111,28 @@ impl App {
             // Clicking the song that's already playing pauses/resumes it, not restart it —
             // unless it's clicked in another list than the queue's, which plays it again from there.
             Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && (self.resume_at.is_none() || self.phone_plays()) && !self.click_replays() => {
+                self.queue.called_off = None;
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
                 self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.played_radio = None;
                 self.play_list(tracks, i);
             }
             Action::PlayOffline(tracks, i) => {
                 self.queue_source = None;
                 self.queue_list = self.page_queue_list();
                 self.played_search = None;
+                self.played_radio = None;
                 self.play_offline_list(tracks, i);
             }
             Action::PlayAll(tracks) => {
                 self.queue_source = None;
                 self.queue_list = None;
                 self.played_search = None;
+                self.played_radio = None;
                 // A radio still on its way was for the queue this replaces, even if its song is in it.
                 self.radio_pending = None;
                 self.play_list(tracks, 0);
@@ -137,12 +141,14 @@ impl App {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
                 self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.played_radio = None;
                 self.play_page(tracks, |app, tracks, fill| app.play_list_filling(tracks, i, fill));
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
                 self.played_search = None;
+                self.played_radio = None;
                 self.play_page(tracks, Self::play_shuffled);
             }
             Action::ShuffleWithMode(tracks, smart) => {
@@ -150,6 +156,7 @@ impl App {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
                 self.played_search = None;
+                self.played_radio = None;
                 self.play_page(tracks, Self::play_shuffled);
             }
             Action::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
@@ -200,14 +207,17 @@ impl App {
                 self.play_current();
             }
             // Autoplay off: a song clicked plays on its own, with no similar songs after it
-            // (#648). Its Radio button and Start radio still put a radio in the queue's place.
-            Action::Open(Target::Song(t)) if !self.autoplay => {
+            // (#648), or with related songs joining one by one (`top_up`; not on a phone, which
+            // is given a whole queue). Its Radio button and Start radio still put a radio in
+            // the queue's place.
+            Action::Open(Target::Song(t)) if !self.autoplay || (self.autoplay_related && !self.phone_plays()) => {
                 if self.playing_song().is(&t.id) {
                     return;
                 }
                 self.queue_source = None;
                 self.queue_list = None;
                 self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.played_radio = None;
                 // A radio still on its way was for the queue this replaces, even if its
                 // song comes back.
                 self.radio_pending = None;
@@ -264,12 +274,13 @@ impl App {
             }
             Action::Enqueue(t) => {
                 let entry = super::jam::host_entry(self, t, false);
+                let next = self.queue.upcoming().map(|t| t.id.clone());
                 let start = if self.queue_up_next { self.queue.enqueue_up_next(entry) } else { self.queue.enqueue(entry) };
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
-                } else if self.queue_up_next {
+                } else if self.queue_up_next || self.queue.upcoming().map(|t| &t.id) != next.as_ref() {
                     self.prefetch_next();
                 }
             }
@@ -509,6 +520,11 @@ impl App {
                     self.remove_playlist_rows(row.playlist.clone(), &[i]);
                 }
             }
+            Action::RemoveRecognized(ids) => {
+                self.recognized.remove(&ids);
+                // Picks are by row number.
+                self.selection.clear();
+            }
             Action::PlaylistMove { from, gap, id } => {
                 // A load that started during the drag would answer with the old order.
                 if self.page_list().is_some_and(|p| self.lists.loading(p)) {
@@ -565,11 +581,15 @@ impl App {
                     if crate::jam::is_video_id(&t.id) {
                         self.backend.request(Req::UploadDate(t.id.clone()));
                     }
+                    // Not every list gives a song's plays (album pages often don't).
+                    if t.plays.is_none() {
+                        self.backend.request(Req::SongPlays(t.clone()));
+                    }
                     SongCredits::Loading
                 } else {
                     SongCredits::None
                 };
-                self.dialog = Some(Dialog::SongInfo { track: t, uploaded: None, credits });
+                self.dialog = Some(Dialog::SongInfo { plays: t.plays, track: t, uploaded: None, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
@@ -669,7 +689,7 @@ impl App {
     }
 
     /// What a play from this page plays from: play buttons and rows live on the page they play from.
-    fn page_source(&self) -> Option<Target> {
+    pub(super) fn page_source(&self) -> Option<Target> {
         match &self.page {
             Page::Album(id) => Some(Target::Album(id.clone())),
             Page::Playlist(id) => Some(Target::Playlist(id.clone())),
@@ -686,10 +706,12 @@ impl App {
         match &self.page {
             Page::Library(LibTab::History) => Some(QueueList::History),
             Page::Library(LibTab::Uploads) => Some(QueueList::Uploads),
+            Page::Library(LibTab::Cached) => Some(QueueList::Cached),
             Page::Library(LibTab::Downloads) => Some(match &self.offline_playlist {
                 Some(id) => QueueList::Offline(id.clone()),
                 None => QueueList::Downloads,
             }),
+            Page::Library(LibTab::Recognized) => Some(QueueList::Recognized),
             _ => self.page_source().as_ref().and_then(QueueList::of),
         }
     }
@@ -808,7 +830,7 @@ impl App {
     }
 
     /// An album's or playlist's songs after the current one (`next`), in their order, or at
-    /// the end of the queue. Nothing playing, they start.
+    /// the end of the queue, ahead of autoplay's. Nothing playing, they start.
     pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
         let hidden = self.hide_explicit;
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
@@ -823,6 +845,7 @@ impl App {
         }
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
         let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
+        let was_next = self.queue.upcoming().map(|t| t.id.clone());
         let start = if !next && self.queue_up_next {
             self.queue.add_many_up_next(entries)
         } else {
@@ -832,7 +855,7 @@ impl App {
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
         if start {
             self.play_current();
-        } else if next || self.queue_up_next {
+        } else if next || self.queue_up_next || self.queue.upcoming().map(|t| &t.id) != was_next.as_ref() {
             self.prefetch_next();
         }
     }
@@ -844,6 +867,7 @@ impl App {
         self.drop_pending_play();
         self.apply(Action::Open(Target::Song(t)));
         if paused {
+            self.queue.called_off = None;
             self.toggle();
         }
     }

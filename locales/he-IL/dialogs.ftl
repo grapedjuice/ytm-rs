@@ -119,3 +119,14 @@ dialog-move-downloads-to = תיקייה חדשה
 dialog-move-downloads = העברה אל Aeri
 dialog-move-downloads-keep = השארת התיקייה הישנה
 dialog-move-downloads-moving = המוזיקה שלך בהעברה…
+dialog-pair-phone-title = צימוד טלפון
+dialog-pair-phone-body = בטלפון שלך, פתח הגדרות › מחשב והקלד קוד זה. הוא תקף לשתי דקות.
+dialog-pair-phone-left = נותרו { $time }
+dialog-pair-phone-out = תוקף הקוד פג.
+dialog-pair-phone-new = קוד חדש
+dialog-pair-phone-address =
+    { $count ->
+        [one] אם הטלפון שלך לא מציג מחשב זה, הקלד שם כתובת זו: { $address }
+        [two] אם הטלפון שלך לא מציג מחשב זה, הקלד שם אחת מכתובות אלה: { $address }
+       *[other] אם הטלפון שלך לא מציג מחשב זה, הקלד שם אחת מכתובות אלה: { $address }
+    }

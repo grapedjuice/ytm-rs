@@ -29,6 +29,7 @@ status-library-saved = Đã lưu vào thư viện
 status-library-removed = Đã xóa khỏi thư viện
 status-speed-dial-pinned = Đã ghim vào Nghe lại
 status-speed-dial-unpinned = Đã bỏ ghim khỏi Nghe lại
+status-not-interested = Đã xóa khỏi Trang chủ
 status-artist-hidden = Đã ẩn { $name }. Bạn có thể hiện lại trong Cài đặt › Nội dung & xếp hạng.
 status-hidden-from-sidebar = Đã ẩn khỏi thanh bên. Hiện lại từ menu của mục đó trong Thư viện › Danh sách phát.
 status-unsubscribed = Hủy đăng ký

@@ -73,10 +73,28 @@ settings-pick-up-queue = Preia lista de redare de pe alte dispozitive
 settings-pick-up-queue-desc = Când nu se redă nimic aici, preia ultima listă de redare de pe telefon sau de pe alt dispozitiv fără a porni redarea. Necesită Premium.
 settings-resume-on-open = Reia redarea la deschiderea aplicației
 settings-resume-on-open-desc = Continuă ultima piesă de unde ai rămas, inclusiv când aplicația pornește în zona de notificare la conectarea în sistem.
+settings-shuffle-mode = Mod redare aleatorie
+settings-shuffle-mode-desc = Echilibrat distribuie artiștii și albumele uniform în lista de redare. Aleatoriu pur amestecă simplu, fără a spația artiștii.
+settings-shuffle-mode-balanced = Echilibrat
+settings-shuffle-mode-random = Aleatoriu pur
 settings-shuffle-unplayed-albums = Amestecă doar piesele neredate de pe album
 settings-shuffle-unplayed-albums-desc = Când activezi redarea aleatorie în timpul unui album, se amestecă doar piesele a căror redare nu a început încă în această listă de redare.
 settings-smart-shuffle = Redare aleatorie inteligentă
-settings-smart-shuffle-desc = La fiecare trei piese se adaugă una similară cu cea redată. Piesele adăugate dispar când dezactivezi redarea aleatorie.
+settings-smart-shuffle-desc = Permite trecerea la Amestecare inteligentă, intercalând piese similare cu cea redată la un interval stabilit. Dezactivarea elimină recomandările intercalate și păstrează butonul cu 2 stări.
+settings-shuffle-off = Redare aleatorie dezactivată
+settings-shuffle-tip-off = Redare aleatorie dezactivată (clic pentru activare)
+settings-shuffle-tip-off-menu = Clic pentru redare aleatorie · Clic dreapta pentru opțiuni
+settings-shuffle-tip-on = Redare aleatorie activată (clic pentru dezactivare)
+settings-shuffle-tip-on-smart = Redare aleatorie activată (clic pentru Redare aleatorie inteligentă)
+settings-shuffle-tip-smart = Redare aleatorie inteligentă activată (clic pentru dezactivare)
+settings-smart-shuffle-interval = Interval amestecare inteligentă
+settings-smart-shuffle-interval-desc = Numărul de piese din coadă redate înainte de a intercala o piesă recomandată (implicit: 3).
+settings-smart-shuffle-interval-songs =
+    { RO_PLURAL($count) ->
+        [one] { $count } piesă
+        [few] { $count } piese
+       *[other] { $count } de piese
+    }
 settings-gapless-playback = Redare fără pauze
 settings-gapless-playback-desc = Redă piesele consecutiv, fără pauze între ele. Util pentru albume și concerte înregistrate fără întreruperi.
 settings-crossfade-songs = Tranziție între piese
@@ -94,9 +112,13 @@ settings-skip-silence-desc = Dacă în a doua jumătate a piesei se lasă liniș
 settings-keep-screen-on = Menține ecranul aprins în timpul redării
 settings-keep-screen-on-desc = În timpul redării unei piese, aplicația cere sistemului să mențină ecranul aprins, la fel ca în cazul videoclipurilor. Indiferent de setare, redarea muzicii împiedică intrarea computerului în repaus.
 settings-double-click-play = Dublu clic pentru a reda o piesă
-settings-double-click-play-desc = Un singur clic selectează piesa din listă. Dă dublu clic ca să o redai.
+settings-double-click-play-desc = Un singur clic evidențiază rândul piesei fără a intra în modul de selecție; dă dublu clic (sau clic pe pictograma de redare de pe copertă) ca să o redai. Ctrl-clic, Shift-clic sau Selectează selectează în continuare rândurile.
 settings-queue-up-next = Redă mai întâi piesele adăugate în lista de redare
 settings-queue-up-next-desc = Redă piesele în ordinea în care le adaugi în lista de redare, înaintea celor rămase în playlist și a celor selectate automat.
+settings-keep-queued-on-play = Păstrează piesele din coadă când redai altceva
+settings-keep-queued-on-play-desc = Păstrează piesele adăugate cu Redă următoarea sau Adaugă în coadă înaintea noului playlist, album sau piesă, în loc să le șteargă.
+settings-hide-disconnected-outputs = Ascunde ieșirile audio indisponibile
+settings-hide-disconnected-outputs-desc = Ascunde ieșirile audio HDMI și DisplayPort deconectate care nu au un monitor conectat.
 settings-hide-explicit-songs = Ascunde piesele cu conținut explicit
 settings-hide-explicit-songs-desc = Exclude piesele marcate cu E din liste, căutări, lista de redare și redarea automată. Piesa aflată deja în redare continuă până la final.
 settings-hidden-artists = Artiști ascunși
@@ -205,7 +227,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Viteză și efecte
-settings-playback-speed-desc = Redă piesele mai repede sau mai încet, în altă tonalitate sau cu reverberație. Poți folosi și butonul din bara de redare. Versurile rămân sincronizate. Setările se resetează la fiecare pornire a aplicației, cu excepția pieselor pe care i-ai spus să le memoreze.
+settings-playback-speed-desc = Redă piesele mai repede sau mai încet, în altă tonalitate, cu reverberație sau cu mai mult bas, folosind și butonul din bara de redare. Versurile rămân sincronizate. Setările se resetează la fiecare pornire a aplicației Aeri, cu excepția pieselor pe care i-ai spus să le memoreze.
 settings-speed = Viteză
 settings-podcast-speed = Viteză podcasturi
 settings-podcast-speed-desc = Episoadele de podcast se redau în schimb la această viteză, care rămâne salvată la repornirea Aeri. Viteza din bara de redare o modifică în timp ce rulează un episod.
@@ -332,6 +354,7 @@ settings-earlier = Mai devreme
 settings-netease-source-desc = Caută piesa pe NetEase Cloud Music după titlu, artist și durată. O sursă bună pentru piese chinezești, care oferă adesea traduceri în chineză și transliterări.
 settings-lyrics-sources = Surse de versuri
 settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din meniul ⋯ al ecranului de redare poți alege altă sursă pentru o singură piesă.
+settings-lyrics-sources-no-key = Better Lyrics, BiniLyrics, QQ Music (Portato) și KuGou (Legato) funcționează doar în versiunile oficiale Aeri. Celelalte surse funcționează și aici.
 settings-lower = Mai jos
 settings-higher = Mai sus
 
@@ -358,6 +381,8 @@ settings-centered-search-bar = Bară de căutare centrată
 settings-centered-search-bar-desc = Mută câmpul de căutare de lângă butoanele de navigare în mijlocul barei de sus.
 settings-artist-column = Coloană pentru artiști în listele de piese
 settings-artist-column-desc = În listele de piese suficient de late, artiștii apar într-o coloană separată în loc să apară sub titlu.
+settings-playlist-track-numbers = Numere de ordine în playlisturi
+settings-playlist-track-numbers-desc = Afișează numărul de poziție al fiecărei piese la stânga copertei în playlisturi.
 settings-hide-covers = Ascunde coperțile
 settings-hide-covers-desc = Lasă fiecare copertă ca o dală neutră și nu descarcă imagini, astfel încât fundalul și culorile de accent să vină din temă, nu din piesă.
 settings-animated-background = Fundal animat
@@ -376,6 +401,10 @@ settings-high-refresh = Rată de reîmprospătare ridicată
 settings-high-refresh-desc = Redarea și animațiile urmează rata de reîmprospătare a ecranului, de exemplu 120 de cadre pe secundă. Consumul de energie crește cât timp fereastra este vizibilă.
 settings-smooth-scrolling = Derulare lină
 settings-smooth-scrolling-desc = Netezește derularea cu rotița mouse-ului. Dacă dezactivezi opțiunea, fiecare pas se aplică instantaneu. Derularea pe touchpad nu se schimbă.
+settings-always-show-scrollbars = Afișează mereu barele de derulare
+settings-always-show-scrollbars-desc = Afișează barele de derulare chiar și în temele care le ascund.
+settings-compact-collection-actions = Acțiuni compacte în antetul playlistului
+settings-compact-collection-actions-desc = Folosește butoane cu pictogramă pentru Bibliotecă și Descarcă, mută Selectează și Radio în meniul suplimentar și pune căutarea și Sortează pe un rând separat deasupra pieselor.
 settings-rubber-band-scrolling = Derulare elastică
 settings-rubber-band-scrolling-desc = Pagina trece puțin de marginea de sus sau de jos și revine. Dacă dezactivezi opțiunea, se oprește la margine.
 settings-flat-background = Fundal uniform
@@ -383,8 +412,12 @@ settings-flat-background-desc = O singură culoare pe fundalul paginilor și al 
 settings-flat-background-colour = Culoare de fundal
 settings-frosted-glass = Sticlă mată
 settings-frosted-glass-desc = Meniurile și barele plutitoare estompează fundalul în temele compatibile. Dacă dezactivezi opțiunea, devin puțin mai opace.
+settings-np-playlist = Link către playlist pe ecranul de redare
+settings-np-playlist-desc = Când secțiunea „Urmează” este ascunsă, afișează playlistul în antet. Apasă pe numele lui pentru a găsi piesa curentă.
 settings-up-next-beside-lyrics = Lista de redare lângă versuri
 settings-up-next-beside-lyrics-desc = Pe ecranul de redare, poți activa simultan versurile și lista de redare folosind butoanele lor sau tastele L și Q. Lista apare lângă versuri dacă fereastra este suficient de lată și tema afișează coperta lângă versuri.
+settings-lyrics-hide-bar = Ascunde bara de redare la versuri
+settings-lyrics-hide-bar-desc = În În redare, bara se retrage cât timp sunt afișate versurile. Du cursorul în partea de jos a ferestrei ca să o aduci înapoi.
 settings-classic-title-bar = Bară de titlu clasică
 settings-classic-title-bar-desc = Butoane de fereastră pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului stau lângă ele.
 settings-pulse-with-the-music = Pulsează în ritmul muzicii
@@ -416,8 +449,11 @@ settings-auto-mini-player = Activează miniplayerul când fereastra devine inact
 settings-auto-mini-player-desc = Când treci la altă aplicație, fereastra devine miniplayer. Când revii la Aeri, se restabilește fereastra completă. Un clic pe miniplayer îl păstrează deschis.
 settings-pill-mini-player = Miniplayer în formă de capsulă
 settings-mini-autohide = Ascunde automat comenzile
-settings-mini-swipe = Glisează spre un colț
-settings-mini-swipe-desc = Glisează cu două degete pe touchpad deasupra miniplayerului pentru a-l muta într-un colț al ecranului în loc să modifici volumul.
+settings-mini-scroll-action = Acțiune la derulare
+settings-mini-scroll-action-desc = Alege ce se întâmplă când derulezi deasupra miniplayerului.
+settings-mini-scroll-volume = Volum
+settings-mini-scroll-seek = Derulare în piesă
+settings-mini-swipe = Glisare în colț
 settings-mini-autohide-desc = În modul versuri, bara de sus și comenzile de redare se retrag. Rămân doar versurile. Comenzile reapar când treci cu mouse-ul peste miniplayer.
 settings-mini-next-line = Afișează versul următor
 settings-mini-next-line-desc = Dacă încap ambele versuri, următorul apare sub cel curent într-o nuanță mai estompată.
@@ -465,6 +501,8 @@ settings-app-icon-warp = Distorsiune
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
+settings-stream-deck-playlists = Gestionează playlisturi
+settings-stream-deck-playlists-desc = Permite unui plugin Stream Deck sau altui controler să îți listeze playlisturile și să adauge piese în ele.
 settings-link-phone = Aeri pe telefon
 settings-link = Aeri Link
 settings-link-desc = Redă muzică pe computer sau pe un telefon asociat. Poți controla redarea de pe oricare dintre ele, iar cele două dispozitive rămân sincronizate în rețeaua de acasă.
@@ -516,6 +554,11 @@ settings-link-sources-added =
         [few] S-au adăugat { $count } surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
        *[other] S-au adăugat { $count } de surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
     }
+settings-link-share-plays = Partajează istoricul meu de ascultare cu { $name }
+settings-link-share-plays-desc = Trimite redările din istoricul tău către { $name } și le preia pe ale lui prin conexiunea criptată. Rămâne dezactivat până îl pornești aici și pe { $name }, deoarece un istoric combinat este greu de separat din nou.
+settings-link-sync = Sincronizează acum
+settings-link-sync-desc = Trimite telefoanelor ce s-a schimbat aici și cere ce s-a schimbat acolo acum, fără a aștepta.
+settings-link-sync-done = Tot ce se sincronizează a fost verificat și trimis telefoanelor.
 settings-lastfm-connected = Piesele ascultate se înregistrează pe profilul { $name }.
 settings-lastfm-allow = Autorizează Aeri pe pagina Last.fm deschisă în browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -577,7 +620,7 @@ settings-window-on-top-desc = Fereastra principală rămâne deasupra celorlalte
 settings-open-on = Pagina de pornire
 settings-open-on-desc = Pagina care se deschide la pornire. Filele bibliotecii, cu excepția descărcărilor, necesită conectare. Dacă nu te-ai conectat, se deschide pagina principală.
 settings-home = Acasă
-settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra, ori folosește meniul pentru a o afișa, a o ascunde ori a închide aplicația. Pe unele desktopuri, cum ar fi GNOME, un clic deschide meniul. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
+settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra, ori folosește meniul pentru a o afișa, a o ascunde ori a închide aplicația. Pe unele desktopuri, cum ar fi GNOME, un clic deschide meniul. Rotița mouse-ului peste pictogramă modifică volumul, acolo unde mediul desktop transmite acest eveniment. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
 settings-close-to-tray-desc = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra ori clic dreapta pentru a o ascunde, a o afișa ori a închide aplicația.
 settings-close-to-tray = Închide în zona de notificare
 settings-autostart = Pornește la conectare
@@ -646,6 +689,22 @@ settings-no-opus = Când o piesă nu e disponibilă în format Opus
 settings-no-opus-desc = Unele piese sunt disponibile doar în format AAC.
 settings-no-opus-aac = Salvează în format AAC
 settings-no-opus-skip = Omite piesa
+settings-opus-as-ogg = Salvează descărcările Opus ca .ogg
+settings-opus-as-ogg-desc = Folosește extensia de fișier .ogg în loc de .opus pentru o compatibilitate mai bună cu alte playere. Nu are loc nicio conversie; sunetul, coperta, metadatele și versurile rămân identice.
+settings-opus-as-ogg-prompt =
+    { RO_PLURAL($count) ->
+        [one] Redenumești și { $count } fișier .opus existent în .ogg?
+        [few] Redenumești și cele { $count } fișiere .opus existente în .ogg?
+       *[other] Redenumești și cele { $count } de fișiere .opus existente în .ogg?
+    }
+settings-opus-as-ogg-rename = Redenumește acum
+settings-opus-as-ogg-keep = Păstrează ca .opus
+settings-opus-as-ogg-renamed =
+    { RO_PLURAL($count) ->
+        [one] S-a redenumit { $count } fișier .opus în .ogg.
+        [few] S-au redenumit { $count } fișiere .opus în .ogg.
+       *[other] S-au redenumit { $count } de fișiere .opus în .ogg.
+    }
 
 ## Network
 
@@ -727,6 +786,7 @@ settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu f
 settings-audio-cache-limit = Spațiu pentru piesele redate
 settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
 settings-history = Păstrează istoricul de ascultare
+settings-history-desc = Notează ce redai și cât asculți pentru statisticile tale. Rămâne pe acest computer, cu excepția cazului în care îl partajezi cu un telefon prin Aeri Link. Dezactivat, nu se mai notează nimic nou.
 settings-history-data = Istoric de ascultare
 settings-clear-history = Golește istoricul
 settings-export-history = Exportă istoricul

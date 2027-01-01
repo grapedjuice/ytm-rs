@@ -8,7 +8,8 @@
 //! - Unison, the community lyrics service, answers a plain GET.
 //! - YouTube Music's own Lyrics tab, with each line's time and as plain text (see
 //!   `ytm::lyrics`).
-//! - LRCLib directly, by the song's bare title, when the stream brought nothing from it.
+//! - LRCLib directly, by the song's bare title, for its word-timed lyrics, which the stream
+//!   doesn't have, and for the rest when the stream brought nothing from it.
 //! - The original's LRCLib lyrics, retimed for a speed edit with no synced lyrics.
 //!
 //! Better Lyrics is asked through the maintainer's caching proxy, which is for official
@@ -60,6 +61,7 @@ pub enum Provider {
     UnisonWord,
     PortatoRich,
     NeteaseWord,
+    LrclibWord,
     BLyricsSynced,
     UnisonSynced,
     BinimumSynced,
@@ -92,13 +94,14 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 18] = [
+    pub const ALL: [Provider; 19] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
         Provider::UnisonWord,
         Provider::PortatoRich,
         Provider::NeteaseWord,
+        Provider::LrclibWord,
         Provider::BLyricsSynced,
         Provider::UnisonSynced,
         Provider::BinimumSynced,
@@ -122,6 +125,7 @@ impl Provider {
             Provider::UnisonWord => "unison-wordsynced",
             Provider::PortatoRich => "portato-richsynced",
             Provider::NeteaseWord => "netease-wordsynced",
+            Provider::LrclibWord => "lrclib-wordsynced",
             Provider::BLyricsSynced => "bLyrics-synced",
             Provider::UnisonSynced => "unison-synced",
             Provider::BinimumSynced => "binimum-synced",
@@ -167,7 +171,7 @@ impl Provider {
             // Named by where they come from, as LRCLib through the same API is: Better
             // Lyrics' names for them don't say it (#507).
             Provider::PortatoRich => "QQ Music (Portato)",
-            Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
+            Provider::LrclibWord | Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
             Provider::LegatoSynced => "KuGou (Legato)",
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
@@ -189,7 +193,7 @@ impl Provider {
     pub fn sync(self) -> SyncKind {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
-            Provider::UnisonWord | Provider::PortatoRich | Provider::NeteaseWord => SyncKind::Word,
+            Provider::UnisonWord | Provider::PortatoRich | Provider::NeteaseWord | Provider::LrclibWord => SyncKind::Word,
             Provider::BLyricsSynced
             | Provider::UnisonSynced
             | Provider::BinimumSynced
@@ -309,13 +313,32 @@ fn derive_sync(lines: &[Line]) -> Sync {
 
 /// Every source that had lyrics for a song, in default priority order.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "SavedSet")]
 pub struct LyricsSet {
-    #[serde(deserialize_with = "known_sources")]
     pub sources: Vec<Lyrics>,
     /// A source failed to answer (offline, timed out, refused), so a later look may find
     /// more: a download's lyrics saved from it are looked up again, not believed for weeks.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+    /// Portato's copy is `garbled`. Worked out as the set is made or read, so ones saved
+    /// before have it too.
+    #[serde(skip)]
+    pub garbled: bool,
+}
+
+/// A `LyricsSet` as it's read back.
+#[derive(Deserialize)]
+struct SavedSet {
+    #[serde(deserialize_with = "known_sources")]
+    sources: Vec<Lyrics>,
+    #[serde(default)]
+    incomplete: bool,
+}
+
+impl From<SavedSet> for LyricsSet {
+    fn from(saved: SavedSet) -> Self {
+        Self::new(saved.sources, saved.incomplete)
+    }
 }
 
 /// A downloaded song's saved lyrics without any source the app can't read: the rest of
@@ -336,7 +359,48 @@ fn known_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Lyrics>, 
     Ok(sources)
 }
 
+/// Whether Portato's copy lost its accented letters, by the other `sources`: some of QQ
+/// Music's songs come with "ı" and "ş" left out or turned into other letters, or were typed
+/// without them. The other copies' plain words are in it then, but not their accented ones.
+fn garbled(sources: &[Lyrics]) -> bool {
+    let (portato, others): (Vec<_>, Vec<_>) = sources.iter().partition(|l| l.provider == Provider::PortatoRich);
+    let Some(portato) = portato.first().map(|l| words(l)) else { return false };
+    let found = |of: &[&String]| of.iter().filter(|w| portato.contains_key(**w)).count() as f32 / of.len() as f32;
+    let lost: Vec<bool> = others
+        .into_iter()
+        .filter_map(|l| {
+            let all = words(l);
+            let accented: Vec<_> = all.keys().filter(|w| w.contains(|c| matches!(c, '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}'))).collect();
+            let plain: Vec<_> = all.keys().filter(|w| w.is_ascii()).collect();
+            let same = found(&plain);
+            // Another song's words, or hardly an accent in them, say nothing of it.
+            let tells = same >= 0.5 && 10 * accented.iter().map(|w| all[*w]).sum::<usize>() >= all.values().sum();
+            tells.then(|| found(&accented) < same / 2.0)
+        })
+        .collect();
+    !lost.is_empty() && lost.into_iter().all(|lost| lost)
+}
+
+/// The words sung, in lower case, and how often each is. Not ones of a letter or two, which
+/// are in any song.
+fn words(l: &Lyrics) -> HashMap<String, usize> {
+    let mut all = HashMap::new();
+    for line in l.lines.iter().filter(|l| !l.instrumental) {
+        // Some copies have the accent as a character of its own, after the letter.
+        let text: String = line.text.to_lowercase().nfc().collect();
+        for word in text.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() > 2) {
+            *all.entry(word.to_owned()).or_default() += 1;
+        }
+    }
+    all
+}
+
 impl LyricsSet {
+    pub fn new(sources: Vec<Lyrics>, incomplete: bool) -> Self {
+        let garbled = garbled(&sources);
+        Self { sources, incomplete, garbled }
+    }
+
     pub fn get(&self, p: Provider) -> Option<&Lyrics> {
         self.sources.iter().find(|l| l.provider == p)
     }
@@ -356,12 +420,21 @@ pub fn usable(l: &Lyrics) -> bool {
 }
 
 /// Sources that have lyrics for a song, in the listener's `order` (switched-off ones
-/// left out), then local-file and saved Musixmatch lyrics.
+/// left out), then local-file and saved Musixmatch lyrics. A garbled one goes behind the
+/// other synced ones, so it's only shown if it's picked, or the song has no others.
 pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
     let extra = [Provider::LocalSynced, Provider::LocalPlain, Provider::MusixmatchSaved]
         .into_iter()
         .filter(|p| set.get(*p).is_some_and(usable));
-    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).chain(extra).collect()
+    let mut all: Vec<Provider> = order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).chain(extra).collect();
+    if set.garbled
+        && let Some(at) = all.iter().position(|p| *p == Provider::PortatoRich)
+    {
+        // Not behind the plain ones it was before: the song would lose its synced lyrics.
+        let synced = |p| set.get(p).is_some_and(|l| l.sync != Sync::None);
+        all[at..].sort_by_key(|&p| (!synced(p), p == Provider::PortatoRich));
+    }
+    all
 }
 
 /// The source a song's lyrics come from: its pick when that has lyrics, else the first
@@ -440,13 +513,60 @@ pub fn parse_duration_input(input: &str) -> Option<u32> {
 /// line sung doesn't stay up through it. Lyrics without timing are just their words.
 /// `shift_ms` is added to every stamp: the song's own timing, as set in the app.
 pub fn to_lrc(l: &Lyrics, shift_ms: i32) -> String {
+    lrc(l, shift_ms, false)
+}
+
+/// `to_lrc` with a `<mm:ss.xx>` before each timed word and where singing stops (enhanced
+/// LRC), for readers known to take those: others show them.
+pub fn to_word_lrc(l: &Lyrics, shift_ms: i32) -> String {
+    lrc(l, shift_ms, true)
+}
+
+fn lrc_stamp(ms: i32) -> String {
+    let cs = ms.max(0) / 10;
+    format!("{:02}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+/// A line's words, each after its time. Background vocals are left out, since they're sung
+/// over the others and the times have to go up. None when the line has no timed words.
+fn lrc_words(line: &Line, shift_ms: i32) -> Option<String> {
+    let tag = |ms: i32| format!("<{}>", lrc_stamp(ms + shift_ms));
+    let mut out = String::new();
+    let mut sung_until = None;
+    for part in line.parts.iter().filter(|p| !p.bg) {
+        let word = part.text.trim();
+        if word.is_empty() || part.text.starts_with(char::is_whitespace) {
+            // Breaks and indents between words (formatted TTML) are one space.
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            if word.is_empty() {
+                continue;
+            }
+        }
+        if let Some(end) = sung_until.filter(|end| *end < part.start) {
+            // Held apart from the next word: this one stops before it.
+            let space = if out.ends_with(' ') { out.pop() } else { None };
+            out.push_str(&tag(end));
+            out.extend(space);
+        }
+        out.push_str(&tag(part.start));
+        out.push_str(word);
+        if part.text.ends_with(char::is_whitespace) {
+            out.push(' ');
+        }
+        sung_until = Some(part.start + part.dur);
+    }
+    let end = tag(sung_until?);
+    out.truncate(out.trim_end().len());
+    Some(out + &end)
+}
+
+fn lrc(l: &Lyrics, shift_ms: i32, words: bool) -> String {
     if l.sync == Sync::None {
         return plain_words(l);
     }
-    let stamp = |ms: i32| {
-        let cs = (ms + shift_ms).max(0) / 10;
-        format!("[{:02}:{:02}.{:02}]", cs / 6000, cs / 100 % 60, cs % 100)
-    };
+    let stamp = |ms: i32| format!("[{}]", lrc_stamp(ms + shift_ms));
     let mut out = Vec::with_capacity(l.lines.len());
     for (i, line) in l.lines.iter().enumerate() {
         if line.instrumental {
@@ -458,7 +578,8 @@ pub fn to_lrc(l: &Lyrics, shift_ms: i32) -> String {
             out.push(stamp(line.start));
             continue;
         }
-        out.push(format!("{}{text}", stamp(line.start)));
+        let timed = words.then(|| lrc_words(line, shift_ms)).flatten();
+        out.push(format!("{}{}", stamp(line.start), timed.as_deref().unwrap_or(text)));
         // A long quiet after this line that the lyrics don't mark: clear it at its end.
         let next = l.lines.get(i + 1);
         let quiet = next.map_or(line.dur > 0, |n| !n.instrumental && line.dur > 0 && n.start - line.end() > 5000);
@@ -569,9 +690,8 @@ impl Client {
         }
     }
 
-    /// Every source's lyrics for a song: the Better Lyrics stream, Unison and `youtube`
-    /// (YouTube Music's own, from `ytm::lyrics`) together, then LRCLib directly if the
-    /// stream brought nothing from it.
+    /// Every source's lyrics for a song: the Better Lyrics stream, Unison, LRCLib and
+    /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<LyricsSet> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
         if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
@@ -593,7 +713,7 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let (stream, unison, youtube, netease) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease);
+        let (stream, unison, youtube, netease, lrclib) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, self.fetch_lrclib(q));
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
@@ -634,13 +754,14 @@ impl Client {
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
-        if !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain)) {
-            match self.fetch_lrclib(q).await {
-                Ok(s) => sources.extend(s),
-                Err(e) => {
-                    all_ok = false;
-                    log::info!("lrclib: {e:#}");
-                }
+        let streamed = sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain));
+        match lrclib {
+            Ok(s) => sources.extend(s.into_iter().filter(|l| !streamed || l.provider == Provider::LrclibWord)),
+            Err(e) => {
+                // With its other lyrics here, the rest is still kept: LRCLib being down
+                // mustn't send every replay back to the lyrics service.
+                all_ok &= streamed;
+                log::info!("lrclib: {e:#}");
             }
         }
         if let Some((title, edit, duration)) = original_lookup(q, &sources) {
@@ -653,7 +774,7 @@ impl Client {
             }
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
-        let set = LyricsSet { sources, incomplete: !all_ok };
+        let set = LyricsSet::new(sources, !all_ok);
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
@@ -724,7 +845,7 @@ impl Client {
                 return anyhow::Ok(vec![]);
             }
             let hits = self.search_lrclib(q.bare_song, q.main_artist, q.album).await?;
-            anyhow::Ok(from_lrclib_manual(&hits, q.duration))
+            anyhow::Ok(from_lrclib_manual(&hits, q.bare_song, q.duration))
         };
         let (stream, unison, lrclib, netease) = tokio::join!(self.fetch_stream(&q), self.fetch_unison(&q), lrclib, netease);
         let mut sources = Vec::new();
@@ -767,7 +888,7 @@ impl Client {
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let mut seen = std::collections::HashSet::new();
         sources.retain(|l| seen.insert(l.provider));
-        Ok(LyricsSet { sources, incomplete: false })
+        Ok(LyricsSet::new(sources, false))
     }
 
     /// The stream's lyrics, and whether it was a clean answer (see `stream_clean`): from the
@@ -936,13 +1057,14 @@ impl Client {
     }
 
     /// LRCLib's best match by bare title and first artist: within 3 s of the song's length
-    /// (names alone could be a cover's), synced lyrics over plain, then the closest.
+    /// (names alone could be a cover's), synced lyrics over plain, then the closest. Its
+    /// word-timed lyrics too (`lrclib_words`).
     async fn fetch_lrclib(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
         if q.bare_song.is_empty() || q.main_artist.is_empty() || q.duration.is_none_or(|d| d == 0) {
             return Ok(vec![]);
         }
         let hits = self.search_lrclib(q.bare_song, q.main_artist, None).await?;
-        Ok(from_lrclib(&hits, q.duration.unwrap_or(0) as i32 * 1000))
+        Ok(from_lrclib(&hits, q.bare_song, q.duration.unwrap_or(0) as i32 * 1000))
     }
 
     async fn search_lrclib(&self, title: &str, artist: &str, album: Option<&str>) -> anyhow::Result<Vec<Value>> {
@@ -1047,6 +1169,20 @@ fn lyrics_route(server: Option<&str>, direct: Option<&str>, keyed: bool) -> Lyri
     let proxy = lyrics_proxy(server);
     let no_key = !keyed && proxy.as_ref().is_some_and(|base| is_official(&format!("{base}v2/lyrics")));
     LyricsRoute { proxy: proxy.filter(|_| !no_key), direct, no_key }
+}
+
+/// Whether proxy-backed lyrics sources are unavailable in this build: `LYRICS_PROXY`
+/// has no built-in key and neither a custom server nor direct fallback is configured.
+pub fn proxy_unavailable() -> bool {
+    static UNAVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *UNAVAILABLE.get_or_init(|| {
+        let route = lyrics_route(
+            std::env::var("YTM_LYRICS_SERVER").ok().as_deref(),
+            std::env::var("YTM_LYRICS_DIRECT").ok().as_deref(),
+            built_in_key().is_some(),
+        );
+        route.no_key && route.proxy.is_none() && !route.direct
+    })
 }
 
 /// Whether a request to `url` goes to `LYRICS_PROXY`'s own address, whichever way it's
@@ -1510,9 +1646,27 @@ fn netease_lyrics(value: &Value, song_ms: i32) -> Vec<Lyrics> {
     out
 }
 
-/// The best of LRCLib's search hits for a song `dur_ms` long.
-fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
-    let off = |h: &Value| h["duration"].as_f64().map_or(i32::MAX, |d| ((d * 1000.0) as i32 - dur_ms).abs());
+/// How far a LRCLib hit's length is from a song's (ms).
+fn lrclib_off(h: &Value, dur_ms: i32) -> i32 {
+    h["duration"].as_f64().map_or(i32::MAX, |d| ((d * 1000.0) as i32 - dur_ms).abs())
+}
+
+/// The closest of LRCLib's word-timed hits for a song `dur_ms` long. The search also finds
+/// other versions by part of their title, and these go ahead of line-timed lyrics made for
+/// this one, so the whole title has to match.
+fn lrclib_words(hits: &[Value], title: &str, dur_ms: i32) -> Option<Lyrics> {
+    let title = lrclib_name(title);
+    let mut near: Vec<&Value> = hits
+        .iter()
+        .filter(|h| h["hasWordSync"] == true && lrclib_off(h, dur_ms) <= 3000 && h["trackName"].as_str().is_some_and(|t| lrclib_name(t) == title))
+        .collect();
+    near.sort_by_key(|h| lrclib_off(h, dur_ms));
+    near.into_iter().filter_map(|h| parse_lyricsfile(h["lyricsfile"].as_str()?, dur_ms)).find(|l| l.sync == Sync::Word && usable(l))
+}
+
+/// The best of LRCLib's search hits for `title`, `dur_ms` long.
+fn from_lrclib(hits: &[Value], title: &str, dur_ms: i32) -> Vec<Lyrics> {
+    let off = |h: &Value| lrclib_off(h, dur_ms);
     let text = |h: &Value, k: &str| h[k].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let Some(best) = hits
         .iter()
@@ -1521,7 +1675,7 @@ fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
     else {
         return vec![];
     };
-    let mut out = Vec::new();
+    let mut out = Vec::from_iter(lrclib_words(hits, title, dur_ms));
     if let Some(t) = text(best, "syncedLyrics") {
         out.extend(Lyrics::new(Provider::LrclibSynced, parse_lrc(&t, dur_ms), None, lrc_songwriters(&t)));
     }
@@ -1531,9 +1685,9 @@ fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
     out
 }
 
-fn from_lrclib_manual(hits: &[Value], duration: Option<u32>) -> Vec<Lyrics> {
+fn from_lrclib_manual(hits: &[Value], title: &str, duration: Option<u32>) -> Vec<Lyrics> {
     if let Some(d) = duration.filter(|d| *d > 0) {
-        return from_lrclib(hits, d.min(86_400) as i32 * 1000);
+        return from_lrclib(hits, title, d.min(86_400) as i32 * 1000);
     }
     let text = |h: &Value, k: &str| h[k].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let Some(best) = hits
@@ -1544,7 +1698,7 @@ fn from_lrclib_manual(hits: &[Value], duration: Option<u32>) -> Vec<Lyrics> {
         return vec![];
     };
     let dur_ms = (best["duration"].as_f64().unwrap_or(0.0) * 1000.0) as i32;
-    let mut out = Vec::new();
+    let mut out = Vec::from_iter(lrclib_words(hits, title, dur_ms));
     if let Some(t) = text(best, "syncedLyrics") {
         out.extend(Lyrics::new(Provider::LrclibSynced, parse_lrc(&t, dur_ms), None, lrc_songwriters(&t)));
     }
@@ -1863,9 +2017,14 @@ fn stamps(s: &str, open: char, close: char) -> Vec<(std::ops::Range<usize>, &str
         let Some(c) = s[o + 1..].find(close) else { break };
         let inner = &s[o + 1..o + 1 + c];
         front &= s[out.last().map_or(0, |(r, _)| r.end)..o].trim().is_empty();
-        let is_time = inner.split_once(':').is_some_and(|(m, sec)| {
-            digits(m) && sec.split_once('.').map_or(front && digits(sec), |(a, b)| digits(a) && digits(b))
-        });
+        let parts: Vec<&str> = inner.split(':').collect();
+        // Three parts need a fraction: "[00:12:34]" in some files is 12.34
+        // seconds, not 12 minutes and 34 seconds.
+        let is_time = (2..=3).contains(&parts.len())
+            && parts[..parts.len() - 1].iter().all(|p| digits(p))
+            && parts[parts.len() - 1]
+                .split_once('.')
+                .map_or(front && parts.len() == 2 && digits(parts[parts.len() - 1]), |(a, b)| digits(a) && digits(b));
         if is_time {
             out.push((o..o + c + 2, inner));
             i = o + c + 2;
@@ -1900,6 +2059,34 @@ fn remove_ranges(s: &str, ranges: &[(std::ops::Range<usize>, &str)]) -> String {
     out
 }
 
+
+/// Singer labels in enhanced LRC ("v1:", "v2:") name who sings. They are not
+/// words, so they stay out of the text and the karaoke parts.
+fn without_singer_label(s: &str) -> String {
+    fn label_end(t: &str) -> Option<usize> {
+        let rest = t.strip_prefix(['v', 'V'])?;
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits == 0 {
+            return None;
+        }
+        let after = &rest[digits..];
+        let colon = after.chars().next().filter(|c| *c == ':' || *c == '：')?;
+        Some(t.len() - after.len() + colon.len_utf8())
+    }
+    let t = s.trim_start();
+    if let Some(end) = label_end(t) {
+        return t[end..].trim_start().to_owned();
+    }
+    // The label can also sit just after the first word stamp.
+    if let Some((range, _)) = word_stamps(t).first().filter(|(range, _)| range.start == 0) {
+        let rest = t[range.end..].trim_start();
+        if let Some(end) = label_end(rest) {
+            return format!("{}{}", &t[..range.end], rest[end..].trim_start());
+        }
+    }
+    s.to_owned()
+}
+
 /// `parseLRC`: line LRC, enhanced (word-by-word) LRC and `[bg: …]` background vocals.
 pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
@@ -1930,13 +2117,20 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
             }
             _ => (g.clone(), None),
         };
+        let main = without_singer_label(&main);
+        let bg = bg.as_deref().map(without_singer_label);
         let o = split_stamps(&main);
         // Whitespace-only text between two stamps: the words are spaced by their own segments.
         let spaced = o.iter().enumerate().any(|(e, w)| e % 2 == 0 && e > 0 && e < o.len() - 1 && !w.is_empty() && w.trim().is_empty());
+        // Words before the first word stamp still need a part, or the karaoke
+        // renderer, which shows the parts, drops them. Only on a timed line:
+        // a plain line must stay part-free so its repeats are sung at each time.
+        let timed = !word_stamps(&main).is_empty() || bg.as_deref().is_some_and(|b| !word_stamps(b).is_empty());
         let mut parts: Vec<Part> = Vec::new();
-        let mut prev: Option<i32> = None;
+        // Latest part in each vocal stream, so a stamp closes both in constant time.
+        let mut latest: [Option<usize>; 2] = [None; 2];
         let mut b = String::new();
-        let mut walk = |w: &str, is_bg: bool, parts: &mut Vec<Part>, b: &mut String| {
+        let walk = |w: &str, is_bg: bool, parts: &mut Vec<Part>, b: &mut String, latest: &mut [Option<usize>; 2]| {
             for (m, seg) in split_stamps(w).into_iter().enumerate() {
                 if m % 2 == 0 {
                     let mut d = seg.to_owned();
@@ -1945,34 +2139,50 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
                         d = if t.is_empty() && !d.is_empty() { " ".to_owned() } else { t.to_owned() };
                     }
                     b.push_str(&d);
-                    if let Some(last) = parts.last_mut() {
+                    // Leading words belong to their own vocal stream. Background
+                    // words must not join the main part that came before them.
+                    if let Some(last) = parts.last_mut().filter(|last| last.bg == is_bg) {
                         last.text.push_str(&d);
+                        latest[is_bg as usize] = Some(parts.len() - 1);
+                    } else if timed && !d.trim().is_empty() {
+                        parts.push(Part { start: c, dur: 0, text: d, bg: is_bg });
+                        latest[is_bg as usize] = Some(parts.len() - 1);
                     }
                 } else {
                     let d = lrc_time(seg);
-                    if let (Some(p), Some(last)) = (prev, parts.last_mut()) {
-                        last.dur = d - p;
+                    // Main and background parts run side by side. A stamp ends
+                    // the open part in each stream, not only the last part.
+                    for idx in latest.iter().flatten() {
+                        let part = &mut parts[*idx];
+                        if part.dur == 0 {
+                            part.dur = d.saturating_sub(part.start).max(0);
+                        }
                     }
                     parts.push(Part { start: d, dur: 0, text: String::new(), bg: is_bg });
-                    prev = Some(d);
+                    latest[is_bg as usize] = Some(parts.len() - 1);
                 }
             }
         };
-        walk(&main, false, &mut parts, &mut b);
+        walk(&main, false, &mut parts, &mut b, &mut latest);
         if let Some(bg) = &bg {
-            walk(bg, true, &mut parts, &mut b);
+            walk(bg, true, &mut parts, &mut b, &mut latest);
         }
         let plain: String = remove_ranges(&main, &word_stamps(&main));
         if is_credit_line(&plain) {
             continue;
         }
         let line = Line { start: c, dur: u - c, text: b.trim().to_owned(), parts, ..Default::default() };
-        if line.parts.is_empty() {
-            // Sung at each of its times: a file can write a chorus once, with all of them.
-            lines.extend(times.iter().map(|&start| Line { start, dur: 0, ..line.clone() }));
-        } else {
-            lines.push(line);
-        }
+        // Sung at each of its times: a file can write a chorus once, with all of them.
+        // A word-timed repeat keeps the words, shifted to that repeat's start.
+        lines.extend(times.iter().map(|&start| {
+            let mut line = Line { start, dur: 0, ..line.clone() };
+            for p in &mut line.parts {
+                // A huge word time saturates in `lrc_time`. Shifting it for a
+                // repeat must saturate too, not overflow.
+                p.start = p.start.saturating_add(start.saturating_sub(c));
+            }
+            line
+        }));
     }
     // Repeats belong further down, and files have the odd time out of order.
     lines.sort_by_key(|l| l.start);
@@ -1989,8 +2199,20 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
                 for f in &a.parts {
                     c = c.max(f.start);
                 }
-                let last = a.parts.last_mut().unwrap();
-                last.dur = (next_start - last.start).max(0);
+                // Each stream's open last part runs to the next line. A part
+                // already closed by a stamp keeps its duration.
+                let mut done = [false; 2];
+                for part in a.parts.iter_mut().rev() {
+                    if !done[part.bg as usize] {
+                        done[part.bg as usize] = true;
+                        if part.dur == 0 {
+                            part.dur = (next_start - part.start).max(0);
+                        }
+                    }
+                    if done[0] && done[1] {
+                        break;
+                    }
+                }
                 a.dur = (c - a.start).max(0);
             }
         } else {
@@ -1999,10 +2221,19 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
             if a.dur == 0 && i > 0 {
                 a.dur = i;
             }
-            if let Some(last) = a.parts.last_mut() {
-                let u = song_ms - last.start;
-                if u > 0 {
-                    last.dur = u;
+            let mut done = [false; 2];
+            for part in a.parts.iter_mut().rev() {
+                if !done[part.bg as usize] {
+                    done[part.bg as usize] = true;
+                    if part.dur == 0 {
+                        let u = song_ms - part.start;
+                        if u > 0 {
+                            part.dur = u;
+                        }
+                    }
+                }
+                if done[0] && done[1] {
+                    break;
                 }
             }
         }
@@ -2023,6 +2254,65 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         }
     }
     lines
+}
+
+/// LRCLib's own format, Lyricsfile 1.0 (YAML): only what word-timed lyrics need of it.
+#[derive(Deserialize)]
+struct Lyricsfile {
+    version: String,
+    metadata: LyricsfileMeta,
+    #[serde(default)]
+    lines: Vec<LyricsfileLine>,
+}
+
+#[derive(Deserialize)]
+struct LyricsfileMeta {
+    language: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LyricsfileLine {
+    #[serde(flatten)]
+    cue: LyricsfileCue,
+    #[serde(default)]
+    words: Vec<LyricsfileCue>,
+}
+
+/// A line or a word. Most words have no end, and run to the next one.
+#[derive(Deserialize)]
+struct LyricsfileCue {
+    text: String,
+    start_ms: i32,
+    end_ms: Option<i32>,
+}
+
+impl LyricsfileCue {
+    fn dur(&self, until: i32) -> i32 {
+        self.end_ms.unwrap_or(until).saturating_sub(self.start_ms).max(0)
+    }
+}
+
+fn parse_lyricsfile(text: &str, song_ms: i32) -> Option<Lyrics> {
+    let mut file: Lyricsfile = serde_yaml_ng::from_str(text).inspect_err(|e| log::info!("lyricsfile: {e}")).ok()?;
+    let cues = file.lines.iter().flat_map(|l| l.words.iter().chain([&l.cue]));
+    if file.version != "1.0" || cues.into_iter().any(|c| c.start_ms < 0) {
+        return None;
+    }
+    file.lines.sort_by_key(|l| l.cue.start_ms);
+    let writers = dedup(file.lines.iter().flat_map(|l| writers_on(&l.cue.text)).collect());
+    let mut lines = Vec::with_capacity(file.lines.len());
+    for (i, l) in file.lines.iter().enumerate() {
+        let text = l.cue.text.trim();
+        if text.is_empty() || is_credit_line(text) {
+            continue;
+        }
+        let dur = l.cue.dur(file.lines.get(i + 1).map_or(song_ms, |n| n.cue.start_ms));
+        let end = l.cue.start_ms.saturating_add(dur);
+        let until = |j: usize| l.words.get(j + 1).map_or(end, |n| n.start_ms);
+        let parts = l.words.iter().enumerate().map(|(j, w)| Part { start: w.start_ms, dur: w.dur(until(j)), text: w.text.clone(), bg: false }).collect();
+        lines.push(Line { start: l.cue.start_ms, dur, text: text.to_owned(), parts, ..Default::default() });
+    }
+    Lyrics::new(Provider::LrclibWord, insert_instrumentals(lines, song_ms), file.metadata.language, writers)
 }
 
 fn lrc_songwriters(text: &str) -> Vec<String> {
@@ -2575,13 +2865,132 @@ mod incomplete_tests {
         let client = Client::new(reqwest::Client::new(), &dir);
         let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
         let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
-        client.remember("partial", false, &LyricsSet { sources: sources.clone(), incomplete: true });
+        client.remember("partial", false, &LyricsSet::new(sources.clone(), true));
         assert!(!kept("partial"), "a source failed: the next play looks again");
         client.remember("none", false, &LyricsSet::default());
         assert!(!kept("none"));
-        client.remember("whole", false, &LyricsSet { sources, incomplete: false });
+        client.remember("whole", false, &LyricsSet::new(sources, false));
         assert!(kept("whole"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::*;
+
+    const WHOLE: [&str; 6] = [
+        "Gökyüzü ışıl ışıl bu gece",
+        "Yağmur düşer eski şehrin üstüne",
+        "Bir çocuk güler uzakta, değil mi",
+        "Kalan yollar seni bana taşır",
+        "Sokaklar uyur, lambalar yanar",
+        "Gözlerin aklımda, sesin yanımda",
+    ];
+
+    /// `lines` with each character of `from` made its counterpart in `to`, or dropped.
+    fn with(lines: &[&str], from: &str, to: &str) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| {
+                l.chars()
+                    .filter_map(|c| match from.chars().position(|f| f == c) {
+                        Some(i) => to.chars().nth(i),
+                        None => Some(c),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn whole(lines: &[&str]) -> Vec<String> {
+        with(lines, "", "")
+    }
+
+    /// Portato's copy of a song beside the `others`, saved and read back.
+    fn beside(portato: &[String], others: &[(Provider, &[String])]) -> LyricsSet {
+        let from = |provider: Provider, lines: &[String]| {
+            let timed = i32::from(provider.sync() != SyncKind::Unsynced);
+            let lines = lines.iter().enumerate().map(|(i, t)| Line { start: timed * 1000 * (i as i32 + 1), dur: timed * 1000, text: t.clone(), ..Default::default() }).collect();
+            Lyrics::new(provider, lines, None, vec![]).unwrap()
+        };
+        let sources = [(Provider::PortatoRich, portato)].iter().chain(others).map(|(p, lines)| from(*p, lines)).collect();
+        let set = LyricsSet { sources, ..Default::default() };
+        serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap()
+    }
+
+    fn saved(portato: &[String], lrclib: &[String]) -> LyricsSet {
+        beside(portato, &[(Provider::LrclibSynced, lrclib)])
+    }
+
+    fn order() -> Vec<(Provider, bool)> {
+        Provider::ALL.iter().map(|p| (*p, true)).collect()
+    }
+
+    fn shown(set: &LyricsSet) -> Option<Provider> {
+        choose(&order(), &HashMap::new(), "v", set)
+    }
+
+    #[test]
+    fn a_copy_that_lost_its_accented_letters_comes_after_a_whole_one() {
+        let lost = [
+            ("left out", with(&WHOLE, "ıİğĞşŞçÇöÖ", "")),
+            ("misread", with(&WHOLE, "ıİğĞşŞ", "ýÝðÐþÞ")),
+            ("never typed", with(&WHOLE, "ıİğĞşŞçÇöÖüÜ", "iIgGsScCoOuU")),
+        ];
+        for (how, portato) in lost {
+            let set = saved(&portato, &whole(&WHOLE));
+            assert_eq!(shown(&set), Some(Provider::LrclibSynced), "{how}: {portato:?}");
+            // Still there to pick, and all there is without the other.
+            assert_eq!(available(&order(), &set), [Provider::LrclibSynced, Provider::PortatoRich], "{how}");
+            assert_eq!(choose(&order(), &HashMap::from([("v".to_owned(), Provider::PortatoRich)]), "v", &set), Some(Provider::PortatoRich), "{how}");
+            let off: Vec<_> = order().into_iter().map(|(p, on)| (p, on && p != Provider::LrclibSynced)).collect();
+            assert_eq!(choose(&off, &HashMap::new(), "v", &set), Some(Provider::PortatoRich), "{how}");
+        }
+    }
+
+    /// With letters missing it's still in time with the song, which a plain one isn't.
+    #[test]
+    fn a_copy_that_lost_its_accented_letters_stays_before_plain_ones() {
+        use Provider::{LrclibPlain, LrclibSynced, PortatoRich, YoutubePlain};
+        let (portato, others) = (with(&WHOLE, "ıİğĞşŞ", "ýÝðÐþÞ"), whole(&WHOLE));
+        let plain = beside(&portato, &[(LrclibPlain, &others), (YoutubePlain, &others)]);
+        assert!(plain.garbled);
+        assert_eq!(available(&order(), &plain), [PortatoRich, LrclibPlain, YoutubePlain]);
+        let both = beside(&portato, &[(LrclibSynced, &others), (LrclibPlain, &others)]);
+        assert_eq!(available(&order(), &both), [LrclibSynced, PortatoRich, LrclibPlain]);
+        // In an order of the listener's own as well, where a plain one put first stays first.
+        let mine = |order: [Provider; 3]| available(&order.map(|p| (p, true)), &both);
+        assert_eq!(mine([PortatoRich, LrclibPlain, LrclibSynced]), [LrclibSynced, PortatoRich, LrclibPlain]);
+        assert_eq!(mine([LrclibPlain, PortatoRich, LrclibSynced]), [LrclibPlain, LrclibSynced, PortatoRich]);
+    }
+
+    #[test]
+    fn accents_written_as_characters_of_their_own_arent_missing() {
+        let apart = |lines: &[String]| -> Vec<String> { lines.iter().map(|l| l.nfd().collect()).collect() };
+        let lines = whole(&WHOLE);
+        assert_ne!(apart(&lines), lines);
+        assert_eq!(shown(&saved(&apart(&lines), &lines)), Some(Provider::PortatoRich));
+        assert_eq!(shown(&saved(&lines, &apart(&lines))), Some(Provider::PortatoRich));
+        // Ones that are missing are noticed beside them.
+        let typed = with(&WHOLE, "ıİğĞşŞçÇöÖüÜ", "iIgGsScCoOuU");
+        assert_eq!(shown(&saved(&typed, &apart(&lines))), Some(Provider::LrclibSynced));
+    }
+
+    #[test]
+    fn a_whole_copy_keeps_its_place() {
+        assert_eq!(shown(&saved(&whole(&WHOLE), &whole(&WHOLE))), Some(Provider::PortatoRich));
+        // The other one is the copy without them.
+        let typed = with(&WHOLE, "ıİğĞşŞçÇöÖüÜ", "iIgGsScCoOuU");
+        assert_eq!(shown(&saved(&whole(&WHOLE), &typed)), Some(Provider::PortatoRich));
+        // Another song's words say nothing about these.
+        let another = ["Deniz kokar sabah vakti", "Martilar ucar sahilden", "Vapur gelir iskeleye", "Simit alir ihtiyarlar"];
+        assert_eq!(shown(&saved(&whole(&another), &whole(&WHOLE))), Some(Provider::PortatoRich));
+        // One accent in a song without any isn't worth its timing.
+        let english = ["We dance until the morning light", "The band is playing one more song", "And everybody sings along"];
+        let with_one: Vec<String> = whole(&english).into_iter().chain(["At the café tonight".to_owned()]).collect();
+        let without: Vec<String> = whole(&english).into_iter().chain(["At the cafe tonight".to_owned()]).collect();
+        assert_eq!(shown(&saved(&without, &with_one)), Some(Provider::PortatoRich));
     }
 }
 
@@ -3181,6 +3590,26 @@ Two");
     }
 
     #[test]
+    fn word_lrc_times_each_word() {
+        let part = |start, dur, text: &str, bg| Part { start, dur, text: text.into(), bg };
+        let mut l = timed(&[(1000, 2000, "Hold on (oh)", false), (4000, 1000, "No words timed", false)], Sync::Word);
+        // "on" is held apart from "Hold", and the backing vocals overlap both.
+        l.lines[0].parts = vec![part(1000, 400, "Hold", false), part(1400, 0, "\n  ", false), part(1600, 900, "on ", false), part(1200, 1800, "oh", true)];
+        let text = "[00:01.00]<00:01.00>Hold<00:01.40> <00:01.60>on<00:02.50>
+[00:04.00]No words timed
+[00:05.00]";
+        assert_eq!(to_word_lrc(&l, 0), text);
+        assert!(to_word_lrc(&l, 500).starts_with("[00:01.50]<00:01.50>Hold<00:01.90> <00:02.10>on<00:03.00>"));
+        // Syllables stay together.
+        l.lines[0].parts = vec![part(1000, 400, "Hol", false), part(1400, 200, "ding", false)];
+        assert_eq!(to_word_lrc(&l, 0).lines().next(), Some("[00:01.00]<00:01.00>Hol<00:01.40>ding<00:01.60>"));
+        // It reads back with the same times.
+        let back = parse_lrc(text, 5000);
+        assert_eq!(back[0].text, "Hold on");
+        assert_eq!(back[0].parts.iter().filter(|p| !p.text.trim().is_empty()).map(|p| (p.start, p.text.trim())).collect::<Vec<_>>(), [(1000, "Hold"), (1600, "on")]);
+    }
+
+    #[test]
     fn enhanced_lrc_parts() {
         let l = parse_lrc("[00:31.69] <00:31.69> Like <00:35.63>   <00:35.64> the <00:35.69>\n[00:40.00] Next", 60_000);
         assert_eq!(l[0].text, "Like the");
@@ -3220,6 +3649,88 @@ Two");
         // Only in front of a line: a time of day in the words is one of the words.
         let l = parse_lrc("[00:05.00]Meet me at [12:30] sharp", 10_000);
         assert_eq!((l.len(), l[0].start, l[0].text.as_str()), (1, 5000, "Meet me at [12:30] sharp"));
+    }
+
+    #[test]
+    fn an_lrc_time_with_hours_is_a_time() {
+        // `lrc_time` already reads `h:mm:ss.xx`; the stamp gate must let it through,
+        // for line stamps and word stamps alike.
+        let l = parse_lrc("[1:02:03.04] <1:02:03.04> Hello\n[1:02:05.00]World", 3_800_000);
+        assert_eq!(l.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(3_723_040, "Hello"), (3_725_000, "World")]);
+        // The word stamp makes a part, timed like a minute-form one.
+        assert_eq!(l[0].parts.iter().map(|p| (p.start, p.dur, p.text.trim())).collect::<Vec<_>>(), [(3_723_040, 1960, "Hello")]);
+    }
+
+    #[test]
+    fn an_lrc_time_with_three_parts_needs_a_fraction() {
+        // Some files write 12.34 seconds as "[00:12:34]". Without a fraction
+        // it is not read as 12 minutes and 34 seconds.
+        let l = parse_lrc("[00:12:34]Words\n[00:20.00]Next", 60_000);
+        assert_eq!(l.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(20_000, "Next")]);
+        let l = parse_lrc("[00:12:34.56]Words\n[13:00.00]Next", 900_000);
+        assert_eq!(l[0].start, 754_560);
+    }
+
+    #[test]
+    fn lrc_singer_labels_are_hidden() {
+        // "v1:" names the singer. It is not a sung word, before the first
+        // word stamp or just after it.
+        for line in ["[00:05.00]v1: Hello <00:06.00>world", "[00:05.00]<00:05.00>v1: Hello <00:06.00>world"] {
+            let l = parse_lrc(&format!("{line}\n[00:10.00]Next"), 20_000);
+            assert_eq!(l[0].text, "Hello world", "{line}");
+            assert!(l[0].parts.iter().all(|p| !p.text.contains("v1:")), "{line}");
+        }
+        let l = parse_lrc("[00:05.00]v2: Hello\n[00:10.00]Next", 20_000);
+        assert_eq!(l[0].text, "Hello");
+    }
+
+    #[test]
+    fn an_lrc_word_timed_line_with_several_times_is_sung_at_each() {
+        // The repeats keep their words, shifted to each repeat's start.
+        for stamp in ["<00:05.00>", "<0:00:05.00>"] {
+            let l = parse_lrc(&format!("[00:05.00][00:10.00]{stamp}One\n[00:15.00]Next"), 20_000);
+            let got: Vec<_> = l.iter().map(|l| (l.start, l.text.as_str(), l.parts.first().map(|p| p.start))).collect();
+            assert_eq!(got, [(5000, "One", Some(5000)), (10_000, "One", Some(10_000)), (15_000, "Next", None)], "{stamp}");
+        }
+    }
+
+    #[test]
+    fn lrc_words_before_the_first_word_stamp_are_a_part() {
+        // The karaoke renderer shows the parts, so the leading words need one,
+        // starting with the line and running to the first word stamp.
+        for stamp in ["<00:06.00>", "<0:00:06.00>"] {
+            let l = parse_lrc(&format!("[00:05.00]Hello {stamp}world\n[00:10.00]Next"), 20_000);
+            assert_eq!(l[0].text, "Hello world", "{stamp}");
+            let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str())).collect();
+            assert_eq!(got, [(5000, 1000, "Hello "), (6000, 4000, "world")], "{stamp}");
+        }
+    }
+
+    #[test]
+    fn lrc_leading_background_words_stay_background() {
+        // The main part already exists when the background words are walked.
+        // They still need a background part of their own.
+        let l = parse_lrc("[00:05.00]Main [bg: before <00:06.00>after]\n[00:10.00]Next", 20_000);
+        let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str(), p.bg)).collect();
+        assert_eq!(got, [(5000, 1000, "Main ", false), (5000, 1000, " before ", true), (6000, 4000, "after", true)]);
+    }
+
+    #[test]
+    fn lrc_background_text_keeps_the_main_part_duration() {
+        // Background text after unclosed main words: both streams run to the
+        // next line, or to the end of the song on the last line.
+        for (text, dur) in [("[00:05.00]<00:05.00>Main words [bg: echo]\n[00:10.00]Next", 5000), ("[00:05.00]<00:05.00>Main words [bg: echo]", 15_000)] {
+            let l = parse_lrc(text, 20_000);
+            let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str(), p.bg)).collect();
+            assert_eq!(got, [(5000, dur, "Main words ", false), (5000, dur, " echo", true)], "{text}");
+        }
+    }
+
+    #[test]
+    fn an_lrc_repeat_with_a_huge_word_time_does_not_overflow() {
+        // The word time saturates at i32::MAX. The repeat shift saturates too.
+        let l = parse_lrc("[00:01.00][00:02.00]<999999:00.00>word", 10_000);
+        assert_eq!(l.iter().map(|l| l.parts[0].start).collect::<Vec<_>>(), [i32::MAX, i32::MAX]);
     }
 
     #[test]
@@ -3402,11 +3913,78 @@ Two");
             { "duration": 180.0, "instrumental": true },
         ]))
         .unwrap();
-        let got = from_lrclib(&hits, 180_000);
+        let got = from_lrclib(&hits, "Song", 180_000);
         assert_eq!(got.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::LrclibSynced, Provider::LrclibPlain]);
         assert_eq!(got[0].lines.iter().find(|l| !l.instrumental).unwrap().text, "synced");
         // Nothing within 3 s: nothing, rather than another song's lyrics.
-        assert!(from_lrclib(&hits, 120_000).is_empty());
+        assert!(from_lrclib(&hits, "Song", 120_000).is_empty());
+    }
+
+    const LYRICSFILE: &str = r#"version: '1.0'
+metadata:
+  title: Song
+  artist: Artist
+  duration_ms: 180000
+  language: en
+lines:
+- text: I've been tryna call
+  start_ms: 27100
+  end_ms: 28198
+  words:
+  - text: 'I''ve '
+    start_ms: 27139
+  - text: 'been '
+    start_ms: 27528
+    end_ms: 27700
+  - text: 'tryna '
+    start_ms: 27819
+  - text: call
+    start_ms: 28130
+- text: ooh
+  start_ms: 29000
+plain: |
+  I've been tryna call
+  ooh
+"#;
+
+    #[test]
+    fn a_lyricsfile_times_every_word() {
+        let l = parse_lyricsfile(LYRICSFILE, 180_000).unwrap();
+        assert_eq!((l.provider, l.sync, l.language.as_deref()), (Provider::LrclibWord, Sync::Word, Some("en")));
+        // The quiet before the first line comes first.
+        assert!(l.lines[0].instrumental);
+        let first = &l.lines[1];
+        assert_eq!((first.start, first.dur, first.text.as_str()), (27100, 1098, "I've been tryna call"));
+        let words: Vec<_> = first.parts.iter().map(|p| (p.start, p.dur, p.text.as_str())).collect();
+        // A word without an end runs to the next one, the last to the line's end.
+        assert_eq!(words, [(27139, 389, "I've "), (27528, 172, "been "), (27819, 311, "tryna "), (28130, 68, "call")]);
+        // A line with neither words nor an end, the last one: to the song's end.
+        assert_eq!((l.lines[2].text.as_str(), l.lines[2].end(), l.lines[2].parts.len()), ("ooh", 180_000, 0));
+    }
+
+    #[test]
+    fn a_lyricsfile_that_cant_be_read_is_no_lyrics() {
+        for bad in ["", "not: [yaml", &LYRICSFILE.replace("'1.0'", "'2.0'"), &LYRICSFILE.replace("27100", "soon"), &LYRICSFILE.replace("27139", "-1")] {
+            assert!(parse_lyricsfile(bad, 180_000).is_none(), "{bad}");
+        }
+        // Times no song has, and an end before its start, don't overflow.
+        let odd = LYRICSFILE.replace("28198", "2147483647").replace("27700", "1");
+        assert!(parse_lyricsfile(&odd, 180_000).unwrap().lines.iter().all(|l| l.dur >= 0 && l.parts.iter().all(|p| p.dur >= 0)));
+    }
+
+    #[test]
+    fn lrclib_words_are_the_songs_own() {
+        let hit = |title: &str, duration: f64, file: &str| serde_json::json!({
+            "trackName": title, "duration": duration, "hasWordSync": true, "syncedLyrics": "[00:01.00]la", "lyricsfile": file,
+        });
+        let marked = |word: &str| LYRICSFILE.replace("ooh", word);
+        let hits = [hit("Song (Live)", 180.0, &marked("live")), hit("SONG", 182.0, &marked("further")), hit("Song", 181.0, &marked("closest")), hit("Song", 180.0, "unreadable")];
+        let last = |got: &[Lyrics]| got.iter().find(|l| l.provider == Provider::LrclibWord).map(|l| l.lines.last().unwrap().text.clone());
+        assert_eq!(last(&from_lrclib(&hits, "Song", 180_000)).as_deref(), Some("closest"));
+        // Another version's words aren't this song's; its line-timed lyrics still come.
+        let other = from_lrclib(&hits, "Song (Acoustic)", 180_000);
+        assert_eq!(other.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::LrclibSynced]);
+        assert_eq!(last(&from_lrclib_manual(&hits, "song", None)).as_deref(), Some("closest"));
     }
 
     #[test]
@@ -3649,7 +4227,7 @@ Two");
         let order: Vec<(Provider, bool)> = Provider::ALL.iter().map(|p| (*p, true)).collect();
         let synced = from_local_file("[00:01.00]Synced", 5000).unwrap();
         let plain = from_local_file("Plain", 0).unwrap();
-        let set = LyricsSet { sources: vec![synced, plain], incomplete: false };
+        let set = LyricsSet::new(vec![synced, plain], false);
 
         assert_eq!(available(&order, &set), vec![Provider::LocalSynced, Provider::LocalPlain]);
         let empty_pins = HashMap::new();

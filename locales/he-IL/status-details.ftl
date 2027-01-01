@@ -31,6 +31,7 @@ status-library-saved = נשמר בספרייה
 status-library-removed = הוסר מהספרייה
 status-speed-dial-pinned = הוצמד אל להאזנה חוזרת
 status-speed-dial-unpinned = ההצמדה אל להאזנה חוזרת בוטלה
+status-not-interested = הוסר מדף הבית
 status-artist-hidden = { $name } מוסתר. אפשר להחזיר אותו בהגדרות › תוכן ודירוגים.
 status-hidden-from-sidebar = הוסתר מסרגל הצד. אפשר להציג אותו שוב מהתפריט שלו בספרייה › פלייליסטים.
 status-unsubscribed = ההרשמה בוטלה

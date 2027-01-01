@@ -19,6 +19,7 @@ backend-unexpected-reply = Unerwartete Antwort von YouTube
 backend-offline = YouTube Music ist nicht erreichbar. Heruntergeladene Titel spielen weiter, unter Mediathek › Downloads.
 backend-offline-in-downloads = YouTube Music ist nicht erreichbar. Heruntergeladene Titel spielen weiter.
 backend-offline-proxy = YouTube Music ist über den Proxy nicht erreichbar (Einstellungen › Netzwerk › Proxy). Heruntergeladene Titel spielen weiter.
+backend-offline-dns = YouTube Music konnte über deine DNS-over-HTTPS-Einstellung (Einstellungen › Netzwerk › DNS über HTTPS) nicht erreicht werden. Heruntergeladene Titel lassen sich weiterhin abspielen.
 backend-unreachable = YouTube Music ist nicht erreichbar
 backend-stream-refused = YouTube hat für diesen Titel zuletzt jeden verfügbaren Stream abgelehnt; versuch es später noch einmal
 backend-tool-downloading = { $name } wird noch heruntergeladen; versuch es gleich noch einmal

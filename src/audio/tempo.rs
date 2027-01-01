@@ -154,17 +154,17 @@ const RES: usize = 64;
 
 /// A windowed-sinc low-pass to resample through, cutting off under what speeding up
 /// would fold back over the top of the range.
-struct Kernel {
-    ratio: f64,
+pub(super) struct Kernel {
+    pub(super) ratio: f64,
     /// Frames kept on either side, enough even at the highest speed and pitch.
-    history: usize,
+    pub(super) history: usize,
     /// Frames it reaches on each side.
-    half: usize,
+    pub(super) half: usize,
     table: Vec<f32>,
 }
 
 impl Kernel {
-    fn new(rate_ratio: f64) -> Self {
+    pub(super) fn new(rate_ratio: f64) -> Self {
         // Room for the widest, at the top ratio: changing speed or pitch never allocates.
         let widest = ZEROS / 0.95 * (rate_ratio * MAX_RATIO as f64).max(1.0);
         let history = widest.ceil() as usize + 1;
@@ -198,6 +198,24 @@ impl Kernel {
         match (self.table.get(i), self.table.get(i + 1)) {
             (Some(a), Some(b)) => a + (b - a) * (p - i as f64) as f32,
             _ => 0.0,
+        }
+    }
+
+    /// The frame at `t` in `frames` (interleaved, `half` of them on each side of it), into `out`.
+    pub(super) fn mix(&self, frames: &[f32], t: f64, out: &mut [f32]) {
+        let (ch, base) = (out.len(), t as usize);
+        out.fill(0.0);
+        let mut sum = 0.0;
+        for k in base + 1 - self.half..=base + self.half {
+            let w = self.at(k as f64 - t);
+            sum += w;
+            for (o, s) in out.iter_mut().zip(&frames[k * ch..(k + 1) * ch]) {
+                *o += w * s;
+            }
+        }
+        // So the filter's table can't leave a hum or a level change.
+        if sum != 0.0 {
+            out.iter_mut().for_each(|s| *s /= sum);
         }
     }
 }
@@ -512,19 +530,7 @@ impl<S: rodio::Source> Tempo<S> {
             self.out.extend_from_slice(&self.mid[base * ch..(base + 1) * ch]);
         } else {
             self.out.resize(start + ch, 0.0);
-            let frame = &mut self.out[start..];
-            let mut sum = 0.0;
-            for k in base + 1 - half..=base + half {
-                let w = self.kernel.at(k as f64 - self.mid_t);
-                sum += w;
-                for (o, s) in frame.iter_mut().zip(&self.mid[k * ch..(k + 1) * ch]) {
-                    *o += w * s;
-                }
-            }
-            // So the filter's table can't leave a hum or a level change.
-            if sum != 0.0 {
-                frame.iter_mut().for_each(|s| *s /= sum);
-            }
+            self.kernel.mix(&self.mid, self.mid_t, &mut self.out[start..]);
         }
         // On the song's clock: between the two frames it falls between.
         let a = self.mid_ms[base];

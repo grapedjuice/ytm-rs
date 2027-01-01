@@ -118,3 +118,13 @@ dialog-move-downloads-to = Nuova cartella
 dialog-move-downloads = Sposta in Aeri
 dialog-move-downloads-keep = Mantieni la vecchia cartella
 dialog-move-downloads-moving = Spostamento della musica…
+dialog-pair-phone-title = Associa un telefono
+dialog-pair-phone-body = Sul telefono apri Impostazioni › Computer e digita questo codice. Rimane valido per due minuti.
+dialog-pair-phone-left = { $time } rimasti
+dialog-pair-phone-out = Questo codice è scaduto.
+dialog-pair-phone-new = Nuovo codice
+dialog-pair-phone-address =
+    { $count ->
+        [one] Se il telefono non elenca questo computer, digita lì questo indirizzo: { $address }
+       *[other] Se il telefono non elenca questo computer, digita lì uno di questi indirizzi: { $address }
+    }

@@ -66,7 +66,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_VISIBLE,
 };
 
-use crate::dpi::{PhysicalPosition, PhysicalSize};
+use crate::dpi::{PhysicalPosition, PhysicalSize, Size};
 use crate::error::EventLoopError;
 use crate::event::{
     DeviceEvent, Event, Force, Ime, InnerSizeWriter, RawKeyEvent, Touch, TouchPhase, WindowEvent,
@@ -2366,6 +2366,13 @@ unsafe fn public_window_callback_inner(
                     result = ProcResult::Value(0);
                     return;
                 }
+
+                // ytm-rs: limits given in pixels are for the old scale. Kept as they are, a window
+                // from a 300% monitor couldn't be made smaller than three times its least size
+                // on a 100% one (#1580).
+                let limit = |size: Size| size.to_logical::<f64>(old_scale_factor).into();
+                window_state.min_size = window_state.min_size.map(limit);
+                window_state.max_size = window_state.max_size.map(limit);
 
                 if window_state.window_flags().contains(WindowFlags::MARKER_IN_SIZE_MOVE)
                     && !window_state.size_move.resizing

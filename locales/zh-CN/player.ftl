@@ -6,6 +6,7 @@ player-time-show-left = { $time }。显示剩余时间
 player-time-show-length = { $time }。显示歌曲长度
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }，儿童不宜
+player-live = 直播
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全屏
@@ -61,12 +62,22 @@ player-volume-level = 体积{ $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } 个半音
 player-reverb-amount = 混响 { $percent }%
+player-bass-amount = 低音 +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = 加速
 player-sound-saved = 已为此歌曲保存
 player-remember-song = 为此歌曲记住
 player-playing-playlist = 从播放列表中播放
 player-playing-album = 从专辑中播放
 player-playing-artist = 从艺术家处播放
 player-playing-podcast = 从播客播放
+player-playing-library = 正在从媒体库播放
+player-playing-search = 正在从搜索结果播放
+player-playing-radio = 正在从电台播放
+player-playing-from = 播放自
+player-reshuffle = 重新随机
 player-shuffle-on = 随机播放
 player-shuffle-off = 关闭随机播放
 player-repeat-off = 重复关闭

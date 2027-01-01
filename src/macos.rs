@@ -3,6 +3,8 @@
 //!
 //! winit owns the app delegate and builds the default app menu, so this adds to that menu
 //! and answers the Dock's "reopen" Apple event itself rather than replacing the delegate.
+//! A URL opened for the app while it runs arrives as an Apple event too, and loads like a
+//! pasted link.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -44,6 +46,12 @@ pub fn take() -> Vec<Cmd> {
 const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
 const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
 
+// 'GURL' and 'GURL': the Internet event Launch Services sends when a URL is opened for the app.
+const INTERNET_EVENT_CLASS: u32 = u32::from_be_bytes(*b"GURL");
+const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
+// '----' (keyDirectObject): the keyword the event keeps its URL under.
+const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -72,8 +80,44 @@ define_class!(
         fn handle_reopen(&self, _event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
             push(Cmd::Reopen);
         }
+
+        #[unsafe(method(handleGetURL:withReplyEvent:))]
+        fn handle_get_url(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+            // Sent directly: the typed binding needs objc2-core-services just for this one u32.
+            let direct: Option<Retained<NSAppleEventDescriptor>> =
+                unsafe { msg_send![event, paramDescriptorForKeyword: DIRECT_OBJECT] };
+            let Some(direct) = direct else {
+                log::warn!("macos: a URL event came with no URL");
+                return;
+            };
+            // One URL is the usual case; a list of them can come in one event.
+            if let Some(url) = direct.stringValue() {
+                open_url(&url);
+            } else {
+                // `descriptorAtIndex:` is one-based.
+                for i in 1..=direct.numberOfItems() {
+                    let Some(item) = direct.descriptorAtIndex(i) else { continue };
+                    let Some(url) = item.stringValue() else { continue };
+                    open_url(&url);
+                }
+            }
+            if let Some(wake) = WAKE.get() {
+                wake();
+            }
+        }
     }
 );
+
+/// A URL opened for the app: read it like a pasted one, and skip it if it isn't a link.
+fn open_url(url: &NSString) {
+    let url = url.to_string();
+    if let Some(link) = crate::link::parse(&url) {
+        crate::deeplink::push(link);
+    } else {
+        // Only the host: logs get shared, and the rest of the address may be private.
+        log::warn!("macos: no link in the opened URL, on {}", reqwest::Url::parse(&url).ok().as_ref().and_then(reqwest::Url::host_str).unwrap_or("?"));
+    }
+}
 
 /// Add the items to winit's menu and listen for the Dock. Once, on the main thread, after
 /// the app has finished launching (winit's menu exists by then).
@@ -123,6 +167,16 @@ pub fn install(wake: fn()) {
             andEventID: REOPEN_APPLICATION
         ]
     };
+    // A URL opened for the app while it runs: its own (class, id), beside the reopen above.
+    let _: () = unsafe {
+        msg_send![
+            &manager,
+            setEventHandler: target_obj,
+            andSelector: sel!(handleGetURL:withReplyEvent:),
+            forEventClass: INTERNET_EVENT_CLASS,
+            andEventID: GET_URL
+        ]
+    };
     // Menu items and the event manager don't keep their target: it lives as long as the app.
     std::mem::forget(target);
 }
@@ -133,4 +187,20 @@ fn item(mtm: MainThreadMarker, title: &str, action: Option<Sel>, key: &str, targ
     };
     unsafe { item.setTarget(target) };
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn four_char_codes() {
+        // A typo in any of these is a handler that silently never fires.
+        assert_eq!(INTERNET_EVENT_CLASS, 0x47_55_52_4c); // 'GURL'
+        assert_eq!(INTERNET_EVENT_CLASS, u32::from_be_bytes(*b"GURL"));
+        assert_eq!(GET_URL, 0x47_55_52_4c); // 'GURL'
+        assert_eq!(GET_URL, u32::from_be_bytes(*b"GURL"));
+        assert_eq!(DIRECT_OBJECT, 0x2d_2d_2d_2d); // '----'
+        assert_eq!(DIRECT_OBJECT, u32::from_be_bytes(*b"----"));
+    }
 }

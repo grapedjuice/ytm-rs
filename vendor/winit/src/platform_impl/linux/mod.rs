@@ -452,6 +452,20 @@ impl Window {
         x11_or_wayland!(match self; Window(w) => w.set_cursor_hittest(hittest))
     }
 
+    // ytm-rs: Wayland input-region clipping for the mini player pill; X11 is a no-op.
+    #[inline]
+    pub fn set_input_region(&self, rect: Option<(i32, i32, i32, i32)>) -> Result<(), ExternalError> {
+        match self {
+            #[cfg(wayland_platform)]
+            Window::Wayland(w) => w.set_input_region(rect),
+            #[cfg(x11_platform)]
+            Window::X(_) => {
+                let _ = rect;
+                Ok(())
+            }
+        }
+    }
+
     #[inline]
     pub fn scale_factor(&self) -> f64 {
         x11_or_wayland!(match self; Window(w) => w.scale_factor())

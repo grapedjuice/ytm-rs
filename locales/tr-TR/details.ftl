@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube düzgün yanıt vermedi
 backend-offline = YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder, Kitaplık › İndirilenler konumundan.
 backend-offline-in-downloads = YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder.
 backend-offline-proxy = Proxy üzerinden YouTube Music'e ulaşılamıyor (Ayarlar › Ağ › Vekil). İndirilen şarkılar çalmaya devam eder.
+backend-offline-dns = HTTPS üzerinden DNS ayarınızla (Ayarlar › Ağ › HTTPS üzerinden DNS) YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder.
 backend-unreachable = YouTube Music'e ulaşılamıyor
 backend-stream-refused = YouTube son zamanlarda bu şarkı için sunduğu tüm akışları reddetti; daha sonra tekrar deneyin
 backend-tool-downloading = { $name } hâlâ indiriliyor; birazdan yeniden deneyin

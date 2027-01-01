@@ -4,6 +4,9 @@ dialog-clear-cache-title = Wyczyścić pamięć podręczną?
 dialog-cache-freed-size = Zwolni to { $size }.
 dialog-clear-history-title = Wyczyścić historię słuchania?
 dialog-clear-history-body = Wszystkie odtworzenia zapisane na tym komputerze zostaną usunięte dla wszystkich kont. Tej operacji nie można cofnąć.
+dialog-clear-recognized-title = Wyczyścić rozpoznane utwory?
+dialog-clear-recognized-body = Lista rozpoznanych utworów zostanie usunięta z tego komputera. Tej czynności nie można cofnąć.
+dialog-clear-recognized = Wyczyść rozpoznane utwory
 dialog-cache-frees-space = Zwolni to miejsce.
 dialog-delete-playlist-title = Usunąć playlistę?
 dialog-delete-playlist = Usuń playlistę
@@ -139,3 +142,4 @@ dialog-pair-phone-address =
         [many] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
        *[other] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
     }
+dialog-pair-phone-firewall = Jeśli telefon nie może się połączyć, zapora sieciowa tego komputera może go blokować. Zezwól na ruch na porcie TCP { $port } w swojej sieci.

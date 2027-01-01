@@ -27,12 +27,36 @@ themes-installed = Đã cài
 themes-remove = Gỡ
 themes-update-available = Có bản cập nhật
 themes-import = Nhập tệp chủ đề
+themes-community = Giao diện từ cộng đồng
+themes-popular = Phổ biến
+themes-new = Mới
+themes-show-more = Xem thêm
+themes-all-installed = Bạn đã có tất cả các giao diện này.
 themes-browse = Duyệt tất cả chủ đề
 themes-downloads =
     { $count ->
        *[other] { $count } lượt tải xuống
     }
 themes-by-and-downloads = bởi { $name } · { $downloads }
+themes-by-and-age = bởi { $name } · { $age }
+themes-age-today = hôm nay
+themes-age-yesterday = hôm qua
+themes-age-days =
+    { $count ->
+       *[other] { $count } ngày trước
+    }
+themes-age-weeks =
+    { $count ->
+       *[other] { $count } tuần trước
+    }
+themes-age-months =
+    { $count ->
+       *[other] { $count } tháng trước
+    }
+themes-age-years =
+    { $count ->
+       *[other] { $count } năm trước
+    }
 themes-link-install = Cài chủ đề này
 themes-applied = Đã áp dụng chủ đề { $name }
 themes-installed-toast = Đã cài { $name }

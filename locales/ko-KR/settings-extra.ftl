@@ -27,6 +27,11 @@ themes-installed = 설치됨
 themes-remove = 제거
 themes-update-available = 업데이트 가능
 themes-import = 테마 파일 가져오기
+themes-community = 커뮤니티 테마
+themes-popular = 인기
+themes-new = 신규
+themes-show-more = 더 보기
+themes-all-installed = 이 테마들을 이미 모두 보유하고 있습니다.
 themes-browse = 모든 테마 둘러보기
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] 다운로드 { $count }회
     }
 themes-by-and-downloads = { $name } 제작 · { $downloads }
+themes-by-and-age = { $name } 제작 · { $age }
+themes-age-today = 오늘
+themes-age-yesterday = 어제
+themes-age-days =
+    { $count ->
+        [one] { $count }일 전
+       *[other] { $count }일 전
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count }주 전
+       *[other] { $count }주 전
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count }개월 전
+       *[other] { $count }개월 전
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count }년 전
+       *[other] { $count }년 전
+    }
 themes-link-install = 이 테마 설치
 themes-applied = 테마 { $name }을(를) 적용했습니다
 themes-installed-toast = { $name }을(를) 설치했습니다

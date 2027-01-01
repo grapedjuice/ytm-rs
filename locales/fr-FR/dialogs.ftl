@@ -4,6 +4,9 @@ dialog-clear-cache-title = Vider le cache ?
 dialog-cache-freed-size = Cela libérera { $size }.
 dialog-clear-history-title = Effacer l’historique d’écoute ?
 dialog-clear-history-body = Toutes les lectures notées sur cet ordinateur sont supprimées, pour tous les comptes. Cette action est irréversible.
+dialog-clear-recognized-title = Effacer les titres reconnus ?
+dialog-clear-recognized-body = La liste des titres que vous avez reconnus est supprimée de cet ordinateur. Cette action est irréversible.
+dialog-clear-recognized = Effacer les titres reconnus
 dialog-cache-frees-space = Cela libérera de l’espace.
 dialog-delete-playlist-title = Supprimer la playlist ?
 dialog-delete-playlist = Supprimer la playlist
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] Si votre téléphone n’affiche pas cet ordinateur, saisissez-y cette adresse : { $address }
        *[other] Si votre téléphone n’affiche pas cet ordinateur, saisissez-y l’une de ces adresses : { $address }
     }
+dialog-pair-phone-firewall = Si votre téléphone ne peut pas se connecter, le pare-feu de cet ordinateur le bloque peut-être. Autorisez le port TCP { $port } sur votre réseau.

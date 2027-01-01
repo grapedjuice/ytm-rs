@@ -11,6 +11,7 @@ recap-this-computer = Toți utilizatorii acestui PC
 recap-play-story = Vezi povestea
 recap-share-card = Distribuie o imagine
 recap-error = Nu am putut citi istoricul de ascultare
+recap-history-updating = Istoricul de ascultare se actualizează. Încearcă din nou într-un moment.
 recap-empty = Nu ai ascultat nimic în această perioadă
 recap-empty-all = Încă nu ai ascultat nimic
 recap-empty-desc = Retrospectiva se completează pe măsură ce asculți muzică pe acest computer. Pentru piesele de cel puțin 30 de secunde, se înregistrează o ascultare după ce ai ascultat jumătate din piesă sau 4 minute.

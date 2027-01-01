@@ -27,12 +27,36 @@ themes-installed = ติดตั้งแล้ว
 themes-remove = ลบ
 themes-update-available = มีอัปเดตพร้อมใช้งาน
 themes-import = นำเข้าไฟล์ธีม
+themes-community = ธีมจากชุมชน
+themes-popular = ยอดนิยม
+themes-new = ใหม่
+themes-show-more = แสดงเพิ่มเติม
+themes-all-installed = คุณมีธีมเหล่านี้ทั้งหมดแล้ว
 themes-browse = เรียกดูธีมทั้งหมด
 themes-downloads =
     { $count ->
        *[other] ดาวน์โหลด { $count } ครั้ง
     }
 themes-by-and-downloads = โดย { $name } · { $downloads }
+themes-by-and-age = โดย { $name } · { $age }
+themes-age-today = วันนี้
+themes-age-yesterday = เมื่อวาน
+themes-age-days =
+    { $count ->
+       *[other] { $count } วันที่แล้ว
+    }
+themes-age-weeks =
+    { $count ->
+       *[other] { $count } สัปดาห์ที่แล้ว
+    }
+themes-age-months =
+    { $count ->
+       *[other] { $count } เดือนที่แล้ว
+    }
+themes-age-years =
+    { $count ->
+       *[other] { $count } ปีที่แล้ว
+    }
 themes-link-install = ติดตั้งธีมนี้
 themes-applied = ใช้ธีม { $name } แล้ว
 themes-installed-toast = ติดตั้ง { $name } แล้ว

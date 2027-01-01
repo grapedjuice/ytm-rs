@@ -100,6 +100,12 @@ player-sleep-minutes = { $minutes } phút
 player-sleep-song-end = Hết bài hát
 player-search-lyrics = Tìm lời bài hát…
 player-reset-lyrics = Đặt lại về lời bài hát tự động
+np-look-theme = Ảnh bìa
+np-look-record = Đĩa than
+np-look-poster = Áp phích
+np-look-words = Chỉ lời bài hát
+np-look-previous = Giao diện trước
+np-look-next = Giao diện tiếp theo
 # Sing: turns the singer down so you can sing along
 sing = Hát theo
 sing-tip = Hát theo: giảm giọng ca sĩ

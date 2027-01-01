@@ -104,6 +104,12 @@ player-sleep-minutes = { $minutes } mnt
 player-sleep-song-end = Akhir lagu
 player-search-lyrics = Cari lirik…
 player-reset-lyrics = Kembalikan ke lirik otomatis
+np-look-theme = Sampul
+np-look-record = Piringan
+np-look-poster = Poster
+np-look-words = Hanya lirik
+np-look-previous = Tampilan sebelumnya
+np-look-next = Tampilan berikutnya
 # Sing: turns the singer down so you can sing along
 sing = Nyanyi
 sing-tip = Ikut bernyanyi: kecilkan suara penyanyi

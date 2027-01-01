@@ -16,6 +16,7 @@ recap-this-computer = このPCの全員
 recap-play-story = ストーリーを再生
 recap-share-card = カードを共有
 recap-error = 再生履歴を読み込めませんでした
+recap-history-updating = 再生履歴を更新しています。しばらくしてからもう一度お試しください。
 recap-empty = この期間はまだ何も再生されていません
 recap-empty-all = まだ何も再生されていません
 recap-empty-desc = このコンピューターで聴くほど Recap が埋まっていきます。30秒以上の曲は、半分または4分聴くと1回再生として数えます。

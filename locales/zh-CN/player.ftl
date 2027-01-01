@@ -100,6 +100,12 @@ player-sleep-minutes = { $minutes } 分钟
 player-sleep-song-end = 歌曲结束时
 player-search-lyrics = 搜索歌词…
 player-reset-lyrics = 恢复为自动歌词
+np-look-theme = 封面
+np-look-record = 唱片
+np-look-poster = 海报
+np-look-words = 仅歌词
+np-look-previous = 上一个样式
+np-look-next = 下一个样式
 # Sing: turns the singer down so you can sing along
 sing = 跟唱
 sing-tip = 跟着唱：把歌手声音调低

@@ -27,6 +27,11 @@ themes-installed = Zainstalowano
 themes-remove = Usuń
 themes-update-available = Dostępna aktualizacja
 themes-import = Importuj plik motywu
+themes-community = Motywy społeczności
+themes-popular = Popularne
+themes-new = Nowe
+themes-show-more = Pokaż więcej
+themes-all-installed = Masz już wszystkie te motywy.
 themes-browse = Przeglądaj wszystkie motywy
 themes-downloads = { $count ->
     [one] 1 pobranie
@@ -35,6 +40,37 @@ themes-downloads = { $count ->
    *[other] { $count } pobrania
     }
 themes-by-and-downloads = autor: { $name } · { $downloads }
+themes-by-and-age = autor: { $name } · { $age }
+themes-age-today = dzisiaj
+themes-age-yesterday = wczoraj
+themes-age-days =
+    { $count ->
+        [one] { $count } dzień temu
+        [few] { $count } dni temu
+        [many] { $count } dni temu
+       *[other] { $count } dnia temu
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } tydzień temu
+        [few] { $count } tygodnie temu
+        [many] { $count } tygodni temu
+       *[other] { $count } tygodnia temu
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } miesiąc temu
+        [few] { $count } miesiące temu
+        [many] { $count } miesięcy temu
+       *[other] { $count } miesiąca temu
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } rok temu
+        [few] { $count } lata temu
+        [many] { $count } lat temu
+       *[other] { $count } roku temu
+    }
 themes-link-install = Zainstaluj ten motyw
 themes-applied = Zastosowano motyw { $name }
 themes-installed-toast = Zainstalowano { $name }

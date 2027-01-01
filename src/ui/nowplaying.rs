@@ -622,8 +622,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(app, ui.ctx(), content);
-    // The cover's side of the view and the panel's, for what goes over each.
-    let (cover_x, panel_x, centered) = sides(app, content);
+    // The cover's side of the view and the panel's, for what goes over the cover.
+    let (cover_x, panel_x) = sides(app, content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
     // Whether the title under the cover (or video) can show the quality pill beside the name.
@@ -653,8 +653,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Full screen's header leaves until the pointer moves, and in some themes slides away as it
     // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
     // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
-    // Over the cover, the thing it changes, with the tabs over the panel. In the middle as it
-    // was where the playlist's name takes that side.
+    // Over the cover, the thing it changes, clear of the tabs in the middle. In the middle
+    // itself where the playlist's name takes that side.
     let switch_header = if wide && !app.np_playlist && !look.now_playing.switch.at_corner { header.translate(vec2(cover_x - header.center().x, 0.0)) } else { header };
     let near = [header.expand(24.0), if switch { song_video_switch_at(app, ui, switch_header).0 } else { Rect::NOTHING }];
     let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
@@ -681,7 +681,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Keep the switch in place. Only give up its space while the sliding controls cover it.
     let switch_header = switch_header.translate(vec2(0.0, header.top() - switch_header.top()));
     let switch_at = switch.then(|| song_video_switch_at(app, ui, switch_header).0);
-    let tabs_at = wide.then(|| np_controls::tabs_at(app, ui, header, panel_x, centered, switch_at)).flatten();
+    let tabs_at = wide.then(|| np_controls::tabs_at(app, ui, header, switch_at)).flatten();
     app.np_tabs = tabs_at.map(|t| t.0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
@@ -728,30 +728,28 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
 /// How far into its panel the lyrics' text starts.
 const PANEL_INSET: f32 = 12.0;
 
-/// The middle of the cover's side of `content`, where the panel's text goes from and to, and
-/// whether it's in the middle there: lyrics on their own are.
-fn sides(app: &App, content: Rect) -> (f32, egui::Rangef, bool) {
+/// The middle of the cover's side of `content`, and where the panel's text goes from and to.
+fn sides(app: &App, content: Rect) -> (f32, egui::Rangef) {
     let look = app.np_look();
     let layout = look.cover.layout_in(app.fullscreen);
     let lyrics_only = layout == crate::preset::Layout::LyricsOnly;
     let w = content.width() * panel_frac(look, app.fullscreen);
-    // With the cover small in a corner they're in the middle too: of full screen's right side,
-    // or of the view.
+    // With the cover small in a corner the lyrics have full screen's right side, or the view.
     if app.fullscreen && look.cover.fullscreen.is_some_and(|f| f.corner_layout) {
         let split = content.right() - content.width() * look.now_playing.fullscreen_panel_frac.unwrap_or(0.5);
-        return ((content.left() + split) / 2.0, egui::Rangef::new(split, content.right()), true);
+        return ((content.left() + split) / 2.0, egui::Rangef::new(split, content.right()));
     }
     if layout == crate::preset::Layout::Corner {
-        return (content.left() + w / 2.0, content.x_range(), true);
+        return (content.left() + w / 2.0, content.x_range());
     }
     if lyrics_only && !full_cover(app) {
-        return (content.left() + w / 2.0, content.x_range(), true);
+        return (content.left() + w / 2.0, content.x_range());
     }
     if side_in(&look.cover, app.fullscreen) == crate::preset::Side::Right {
-        return (content.right() - w / 2.0, egui::Rangef::new(content.left() + PANEL_INSET, content.right() - w), false);
+        return (content.right() - w / 2.0, egui::Rangef::new(content.left() + PANEL_INSET, content.right() - w));
     }
     let from = if lyrics_only { content.left() + content.width() * beside_poster(app) } else { content.left() + w + 28.0 };
-    (content.left() + w / 2.0, egui::Rangef::new(from + PANEL_INSET, content.right()), false)
+    (content.left() + w / 2.0, egui::Rangef::new(from + PANEL_INSET, content.right()))
 }
 
 /// The side the cover is on, with what full screen changes.
@@ -973,7 +971,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     }
     ui.add_space(if compact { 2.0 } else { 8.0 });
     let mut focused = fs_btn.has_focus();
-    // Where there's room they're tabs over the panel instead (`np_controls::tabs`).
+    // Where there's room they're tabs in the middle instead (`np_controls::tabs`).
     if app.np_tabs.is_none() {
         focused |= panel_chips(app, ui, compact, no_lyrics, video_mode);
     }
@@ -3794,7 +3792,7 @@ mod tests {
         assert_eq!(width(None), 360.0);
         assert_eq!(width(Some(368.0)), 284.0);
         assert_eq!(width(Some(600.0)), 360.0, "far enough away, they change nothing");
-        // A cover on the right: the tabs are where the name would be.
+        // No room before them, no name.
         assert!(width(Some(64.0)) < 80.0);
     }
 

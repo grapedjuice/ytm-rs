@@ -1137,7 +1137,7 @@ pub struct App {
     np_shown: f32,
     /// The room they leave above and below the panel, as they go.
     np_room: [f32; 2],
-    /// Where its tabs are, over the panel. `None`: there's no room for them there, and they're
+    /// Where its tabs are, at the top. `None`: there's no room for them there, and they're
     /// among the header's buttons.
     np_tabs: Option<egui::Rect>,
     /// Now playing's cover goes without the song's title and artist while lyrics show.

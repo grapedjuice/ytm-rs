@@ -495,7 +495,9 @@ impl WindowFlags {
                 SendMessageW(window, event_loop::SET_RETAIN_STATE_ON_SIZE_MSG_ID.get(), 1, 0);
 
                 // This condition is necessary to avoid having an unrestorable window
-                if !new.contains(WindowFlags::MINIMIZED) {
+                // ytm-rs: the flag misses a window minimized by `ShowWindow`, as Win+M does. Its
+                // style set without `WS_MINIMIZE`, the window was left at its minimized size.
+                if !new.contains(WindowFlags::MINIMIZED) && !util::is_minimized(window) {
                     SetWindowLongW(window, GWL_STYLE, style as i32);
                     SetWindowLongW(window, GWL_EXSTYLE, style_ex as i32);
                 }

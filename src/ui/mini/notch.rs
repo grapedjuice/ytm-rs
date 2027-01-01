@@ -677,6 +677,11 @@ fn scrolling_line(ui: &Ui, pos: Pos2, text: &str, explicit: bool, font: egui::Fo
     title_at(ui, pos, text, explicit, font, color, width);
 }
 
+pub fn toast_hovered(ctx: &egui::Context) -> bool {
+    let rect = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("notch-toast-rect"))).unwrap_or(Rect::NOTHING);
+    ctx.pointer_hover_pos().is_some_and(|p| rect.contains(p))
+}
+
 fn toast(app: &mut App, ui: &Ui, shape: Rect) {
     let rect_id = egui::Id::unique("notch-toast-rect");
     let Some((msg, shown)) = app.toast.as_ref().map(|(m, s)| (m.clone(), *s)) else {

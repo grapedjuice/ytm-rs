@@ -3240,7 +3240,11 @@ impl eframe::App for App {
         ctx.data_mut(|d| d.insert_temp(widgets::NowPlaying::id(), np));
         // Toasts go by `clock`: an Undo's time runs out with the window hidden too.
         let hold = f64::from(self.toast_hold()) + theme::secs(0.4);
-        let toast_hovered = !self.window_hidden && shell::toast_hovered(ctx);
+        #[cfg(target_os = "macos")]
+        let notch_toast_hovered = self.mini.notch_showing() && mini::notch::toast_hovered(ctx);
+        #[cfg(not(target_os = "macos"))]
+        let notch_toast_hovered = false;
+        let toast_hovered = !self.window_hidden && (shell::toast_hovered(ctx) || notch_toast_hovered);
         if let Some((_, t)) = &mut self.toast {
             if *t < 0.0 {
                 *t = wall;

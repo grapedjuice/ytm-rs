@@ -299,9 +299,23 @@ impl App {
     /// What actually plays: the current track, or the song version standing in for it.
     /// Lyrics, SponsorBlock, Last.fm, Discord, media controls and Now playing's actions go
     /// by this (timing, length and title are the upload's own); lists and the queue keep
-    /// the track as listed.
+    /// the track as listed. An episode showing its video is as listed here too: it's the same
+    /// upload, and liked or queued from here as a video, it would start as one later.
     pub(super) fn playing_track(&self) -> Option<&Track> {
-        self.playing_as().or(self.current())
+        self.playing_as().filter(|_| !self.shows_own_video()).or(self.current())
+    }
+
+    /// Whether an episode shows its own video: the same upload stands in for it.
+    pub(super) fn shows_own_video(&self) -> bool {
+        self.playing_as().is_some_and(|v| self.current_id() == Some(v.id.as_str()))
+    }
+
+    /// An episode whose video won't load goes back to Song, and the sound plays on.
+    pub(super) fn drop_own_video(&mut self) {
+        if self.shows_own_video() {
+            self.playing_as = None;
+            self.video_choice = None;
+        }
     }
 
     /// The heart for what's playing. YouTube Music keeps a music video's like and its
@@ -384,7 +398,7 @@ impl App {
         self.choose_video(video);
         let at = shifted(self.current_at(), -self.video_offset());
         // An episode's video is the same upload: only the picture goes, and the sound plays on.
-        let same_upload = self.playing_as().is_some_and(|v| self.current_id() == Some(v.id.as_str()));
+        let same_upload = self.shows_own_video();
         self.playing_as = None;
         self.resume_as_song = false;
         if same_upload {
@@ -1048,7 +1062,7 @@ impl App {
     /// The video on show, when one is: the music video playing, or the one picked on a
     /// song's switch. Lyrics are timed to the song, so they don't go with it.
     pub(super) fn shown_video(&self) -> Option<&Track> {
-        let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active() && !self.phone_plays())?;
+        let t = self.playing_as().or(self.current()).filter(|t| t.has_video() && !self.jam.active() && !self.phone_plays())?;
         (self.video_on() || self.playing_as().is_some()).then_some(t)
     }
 
@@ -2030,7 +2044,7 @@ impl App {
         if !self.sponsorblock || self.segments.is_some() {
             return;
         }
-        let Some(video_id) = segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()).map(str::to_owned) else { return };
+        let Some(video_id) = segments_for(self.sponsorblock, self.song_lookup(), self.playing_as().or(self.current())).map(str::to_owned) else { return };
         self.backend.request(Req::Segments { video_id });
     }
 
@@ -2041,7 +2055,7 @@ impl App {
             return;
         }
         let Some((id, segs)) = &self.segments else { return };
-        if segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()) != Some(id.as_str()) {
+        if segments_for(self.sponsorblock, self.song_lookup(), self.playing_as().or(self.current())) != Some(id.as_str()) {
             return;
         }
         // A seek takes a moment to show in the position: don't send it twice, but look again

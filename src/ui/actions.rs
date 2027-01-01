@@ -414,7 +414,7 @@ impl App {
                 }
                 let Some(heard) = self.playing_track().cloned() else { return };
                 // (An episode and its video are one upload, with one like.)
-                let video = self.playing_as().and(self.current()).filter(|v| v.id != heard.id).cloned();
+                let video = self.playing_as().and(self.current()).filter(|_| !self.shows_own_video()).cloned();
                 // Liked again while its unlike waits: both come back as they were.
                 if like && [Some(&heard), video.as_ref()].into_iter().flatten().any(|t| self.unliking_soon(&t.id)) {
                     return self.undo();

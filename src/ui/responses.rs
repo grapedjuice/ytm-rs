@@ -393,6 +393,8 @@ impl App {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;
                         self.toast(crate::tr!("status-video-unavailable"));
+                        // Found out only now for an episode that plays from its RSS feed.
+                        self.drop_own_video();
                     }
                 }
             }

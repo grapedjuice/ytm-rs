@@ -22,6 +22,15 @@ dialog-theme-link-install = 테마 설치
 dialog-theme-switch-title = 테마를 바꿀까요?
 dialog-theme-switch-body = 기본 제공 테마 { $name }(으)로 바꿀까요?
 dialog-theme-switch = 바꾸기
+dialog-theme-update-title = { $name }을(를) 업데이트할까요?
+dialog-theme-update-body = 이 테마의 새 버전이 나왔습니다. 기존 설정은 그대로 유지됩니다.
+dialog-theme-update-changelog = 새로운 내용: { $text }
+dialog-theme-updates-title = 테마 업데이트
+dialog-theme-update = 업데이트
+dialog-theme-update-all = 모두 업데이트
+dialog-theme-updates-later = 나중에
+dialog-theme-updating = 업데이트 중…
+dialog-theme-updated = 업데이트됨
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name }({ $host })에는 재생하는 곡과 다음에 재생할 곡의 제목과 아티스트가 전달되며, 출처에서 다운로드를 켜면 다운로드하는 곡의 정보도 전달됩니다. 또한 IP 주소, 프록시를 쓰면 프록시의 IP 주소를 볼 수 있습니다. Aeri는 출처를 제공하거나 검사하지 않습니다. 신뢰하고 사용할 권리가 있는 출처만 추가하세요.
 dialog-name = 이름
@@ -108,3 +117,13 @@ dialog-move-downloads-to = 새 폴더
 dialog-move-downloads = Aeri로 옮기기
 dialog-move-downloads-keep = 이전 폴더 유지
 dialog-move-downloads-moving = 음악을 옮기는 중…
+dialog-pair-phone-title = 휴대전화 페어링
+dialog-pair-phone-body = 휴대전화에서 설정 › 컴퓨터를 열고 이 코드를 입력하세요. 코드는 2분 동안 유효합니다.
+dialog-pair-phone-left = { $time } 남음
+dialog-pair-phone-out = 코드가 만료되었습니다.
+dialog-pair-phone-new = 새 코드
+dialog-pair-phone-address =
+    { $count ->
+        [one] 휴대전화에 이 컴퓨터가 표시되지 않으면 다음 주소를 입력하세요: { $address }
+       *[other] 휴대전화에 이 컴퓨터가 표시되지 않으면 다음 주소 중 하나를 입력하세요: { $address }
+    }

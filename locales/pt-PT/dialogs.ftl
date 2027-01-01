@@ -22,6 +22,15 @@ dialog-theme-link-install = Instalar tema
 dialog-theme-switch-title = Mudar de tema?
 dialog-theme-switch-body = Mudar para o tema incluído { $name }?
 dialog-theme-switch = Mudar
+dialog-theme-update-title = Atualizar { $name }?
+dialog-theme-update-body = Há uma nova versão deste tema disponível. As suas definições mantêm-se como estão.
+dialog-theme-update-changelog = Novidades: { $text }
+dialog-theme-updates-title = Atualizações de temas
+dialog-theme-update = Atualizar
+dialog-theme-update-all = Atualizar tudo
+dialog-theme-updates-later = Agora não
+dialog-theme-updating = A atualizar…
+dialog-theme-updated = Atualizado
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) vai receber o título e o artista das músicas que reproduz e das seguintes, e das que transferir se ativar Transferir das fontes, e pode ver o seu IP, ou o do proxy se usar um. O Aeri não fornece nem verifica fontes. Adicione apenas as que confia e tem o direito de usar.
 dialog-name = Nome
@@ -108,3 +117,13 @@ dialog-move-downloads-to = Pasta nova
 dialog-move-downloads = Mover para Aeri
 dialog-move-downloads-keep = Manter a pasta antiga
 dialog-move-downloads-moving = A mover as tuas músicas…
+dialog-pair-phone-title = Emparelhar um telemóvel
+dialog-pair-phone-body = No telemóvel, abra Definições › Computador e introduza este código. É válido durante dois minutos.
+dialog-pair-phone-left = Faltam { $time }
+dialog-pair-phone-out = Este código expirou.
+dialog-pair-phone-new = Novo código
+dialog-pair-phone-address =
+    { $count ->
+        [one] Se o telemóvel não listar este computador, introduza lá este endereço: { $address }
+       *[other] Se o telemóvel não listar este computador, introduza lá um destes endereços: { $address }
+    }

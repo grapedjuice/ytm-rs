@@ -22,6 +22,15 @@ dialog-theme-link-install = थीम इंस्टॉल करें
 dialog-theme-switch-title = थीम बदलें?
 dialog-theme-switch-body = पहले से मौजूद थीम { $name } पर स्विच करें?
 dialog-theme-switch = बदलें
+dialog-theme-update-title = { $name } को अपडेट करें?
+dialog-theme-update-body = इस थीम का नया संस्करण उपलब्ध है। आपकी सेटिंग्स पहले जैसी ही रहेंगी।
+dialog-theme-update-changelog = नया क्या है: { $text }
+dialog-theme-updates-title = थीम अपडेट
+dialog-theme-update = अपडेट करें
+dialog-theme-update-all = सभी अपडेट करें
+dialog-theme-updates-later = अभी नहीं
+dialog-theme-updating = अपडेट हो रहा है…
+dialog-theme-updated = अपडेट हो गया
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) को उन गानों का शीर्षक और कलाकार भेजा जाएगा जिन्हें आप चलाते हैं और जो आगे कतार में हैं, और जिन्हें आप डाउनलोड करते हैं अगर आप स्रोतों से डाउनलोड चालू करते हैं, और वह आपका IP पता देख सकता है, या प्रॉक्सी का अगर आप उसका इस्तेमाल करते हैं। Aeri स्रोत नहीं देता और न ही जाँचता है। केवल वे स्रोत जोड़ें जिन पर आप भरोसा करते हैं और जिनके इस्तेमाल का आपको अधिकार है।
 dialog-name = नाम
@@ -108,3 +117,13 @@ dialog-move-downloads-to = नया फ़ोल्डर
 dialog-move-downloads = Aeri में ले जाएँ
 dialog-move-downloads-keep = पुराना फ़ोल्डर रखें
 dialog-move-downloads-moving = आपका संगीत ले जाया जा रहा है…
+dialog-pair-phone-title = फ़ोन पेयर करें
+dialog-pair-phone-body = अपने फ़ोन पर सेटिंग › कंप्यूटर खोलें और यह कोड टाइप करें। यह दो मिनट तक काम करता है।
+dialog-pair-phone-left = { $time } शेष
+dialog-pair-phone-out = इस कोड की समय-सीमा समाप्त हो गई है।
+dialog-pair-phone-new = नया कोड
+dialog-pair-phone-address =
+    { $count ->
+        [one] यदि आपके फ़ोन पर यह कंप्यूटर नहीं दिखता है, तो वहाँ यह पता टाइप करें: { $address }
+       *[other] यदि आपके फ़ोन पर यह कंप्यूटर नहीं दिखता है, तो वहाँ इनमें से कोई एक पता टाइप करें: { $address }
+    }

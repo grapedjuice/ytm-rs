@@ -1,0 +1,11 @@
+# People whose pull requests get the "vouched" label. One GitHub username per line.
+# They may have more than two pull requests open (see CONTRIBUTING.md).
+# GitHub's own limit has a separate exemption list, under Settings > Moderation options >
+# Interaction limits. Only the repository owner can change that one, so keep the two in step.
+buraakkcayir
+cramangako
+helbetmathias
+iNguyenQuocDoan
+Juanpalai
+Ninso112
+Twil3akine

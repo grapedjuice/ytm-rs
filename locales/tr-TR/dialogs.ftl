@@ -22,6 +22,15 @@ dialog-theme-link-install = Temayı yükle
 dialog-theme-switch-title = Tema değiştirilsin mi?
 dialog-theme-switch-body = Yerleşik tema { $name } temasına geçilsin mi?
 dialog-theme-switch = Değiştir
+dialog-theme-update-title = { $name } güncellensin mi?
+dialog-theme-update-body = Bu temanın yeni bir sürümü çıktı. Ayarlarınız olduğu gibi kalır.
+dialog-theme-update-changelog = Yenilikler: { $text }
+dialog-theme-updates-title = Tema güncellemeleri
+dialog-theme-update = Güncelle
+dialog-theme-update-all = Tümünü güncelle
+dialog-theme-updates-later = Şimdi değil
+dialog-theme-updating = Güncelleniyor…
+dialog-theme-updated = Güncellendi
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) kaynağına çaldığınız şarkıların ve sıradakilerin, Kaynaklardan indir açıksa indirdiklerinizin de başlığı ve sanatçısı gönderilir; IP adresinizi veya kullanıyorsanız vekilinizin adresini görebilir. Aeri kaynak sağlamaz veya denetlemez. Yalnızca güvendiğiniz ve kullanma hakkınız olan kaynakları ekleyin.
 dialog-name = Ad
@@ -109,3 +118,13 @@ dialog-move-downloads-to = Yeni klasör
 dialog-move-downloads = Aeri klasörüne taşı
 dialog-move-downloads-keep = Eski klasörü koru
 dialog-move-downloads-moving = Müzikleriniz taşınıyor…
+dialog-pair-phone-title = Telefon eşleştir
+dialog-pair-phone-body = Telefonunuzda Ayarlar › Bilgisayar bölümünü açın ve bu kodu yazın. Kod iki dakika boyunca geçerlidir.
+dialog-pair-phone-left = { $time } kaldı
+dialog-pair-phone-out = Bu kodun süresi doldu.
+dialog-pair-phone-new = Yeni kod
+dialog-pair-phone-address =
+    { $count ->
+        [one] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adresi yazın: { $address }
+       *[other] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adreslerden birini yazın: { $address }
+    }

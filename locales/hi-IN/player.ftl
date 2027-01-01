@@ -6,6 +6,7 @@ player-time-show-left = { $time }. बचा हुआ समय दिखाए
 player-time-show-length = { $time }. गाने की लंबाई दिखाएँ
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, स्पष्ट
+player-live = लाइव
 
 # From the interface-wide catalog (#228).
 player-full-screen = पूर्ण स्क्रीन
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = स्क्रीन पर फिट
 player-fill-video = स्क्रीन भरें
 player-comments = टिप्पणियाँ
+player-likes = लाइक · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = सबसे ज़्यादा दोहराया गया
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -63,10 +65,22 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } सेमीटोन
 }
 player-reverb-amount = रिवर्ब { $percent }%
+player-bass-amount = बास +{ $percent }%
+player-vibe-slowed = स्लोड
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = तेज़ गति
+player-sound-saved = इस गाने के लिए सहेजा गया
+player-remember-song = इस गाने के लिए याद रखें
 player-playing-playlist = प्लेलिस्ट से चलाया जा रहा है
 player-playing-album = एल्बम से चलाया जा रहा है
 player-playing-artist = कलाकार से बजाना
 player-playing-podcast = पॉडकास्ट से खेल रहा हूं
+player-playing-library = लाइब्रेरी से बज रहा है
+player-playing-search = खोज से बज रहा है
+player-playing-radio = रेडियो से चल रहा है
+player-playing-from = यहाँ से चल रहा है
+player-reshuffle = फिर से शफल करें
 player-shuffle-on = शफ़ल करें
 player-shuffle-off = शफ़ल बंद करें
 player-repeat-off = दोहराएँ

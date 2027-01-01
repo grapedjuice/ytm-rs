@@ -25,8 +25,8 @@ extra-shortcuts-focused = Yalnızca bu pencere öndeyken
 extra-shortcuts-focused-desc = Başka bir uygulama öndeyken bu tuşları o alır. Pencereyi göster veya gizle yine çalışır.
 themes-installed = Yüklü
 themes-remove = Kaldır
+themes-update-available = Güncelleme var
 themes-import = Tema dosyası içe aktar
-themes-top = Topluluktan öne çıkan temalar
 themes-browse = Tüm temalara göz at
 themes-downloads =
     { $count ->
@@ -37,6 +37,18 @@ themes-by-and-downloads = { $name } tarafından · { $downloads }
 themes-link-install = Bu temayı yükle
 themes-applied = { $name } teması uygulandı
 themes-installed-toast = { $name } yüklendi
+themes-updated = { $name } güncel
+themes-updated-several =
+    { $count ->
+        [one] { $count } tema güncel
+       *[other] { $count } tema güncel
+    }
+themes-update-failed = { $name } güncellenemedi. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] { $count } tema güncellenemedi. { $reason }
+       *[other] { $count } tema güncellenemedi. { $reason }
+    }
 themes-removed = { $name } kaldırıldı
 themes-remove-failed = { $name } kaldırılamadı
 themes-already-included = { $name } zaten dahil

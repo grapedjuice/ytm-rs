@@ -25,17 +25,57 @@ extra-shortcuts-focused = Só enquanto esta janela estiver à frente
 extra-shortcuts-focused-desc = Quando outro app estiver à frente, ele recebe estas teclas. Mostrar ou ocultar a janela continua funcionando.
 themes-installed = Instalado
 themes-remove = Remover
+themes-update-available = Atualização disponível
 themes-import = Importar arquivo de tema
-themes-top = Temas em alta da comunidade
+themes-community = Temas da comunidade
+themes-popular = Populares
+themes-new = Novos
+themes-show-more = Mostrar mais
+themes-all-installed = Você já tem todos esses temas.
 themes-browse = Ver todos os temas
 themes-downloads = { $count ->
     [one] 1 download
    *[other] { $count } downloads
     }
 themes-by-and-downloads = por { $name } · { $downloads }
+themes-by-and-age = por { $name } · { $age }
+themes-age-today = hoje
+themes-age-yesterday = ontem
+themes-age-days =
+    { $count ->
+        [one] há { $count } dia
+       *[other] há { $count } dias
+    }
+themes-age-weeks =
+    { $count ->
+        [one] há { $count } semana
+       *[other] há { $count } semanas
+    }
+themes-age-months =
+    { $count ->
+        [one] há { $count } mês
+       *[other] há { $count } meses
+    }
+themes-age-years =
+    { $count ->
+        [one] há { $count } ano
+       *[other] há { $count } anos
+    }
 themes-link-install = Instalar este tema
 themes-applied = Tema { $name } aplicado
 themes-installed-toast = { $name } instalado
+themes-updated = { $name } está atualizado
+themes-updated-several =
+    { $count ->
+        [one] { $count } tema está atualizado
+       *[other] { $count } temas estão atualizados
+    }
+themes-update-failed = Não foi possível atualizar { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Não foi possível atualizar { $count } tema. { $reason }
+       *[other] Não foi possível atualizar { $count } temas. { $reason }
+    }
 themes-removed = { $name } removido
 themes-remove-failed = Não foi possível remover { $name }
 themes-already-included = { $name } já está incluído

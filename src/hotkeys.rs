@@ -72,9 +72,27 @@ pub struct Bindings {
     off: Vec<Cmd>,
 }
 
+/// The default combination for `key`. On macOS it's Control+Option rather than
+/// Shift+Option, since Option+Shift is how characters like "—" (Option+Shift+Minus) and
+/// "±" (Option+Shift+Equal) are typed, and a shortcut on it would swallow them system-wide.
+fn default_combo(key: &str, mac: bool) -> String {
+    if mac {
+        format!("control+alt+{key}")
+    } else {
+        format!("shift+alt+{key}")
+    }
+}
+
 impl Default for Bindings {
     fn default() -> Self {
-        let combo = |key: &str| format!("shift+alt+{key}");
+        Self::defaults_for(cfg!(target_os = "macos"))
+    }
+}
+
+impl Bindings {
+    /// The defaults as macOS (`mac`) or any other system has them.
+    fn defaults_for(mac: bool) -> Self {
+        let combo = |key: &str| default_combo(key, mac);
         Self {
             play_pause: combo("KeyP"),
             next: combo("KeyN"),
@@ -86,15 +104,13 @@ impl Default for Bindings {
             toggle_window: String::new(),
             switch_device: String::new(),
             // The Mac app menu already has Settings… on ⌘,.
-            open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
+            open_settings: if mac { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
             focused_only: false,
             off: Vec::new(),
         }
     }
-}
 
-impl Bindings {
     pub fn get(&self, cmd: Cmd) -> &str {
         match cmd {
             Cmd::TogglePlay => &self.play_pause,
@@ -394,6 +410,22 @@ mod tests {
             let hotkey: HotKey = d.get(cmd).parse().unwrap();
             assert!(safe_to_grab(hotkey.mods));
             assert_eq!(d.used_by(hotkey, cmd), None);
+        }
+    }
+
+    #[test]
+    fn mac_defaults_use_control_option() {
+        assert_eq!(default_combo("Minus", true), "control+alt+Minus");
+        assert_eq!(default_combo("Minus", false), "shift+alt+Minus");
+        for (mac, mods) in [(true, Modifiers::CONTROL | Modifiers::ALT), (false, Modifiers::SHIFT | Modifiers::ALT)] {
+            let d = Bindings::defaults_for(mac);
+            for cmd in [Cmd::TogglePlay, Cmd::Next, Cmd::Prev, Cmd::VolumeUp, Cmd::VolumeDown] {
+                let hotkey: HotKey = d.get(cmd).parse().unwrap();
+                assert_eq!(hotkey.mods, mods, "{cmd:?}");
+                // Option+Shift types characters on macOS, so no default there holds Shift.
+                assert_eq!(hotkey.mods.contains(Modifiers::SHIFT), !mac, "{cmd:?}");
+            }
+            assert_eq!(d.get(Cmd::OpenSettings).is_empty(), mac);
         }
     }
 

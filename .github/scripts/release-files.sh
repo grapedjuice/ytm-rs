@@ -24,6 +24,7 @@ required=(
 )
 optional=(
   "-$version-linux-x86_64.AppImage"
+  "-$version-linux-aarch64.AppImage"
   "-$dotted-1.x86_64.rpm" "-$dotted-1-x86_64.pkg.tar.zst"
 )
 failed=0

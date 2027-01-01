@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::scrobble_store::{Credentials, QueueFile, Vault};
+use crate::scrobble_store::{Credentials, QueueFile, SEPARATOR, Vault, load_login};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -71,10 +71,9 @@ pub fn init(data_dir: &Path) {
 }
 
 fn load_state(data_dir: &Path, credentials: Arc<dyn Credentials>) -> State {
-    let session = credentials.get(VAULT, data_dir).and_then(|b| {
-        let s = String::from_utf8(b).ok()?;
-        // "name\ntoken", then "\nroot" for a server other than listenbrainz.org.
-        let mut parts = s.splitn(3, '\n');
+    let session = load_login(credentials.as_ref(), VAULT, data_dir).and_then(|s| {
+        // The name and the token, then the root for a server other than listenbrainz.org.
+        let mut parts = s.splitn(3, SEPARATOR);
         let (name, token, root) = (parts.next()?, parts.next()?, parts.next());
         if name.trim().is_empty() || token.trim().is_empty() {
             return None;
@@ -123,9 +122,9 @@ fn save_session(data_dir: &Path, credentials: &dyn Credentials, session: &Sessio
     anyhow::ensure!(!session.name.trim().is_empty() && !session.token.trim().is_empty(), "listenbrainz: incomplete session");
     // Drop any ownerless queue before startup could recover it with the new credentials.
     let queue = QueueFile(data_dir.join("listenbrainz_queue.json")).prepare(&session.owner())?;
-    let mut secret = format!("{}\n{}", session.name, session.token);
+    let mut secret = format!("{}{SEPARATOR}{}", session.name, session.token);
     if let Some(root) = &session.root {
-        secret.push('\n');
+        secret.push(SEPARATOR);
         secret.push_str(root);
     }
     credentials.set(VAULT, data_dir, secret.as_bytes())?;
@@ -183,7 +182,7 @@ pub async fn connect(http: &reqwest::Client, server: &str, token: &str) -> anyho
     };
     let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
     use_session(&mut STATE.lock().unwrap(), session, queue);
-    log::info!("listenbrainz: connected as {name}");
+    log::info!("listenbrainz: connected");
     Ok(name)
 }
 
@@ -303,7 +302,7 @@ fn metadata(l: &Listen) -> Value {
         "music_service_name": "YouTube Music",
         "origin_url": format!("https://music.youtube.com/watch?v={}", l.video_id),
     });
-    if let Some(d) = l.duration {
+    if let Some(d) = l.duration.filter(|&d| d > 0) {
         info["duration_ms"] = json!(u64::from(d) * 1000);
     }
     let mut m = json!({ "artist_name": l.artist, "track_name": l.track, "additional_info": info });
@@ -380,6 +379,14 @@ mod tests {
     }
 
     #[test]
+    fn zero_duration_is_left_out() {
+        let m = metadata(&listen(None, Some(0)));
+        assert!(m["additional_info"].get("duration_ms").is_none());
+        let m = metadata(&listen(None, Some(180)));
+        assert_eq!(m["additional_info"]["duration_ms"], 180_000);
+    }
+
+    #[test]
     fn server_addresses_become_api_roots() {
         assert_eq!(api_root("  ").unwrap(), None);
         assert_eq!(api_root("https://api.listenbrainz.org/1/").unwrap(), None);
@@ -388,6 +395,24 @@ mod tests {
         assert_eq!(api_root("http://192.168.1.5:4110/apis/listenbrainz/1//").unwrap().as_deref(), Some("http://192.168.1.5:4110/apis/listenbrainz/1/"));
         for bad in ["ftp://example.com/1", "https://", "https://example.com/1?x=1"] {
             assert!(api_root(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_login_is_saved_without_line_breaks_and_an_older_one_is_saved_again() {
+        let profile = crate::scrobble_tests::Profile::new();
+        let credentials = Arc::new(crate::scrobble_tests::MemoryCredentials::default());
+        let loaded = || load_state(&profile.0, credentials.clone()).session.map(|s| (s.name.clone(), s.token.clone(), s.root.clone()));
+        let saved = || String::from_utf8(credentials.get(VAULT, &profile.0).unwrap()).unwrap();
+        for root in [None, Some("https://koito.example.com/apis/listenbrainz/1/".to_owned())] {
+            let alice = Some(("alice".to_owned(), "secret".to_owned(), root.clone()));
+            save_session(&profile.0, credentials.as_ref(), &Session { name: "alice".into(), token: "secret".into(), root: root.clone() }).unwrap();
+            assert!(!saved().contains('\n'));
+            assert_eq!(loaded(), alice);
+            let older = root.map_or("alice\nsecret".to_owned(), |r| format!("alice\nsecret\n{r}"));
+            credentials.set(VAULT, &profile.0, older.as_bytes()).unwrap();
+            assert_eq!(loaded(), alice);
+            assert!(!saved().contains('\n'));
         }
     }
 

@@ -567,10 +567,7 @@ fn every_song_can_be_read_all_through_a_move() {
 /// A link to the folder `to`: a junction on Windows, which anyone may make.
 fn link(at: &Path, to: &Path) {
     #[cfg(windows)]
-    {
-        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap();
-        assert!(made.status.success(), "{made:?}");
-    }
+    crate::open::junction(at, to);
     #[cfg(unix)]
     std::os::unix::fs::symlink(to, at).unwrap();
 }

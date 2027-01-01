@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube ने ठीक से प्रतिक्
 backend-offline = YouTube Music तक नहीं पहुँच पा रहे। डाउनलोड किए गाने चलते रहते हैं, लाइब्रेरी › डाउनलोड से।
 backend-offline-in-downloads = YouTube Music तक नहीं पहुँच पा रहे। डाउनलोड किए गाने चलते रहते हैं।
 backend-offline-proxy = प्रॉक्सी के ज़रिए YouTube Music तक नहीं पहुँच पा रहे (सेटिंग › नेटवर्क › प्रॉक्सी)। डाउनलोड किए गाने चलते रहते हैं।
+backend-offline-dns = आपकी DNS over HTTPS सेटिंग (सेटिंग › नेटवर्क › DNS over HTTPS) का उपयोग करके YouTube Music तक नहीं पहुँच सके। डाउनलोड किए गए गाने अब भी बजते हैं।
 backend-unreachable = YouTube Music तक नहीं पहुँच पा रहे
 backend-stream-refused = YouTube ने हाल ही में इस गाने के लिए मौजूद हर स्ट्रीम को अस्वीकार कर दिया; बाद में फिर से कोशिश करें
 backend-tool-downloading = { $name } अभी भी डाउनलोड हो रहा है; थोड़ी देर बाद फिर कोशिश करें
@@ -26,6 +27,8 @@ backend-tool-failed = { $name } डाउनलोड नहीं हो सक
 backend-proxy-region = जहाँ से आपका प्रॉक्सी जुड़ता है वहाँ YouTube Music उपलब्ध नहीं है। कोई अन्य प्रॉक्सी या सर्वर आज़माएँ (सेटिंग्स › नेटवर्क)
 backend-region = जिस देश से यह कनेक्शन आ रहा है, वहाँ YouTube Music उपलब्ध नहीं है
 backend-bot-check = Google इस कनेक्शन से साबित करने को कह रहा है कि यह बॉट नहीं है, इसलिए YouTube Music अभी ऐप को जवाब नहीं देगा। बाद में या किसी और नेटवर्क से फिर कोशिश करें
+backend-connection-refused = YouTube इस कनेक्शन को अस्वीकार कर रहा है। यदि आप VPN पर हैं, तो उसे बंद करके देखें।
+backend-connection-refused-signed-out = YouTube इस कनेक्शन को अस्वीकार कर रहा है। यदि आप VPN पर हैं, तो उसे बंद करके देखें। साइन इन करने से भी मदद मिल सकती है।
 backend-signed-out = YouTube Music ने इस सत्र को साइन आउट कर दिया है; फिर से साइन इन करें
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music ने HTTP { $status } लौटाया

@@ -19,7 +19,7 @@ status-sign-in-rate = Masuk untuk menilai lagu
 status-sign-in-edit = Masuk untuk mengedit playlist
 status-sign-in-create = Masuk untuk membuat playlist
 status-sign-in-save = Masuk untuk menyimpan ke koleksi
-status-sign-in-subscribe = Masuk untuk subscribe
+status-sign-in-subscribe = Masuk untuk berlangganan
 status-sign-in-upload = Masuk untuk mengunggah musik
 status-upload-formats = YouTube Music hanya menerima file MP3, M4A, FLAC, OGG, dan WMA
 status-uploading = Mengunggah lagu: { $count }…
@@ -31,9 +31,13 @@ status-export-repeated-page = YouTube Music mengirim halaman playlist ini dua ka
 status-deleted = “{ $title }” dihapus
 status-playlist-loading = Playlist ini masih dimuat. Coba lagi sebentar lagi.
 status-playlist-reload = YouTube Music tidak memberitahukan posisi lagu-lagu ini di playlist. Muat ulang playlist, lalu coba lagi.
+status-song-sound-forgotten =
+    { $count ->
+       *[other] Melupakan pengaturan suara untuk { $count } lagu
+    }
 status-queue-changed = Antrean telah berubah, sehingga tidak dapat dibatalkan
 status-video-unavailable = Video ini tidak dapat ditampilkan
-status-upload-deleted = Dihapus dari unggahan kamu
+status-upload-deleted = Dihapus dari unggahan Anda
 status-disliked = Lagu ditandai tidak suka
 status-dislike-failed = Gagal menandai lagu tidak suka
 status-undisliked = Tanda tidak suka dihapus

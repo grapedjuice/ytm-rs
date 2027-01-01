@@ -63,6 +63,7 @@ widget-hide-from-sidebar = Ascunde din bara laterală
 widget-show-in-sidebar = Arată în bara laterală
 widget-pin-speed-dial = Fixează în „Ascultă din nou”
 widget-unpin-speed-dial = Anulează fixarea în „Ascultă din nou”
+widget-not-interested = Nu mă interesează
 widget-show-in-folder = Arată în dosar
 widget-delete-download = Șterge din dosarul de descărcări
 palette-pages = Pagini

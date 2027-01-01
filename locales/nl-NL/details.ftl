@@ -19,6 +19,7 @@ backend-unexpected-reply = Onverwacht antwoord van YouTube
 backend-offline = YouTube Music is niet bereikbaar. Gedownloade nummers blijven spelen, via Bibliotheek › Downloads.
 backend-offline-in-downloads = YouTube Music is niet bereikbaar. Gedownloade nummers blijven spelen.
 backend-offline-proxy = YouTube Music is via de proxy niet bereikbaar (Instellingen › Netwerk › Proxy). Gedownloade nummers blijven spelen.
+backend-offline-dns = Kan YouTube Music niet bereiken via je instelling voor DNS over HTTPS (Instellingen › Netwerk › DNS over HTTPS). Gedownloade nummers spelen nog wel af.
 backend-unreachable = YouTube Music is niet bereikbaar
 backend-stream-refused = YouTube heeft de laatste tijd elke stream voor dit nummer geweigerd; probeer het later opnieuw
 backend-tool-downloading = { $name } wordt nog gedownload; probeer het zo opnieuw
@@ -26,6 +27,8 @@ backend-tool-failed = kan { $name } niet downloaden
 backend-proxy-region = YouTube Music is niet beschikbaar vanaf de locatie van je proxy. Probeer een andere proxy of server (Instellingen › Netwerk)
 backend-region = YouTube Music is niet beschikbaar in het land waar deze verbinding vandaan komt
 backend-bot-check = Google vraagt deze verbinding te bewijzen dat het geen bot is, dus YouTube Music antwoordt de app voorlopig niet. Probeer het later opnieuw of vanaf een ander netwerk
+backend-connection-refused = YouTube weigert deze verbinding. Als je een VPN gebruikt, probeer die dan uit te schakelen.
+backend-connection-refused-signed-out = YouTube weigert deze verbinding. Als je een VPN gebruikt, probeer die dan uit te schakelen. Inloggen kan ook helpen.
 backend-signed-out = YouTube Music heeft deze sessie afgemeld; meld je opnieuw aan
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music gaf HTTP { $status } terug

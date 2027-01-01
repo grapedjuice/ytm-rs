@@ -19,6 +19,7 @@ backend-unexpected-reply = Неочікувана відповідь від YouT
 backend-offline = Не вдається зв’язатися з YouTube Music. Завантажені треки грають далі, з Бібліотека › Завантаження.
 backend-offline-in-downloads = Не вдається зв’язатися з YouTube Music. Завантажені треки грають далі.
 backend-offline-proxy = Не вдається зв’язатися з YouTube Music через проксі (Налаштування › Мережа › Проксі). Завантажені треки грають далі.
+backend-offline-dns = Не вдається зв’язатися з YouTube Music через ваш параметр DNS over HTTPS (Налаштування › Мережа › DNS over HTTPS). Завантажені треки все одно відтворюються.
 backend-unreachable = не вдається зв’язатися з YouTube Music
 backend-stream-refused = YouTube останнім часом відхиляв кожен доступний потік для цього треку; спробуйте ще раз пізніше
 backend-tool-downloading = { $name } ще завантажується; спробуйте ще раз за мить
@@ -26,6 +27,8 @@ backend-tool-failed = не вдалося завантажити { $name }
 backend-proxy-region = YouTube Music недоступний у регіоні вашого проксі. Спробуйте інший проксі або сервер (Налаштування › Мережа)
 backend-region = YouTube Music недоступний у країні, з якої йде це з’єднання
 backend-bot-check = Google просить це з’єднання довести, що воно не бот, тож YouTube Music поки не відповідає застосунку. Спробуйте пізніше або з іншої мережі
+backend-connection-refused = YouTube відхиляє це підключення. Якщо ви користуєтеся VPN, спробуйте вимкнути його.
+backend-connection-refused-signed-out = YouTube відхиляє це підключення. Якщо ви користуєтеся VPN, спробуйте вимкнути його. Вхід в обліковий запис також може допомогти.
 backend-signed-out = YouTube Music завершив цю сесію; увійдіть знову
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music повернув HTTP { $status }

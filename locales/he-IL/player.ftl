@@ -6,6 +6,7 @@ player-time-show-left = { $time }. הצגת הזמן שנותר
 player-time-show-length = { $time }. הצגת משך השיר
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, תוכן בוטה
+player-live = שידור חי
 
 # From the interface-wide catalog (#228).
 player-full-screen = מסך מלא
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = התאמה למסך
 player-fill-video = מילוי המסך
 player-comments = תגובות
+player-likes = לייקים · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = הכי הרבה חזרות
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -65,10 +67,22 @@ player-pitch-semitones =
        *[other] { $pitch } חצאי טון
     }
 player-reverb-amount = הדהוד { $percent }%
+player-bass-amount = בס +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = מואץ
+player-sound-saved = נשמר לשיר הזה
+player-remember-song = זכור לשיר הזה
 player-playing-playlist = מתנגן מפלייליסט
 player-playing-album = מתנגן מאלבום
 player-playing-artist = מתנגן מאומן
 player-playing-podcast = מתנגן מפודקאסט
+player-playing-library = מתנגן מהספרייה
+player-playing-search = מתנגן מהחיפוש
+player-playing-radio = מתנגן מרדיו
+player-playing-from = מתנגן מתוך
+player-reshuffle = ערבב מחדש
 player-shuffle-on = ערבוב פועל
 player-shuffle-off = ערבוב כבוי
 player-repeat-off = חזרה כבויה

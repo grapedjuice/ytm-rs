@@ -37,6 +37,15 @@ status-export-repeated-page = أرسل YouTube Music الصفحة نفسها م�
 status-deleted = تم حذف «{ $title }»
 status-playlist-loading = لا تزال قائمة التشغيل هذه قيد التحميل. حاول مجدداً بعد قليل.
 status-playlist-reload = لم يذكر YouTube Music مكان وجود هذه الأغاني في قائمة التشغيل. أعدتحميلها وحاول مجدداً.
+status-song-sound-forgotten =
+    { $count ->
+        [zero] تم نسيان الصوت المحفوظ لـ { $count } أغنية
+        [one] تم نسيان الصوت الخاص بهذه الأغنية
+        [two] تم نسيان الصوت الخاص بأغنيتين
+        [few] تم نسيان الصوت الخاص بـ { $count } أغانٍ
+        [many] تم نسيان الصوت الخاص بـ { $count } أغنية
+       *[other] تم نسيان الصوت الخاص بـ { $count } أغنية
+    }
 status-queue-changed = تغيرت قائمة الانتظار منذ ذلك الحين، لذا لا يمكن التراجع عن ذلك
 status-video-unavailable = لا يمكن عرض هذا الفيديو
 status-upload-deleted = تم الحذف من تحميلاتك

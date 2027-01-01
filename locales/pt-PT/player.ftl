@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Mostrar tempo restante
 player-time-show-length = { $time }. Mostrar duração da música
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Explícito
+player-live = EM DIRETO
 
 # From the interface-wide catalog (#228).
 player-full-screen = Ecrã inteiro
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Ajustar ao ecrã
 player-fill-video = Preencher o ecrã
 player-comments = Comentários
+player-likes = Gostos · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Mais repetidos
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -63,10 +65,22 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } meios-tons
 }
 player-reverb-amount = Reverb { $percent }%
+player-bass-amount = Graves +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
+player-sound-saved = Guardado para esta música
+player-remember-song = Memorizar para esta música
 player-playing-playlist = A tocar da lista de reprodução
 player-playing-album = A tocar do álbum
 player-playing-artist = A tocar da página do artista
 player-playing-podcast = A tocar do podcast
+player-playing-library = A tocar da biblioteca
+player-playing-search = A tocar da pesquisa
+player-playing-radio = A reproduzir da rádio
+player-playing-from = A reproduzir de
+player-reshuffle = Baralhar novamente
 player-shuffle-on = Ativar aleatório
 player-shuffle-off = Desativar aleatório
 player-repeat-off = Desativar repetição

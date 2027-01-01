@@ -62,6 +62,8 @@ settings-no-channel = { $name } (geen kanaal)
 settings-another-channel = Ander kanaal
 settings-channel-not-during-transfer = Niet beschikbaar tijdens een overdracht
 settings-switching = Wisselen…
+settings-music-premium = Mijn account heeft YouTube Music Premium
+settings-music-premium-desc = Zet aan als nummers traag starten terwijl je bent ingelogd met Music Premium. Ze starten via de snellere ingebouwde speler, en als YouTube er een weigert, speelt hij zoals gebruikelijk.
 
 ## Playback
 
@@ -71,10 +73,27 @@ settings-pick-up-queue = Wachtrij van andere apparaten overnemen
 settings-pick-up-queue-desc = Als hier niets speelt, de wachtrij ophalen die je het laatst op je telefoon of ergens anders hebt afgespeeld, gepauzeerd. Vereist Premium.
 settings-resume-on-open = Afspelen hervatten wanneer de app opent
 settings-resume-on-open-desc = Speelt het laatste nummer verder waar je gebleven was, ook wanneer de app bij het aanmelden in het systeemvak start.
+settings-shuffle-mode = Willekeurig-modus
+settings-shuffle-mode-desc = Gebalanceerd verdeelt artiesten en albums gelijkmatig over de wachtrij. Echt willekeurig gebruikt een gewone willekeurige volgorde zonder spreiding van artiesten.
+settings-shuffle-mode-balanced = Gebalanceerd
+settings-shuffle-mode-random = Echt willekeurig
 settings-shuffle-unplayed-albums = Alleen nog niet gespeelde albumnummers schudden
 settings-shuffle-unplayed-albums-desc = Als je tijdens een album willekeurig aanzet, worden daarna alleen nummers geschud die in deze wachtrij nog niet zijn begonnen.
 settings-smart-shuffle = Slim willekeurig
-settings-smart-shuffle-desc = Bij willekeurig afspelen worden nummers zoals het huidige tussengevoegd, één na elke drie. Ze verdwijnen weer als willekeurig uitgaat.
+settings-smart-shuffle-desc = Laat shuffle doorlopen naar Slim shuffelen, waarbij op een vast interval vergelijkbare nummers worden gemengd. Uitschakelen verwijdert gemengde aanbevelingen en houdt de shuffleknop op 2 standen.
+settings-shuffle-off = Willekeurig uit
+settings-shuffle-tip-off = Willekeurig uit (klik om in te schakelen)
+settings-shuffle-tip-off-menu = Klik voor willekeurig · Rechtsklik voor opties
+settings-shuffle-tip-on = Willekeurig aan (klik om uit te schakelen)
+settings-shuffle-tip-on-smart = Willekeurig aan (klik voor Slim willekeurig)
+settings-shuffle-tip-smart = Slim willekeurig aan (klik om uit te schakelen)
+settings-smart-shuffle-interval = Interval voor slim shuffelen
+settings-smart-shuffle-interval-desc = Aantal wachtrijnummers dat wordt afgespeeld voordat een aanbevolen nummer wordt gemengd (standaard: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } nummer
+       *[other] { $count } nummers
+    }
 settings-gapless-playback = Naadloos afspelen
 settings-gapless-playback-desc = Speelt opeenvolgende nummers zonder pauze ertussen, voor albums en live-opnames die in elkaar overlopen.
 settings-crossfade-songs = Nummers laten overvloeien
@@ -92,9 +111,19 @@ settings-skip-silence-desc = Als een nummer in de tweede helft een paar seconden
 settings-keep-screen-on = Scherm aan houden tijdens muziek afspelen
 settings-keep-screen-on-desc = Terwijl een nummer speelt, vraagt de app het systeem om het scherm aan te houden, net als bij een muziekvideo. Hoe dan ook vraagt muziek de computer om niet in slaapstand te gaan.
 settings-double-click-play = Dubbelklikken om nummers af te spelen
-settings-double-click-play-desc = Eén klik op een nummer in een lijst selecteert het in plaats van het af te spelen; dubbelklik om af te spelen.
+settings-double-click-play-desc = Eén klik markeert een nummerrij zonder de selectiemodus te openen; dubbelklik (of klik op het afspeelpictogram op de hoes) om af te spelen. Ctrl+klik, Shift+klik of Selecteren kiest nog steeds rijen.
+settings-queue-up-next = Toevoegen aan wachtrij speelt als volgende
+settings-queue-up-next-desc = Plaatst nummers die je aan de wachtrij toevoegt vóór de resterende afspeellijst- en automatisch afgespeelde nummers, in de volgorde waarin je ze toevoegt.
+settings-keep-queued-on-play = Wachtrijnummers behouden bij iets anders afspelen
+settings-keep-queued-on-play-desc = Houdt nummers die zijn toegevoegd met Hierna afspelen of Toevoegen aan wachtrij vóór de nieuwe afspeellijst, het album of het nummer in plaats van ze te wissen.
+settings-hide-disconnected-outputs = Niet-beschikbare audio-uitgangen verbergen
+settings-hide-disconnected-outputs-desc = Verberg losgekoppelde HDMI- en DisplayPort-audio-uitgangen zonder aangesloten monitor.
 settings-hide-explicit-songs = Expliciete nummers verbergen
 settings-hide-explicit-songs-desc = Sluit nummers met een E uit van lijsten, zoeken, de wachtrij en automatisch afspelen. Het huidige nummer speelt uit.
+settings-hidden-artists = Verborgen artiesten
+settings-hidden-artists-none = Er zijn geen artiesten verborgen. Gebruik Artiest verbergen op hun pagina of in het menu van een nummer om er een te verbergen.
+settings-hidden-songs = Verborgen nummers
+settings-hidden-songs-none = Er zijn geen nummers verborgen. Gebruik Nummer verbergen in het menu om er een te verbergen.
 settings-playlist-suggestions = Voorgestelde nummers in afspeellijsten
 settings-playlist-suggestions-desc = Onder je eigen afspeellijsten staan nummers die YouTube Music ervoor voorstelt, elk met een knop om het toe te voegen.
 settings-show-podcasts = Podcasts tonen
@@ -197,8 +226,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Snelheid en effecten
-settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort of met galm, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer Aeri start weer normaal.
+settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort, met galm of meer bas, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer Aeri start weer normaal, behalve voor nummers die je liet onthouden.
 settings-speed = Snelheid
+settings-podcast-speed = Podcastsnelheid
+settings-podcast-speed-desc = Podcastafleveringen spelen in plaats daarvan op deze snelheid af en dit blijft bewaard als Aeri opnieuw start. De snelheid in de spelersbalk past dit aan terwijl een aflevering speelt.
 settings-keep-pitch = Toonhoogte behouden
 settings-keep-pitch-desc = Sneller of langzamer zonder hoger of lager te klinken. Uit volgt de toonhoogte de snelheid, zoals bij een plaat.
 settings-transpose = Transponeren
@@ -209,7 +240,18 @@ settings-reverb-room-size = Kamergrootte
 settings-reverb-room = Kamer
 settings-reverb-hall = Zaal
 settings-reverb-big-hall = Grote zaal
+settings-bass-desc = Versterkt de lage tonen, bovenop de equalizer. Alleen jij hoort dit: downloads blijven ongewijzigd.
 settings-playback-speed-jam-note = Bij Samen luisteren geldt de normale snelheid, zodat iedereen hetzelfde nummer hoort.
+settings-playback-speed-phone-note = Je telefoon speelt af op eigen snelheid en zonder deze effecten. Ze zijn terug zodra de muziek op deze computer speelt.
+settings-remembered-songs = Onthouden nummers
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Vergeten
+settings-remembered-forget-all = Alles vergeten
+settings-remembered-count =
+    { $count ->
+        [one] { $count } nummer
+       *[other] { $count } nummers
+    }
 settings-sources = Bronnen
 settings-sources-empty = Voeg een eigen audiobron toe, dan spelen nummers daarvan af als die bron ze heeft. Aeri levert geen bronnen.
 settings-sources-note = Ze worden in deze volgorde gevraagd, vóór YouTube Music. Wijzigingen gelden vanaf het volgende nummer.
@@ -230,6 +272,7 @@ settings-source-no-search = Die bron kan geen nummers opzoeken, dus kan die niet
 settings-source-declined = Deze bron accepteert geen verzoeken van Aeri.
 settings-source-already-added = Die bron staat al in je lijst.
 settings-source-save-failed = Kan je bronnen niet opslaan: { $error }
+settings-source-answered = Deze bron heeft geantwoord.
 
 ## Music videos
 
@@ -257,15 +300,20 @@ settings-skip-non-music-parts-desc = Slaat gesprekken, sketches en sponsorstukke
 
 settings-romanization = Romanisering
 settings-romanization-desc = Zet Japans, Koreaans, Chinees, Cyrillisch en andere schriften om in Latijnse letters. Loopt gelijk met de tekst als de bron timing biedt.
+settings-skip-romanization = Deze talen niet romaniseren
+settings-skip-romanization-desc = Behoud het oorspronkelijke schrift wanneer de songtekstbron een van deze talen herkent. Vertalen blijft werken.
 settings-roman-only = Alleen geromaniseerde songteksten
 settings-roman-only-desc = Toont de romanisering in plaats van elke regel. Houd het origineel waar geen romanisering beschikbaar is.
 settings-translation = Vertaling
 settings-translation-desc = Een vertaling van de bron krijgt voorrang. Anders vertaalt Unison, met Google als terugvaloptie.
 settings-translate-into = Vertalen naar
+settings-translate-fallback = Terugvaltaal voor vertaling
+settings-translate-fallback-desc = Wordt gebruikt wanneer de songtekst al in de hoofdvertaaltaal staat.
+settings-translate-fallback-none = Geen
 settings-skip-translation = Deze talen niet vertalen
 settings-skip-translation-desc = Houd de originele songtekst als de bron een van deze talen herkent. Romanisering blijft werken.
 settings-lyrics-look = Stijl van de songtekst
-settings-lyrics-look-desc = De songtekst van een ander thema, zoals die van Spicy, terwijl de rest van de app de jouwe houdt.
+settings-lyrics-look-desc = De songteksten van een ander geïnstalleerd thema, terwijl de rest van de app het jouwe behoudt.
 settings-text-size = Tekstgrootte
 settings-text-size-desc = Maakt de songtekst groter of kleiner ten opzichte van het thema.
 settings-larger = Groter
@@ -324,10 +372,18 @@ settings-accent-coloured-controls = Bedieningselementen in de accentkleur
 settings-accent-coloured-controls-desc = Geeft de afspeelknop en volumeregelaar dezelfde accentkleur als de voortgangsbalk.
 settings-always-show-seek-knob = Positieknop altijd tonen
 settings-always-show-seek-knob-desc = In thema’s met een positieknop blijft die zichtbaar, ook als je de voortgangsbalk niet aanwijst.
+settings-waveform-seek-bar = Golfvorm-voortgangsbalk
+settings-waveform-seek-bar-desc = Zie hoe luid het nummer overal is, boven de voortgangslijn in Speelt nu en elders wanneer je de lijn aanwijst. Verschijnt zodra het nummer is gedownload.
+settings-quality-badge = Kwaliteit naast de titel
+settings-quality-badge-desc = Toon de audiokwaliteitspil naast de titel in plaats van in de kop van Speelt nu.
 settings-centered-search-bar = Gecentreerde zoekbalk
 settings-centered-search-bar-desc = Plaats het zoekvak in het midden van de bovenste balk in plaats van naast de navigatieknoppen.
 settings-artist-column = Artiestenkolom in nummerlijsten
 settings-artist-column-desc = Toont artiesten in een eigen kolom in brede nummerlijsten in plaats van onder de titel.
+settings-playlist-track-numbers = Tracknummers in afspeellijsten
+settings-playlist-track-numbers-desc = Toon het positienummer van elk nummer links van de hoes in afspeellijsten.
+settings-hide-covers = Albumhoezen verbergen
+settings-hide-covers-desc = Laat elke hoes als neutrale tegel en haal niets op, zodat achtergrond- en accentkleuren van het thema komen in plaats van het nummer.
 settings-animated-background = Geanimeerde achtergrond
 settings-animated-background-desc = In thema’s met bewegende achtergronden schuift de albumhoes langzaam op de achtergrond.
 settings-background-speed = Achtergrondsnelheid
@@ -340,8 +396,14 @@ settings-brighter = Lichter
 settings-darker = Donkerder
 settings-animation-speed = Animatiesnelheid
 settings-animation-speed-desc = Hoe snel pagina’s, menu’s en panelen bewegen en invagen. Songteksten blijven in de maat van het nummer. 100% is de standaard van het thema.
+settings-high-refresh = Hoge verversingssnelheid
+settings-high-refresh-desc = Afspelen en animaties draaien zo snel als je scherm ververst, zoals 120 fps. Gebruikt meer stroom zolang het venster zichtbaar is.
 settings-smooth-scrolling = Vloeiend scrollen
 settings-smooth-scrolling-desc = De klikjes van het muiswiel glijden vloeiend. Uitgeschakeld scrollt elk klikje direct. Touchpads scrollen in beide gevallen hetzelfde.
+settings-always-show-scrollbars = Schuifbalken altijd tonen
+settings-always-show-scrollbars-desc = Toon schuifbalken ook in thema's die ze verbergen.
+settings-compact-collection-actions = Compacte knoppen in afspeellijstkop
+settings-compact-collection-actions-desc = Gebruik pictogramknoppen voor Bibliotheek en Downloaden, verplaats Selecteren en Radio naar het overloopmenu en zet het zoekvak en Sorteren op een eigen rij boven de nummers.
 settings-rubber-band-scrolling = Elastisch scrollen
 settings-rubber-band-scrolling-desc = Een pagina trekt voorbij de boven- of onderkant en veert terug. Uit stopt hij aan de randen.
 settings-flat-background = Egale achtergrond
@@ -349,6 +411,10 @@ settings-flat-background-desc = Eén kleur achter de pagina's en Nu aan het afsp
 settings-flat-background-colour = Achtergrondkleur
 settings-frosted-glass = Matglas
 settings-frosted-glass-desc = Menu’s en zwevende balken vervagen hun achtergrond in thema’s die dat ondersteunen. Met het effect uit zijn ze wat minder doorzichtig.
+settings-up-next-beside-lyrics = Wachtrij naast songteksten
+settings-up-next-beside-lyrics-desc = In Speelt nu kunnen de knoppen Songteksten en Wachtrij (en L en Q) tegelijk aan staan, met de wachtrij in een kolom naast de songtekst. Vereist een breed venster en een thema dat de hoes naast de songtekst toont.
+settings-lyrics-hide-bar = Spelersbalk verbergen bij songteksten
+settings-lyrics-hide-bar-desc = In Speelt nu schuift de balk weg terwijl songteksten zichtbaar zijn. Wijs naar de onderkant van het venster om hem terug te halen.
 settings-classic-title-bar = Klassieke titelbalk
 settings-classic-title-bar-desc = Vierkante vensterknoppen rechtsboven, in plaats van in een inkeping. De knoppen van Speelt nu en de accountknop staan ernaast.
 settings-pulse-with-the-music = Meebewegen op de muziek
@@ -360,6 +426,7 @@ settings-dim-bright-covers-desc = Maakt de achtergrond van lichte hoezen donkerd
 settings-font = Lettertype
 settings-font-desc = Lettertype voor de hele app en de songteksten. Je kunt elk geïnstalleerd lettertype gebruiken, bijvoorbeeld een voor jouw taal.
 settings-themes = Thema’s
+settings-themes-included-note = Elk thema geeft de achtergrond, songteksten, hoes, spelersbalk en de rest van de app een nieuwe stijl, en elke instelling hierboven werkt in alle thema’s. Aeri bevat deze twee en je kunt er hieronder meer installeren.
 settings-zoom = Zoom
 settings-zoom-desc = Maakt alles groter of kleiner. Ctrl + plus en Ctrl + min doen hetzelfde. Met Ctrl + 0 ga je terug naar 100%.
 settings-window-material-desc = Gebruikt het venstermateriaal van Windows 11 achter de pagina’s als thema-achtergrond.
@@ -380,12 +447,15 @@ settings-auto-mini-player-desc = Als je naar een andere app gaat, wordt het vens
 settings-pill-mini-player = Pilvormige minispeler
 settings-mini-autohide = Bediening automatisch verbergen
 settings-mini-swipe = Naar een hoek vegen
-settings-mini-swipe-desc = Een veeg met twee vingers op de touchpad over de minispeler stuurt die naar een schermhoek, in plaats van het volume te wijzigen.
 settings-mini-autohide-desc = In de songtekstmodus schuiven de bovenbalk en de bediening weg, en blijven alleen de songteksten. Ze komen terug als je naar de minispeler wijst.
+settings-mini-next-line = Volgende tekstregel tonen
+settings-mini-next-line-desc = Toon de volgende regel in een zachtere kleur onder de huidige wanneer beide regels passen.
 settings-mini-translation = Vertalingen van songteksten tonen
 settings-mini-translation-desc = Als vertaling aan staat bij Songteksten, de vertaling onder elke regel op de kaart tonen of op de plek ervan op de pil.
 settings-mini-pill-extended = De pil uitgeklapt houden in de songtekstmodus
 settings-mini-pill-extended-desc = De minispeler blijft op de breedte van het aanwijzen zolang de songtekst te zien is, zodat de regel meer ruimte heeft. Aanwijzen toont nog steeds de bediening.
+settings-mini-pill-snap = Vastklikken na slepen
+settings-mini-pill-snap-desc = Een pil die je loslaat bij een hoek van het scherm, of bij het midden van de boven- of onderrand, schuift naar die plek. Elders blijft hij waar je hem neerzet.
 settings-mini-cover-bg = Achtergrond met de hoes
 settings-mini-cover-bg-desc = De hoes van het nummer vult de kaart van de minispeler, gedimd achter songtekst en bediening.
 settings-mini-cover-blur = Vervagingsindex van de hoes
@@ -424,6 +494,59 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Laat een Stream Deck-plug-in op deze computer het afspelen bedienen.
+settings-stream-deck-playlists = Afspeellijsten beheren
+settings-stream-deck-playlists-desc = Laat een Stream Deck-plug-in of andere controller je afspeellijsten opvragen en er nummers aan toevoegen.
+settings-link-phone = Aeri op je telefoon
+settings-link = Aeri Link
+settings-link-desc = Speel af op deze computer of een gekoppelde telefoon, bedien beide vanaf het andere apparaat en houd ze gesynchroniseerd op je thuisnetwerk.
+settings-link-pair = Telefoon koppelen
+settings-link-pair-desc = Vraag een code op om op de telefoon in te typen. Beide moeten op hetzelfde netwerk zitten.
+settings-link-show-code = Code tonen
+settings-link-paired = Gekoppeld met { $name }.
+settings-link-here-now = Nu verbonden
+settings-link-here-moment = Zojuist voor het laatst hier
+settings-link-here-minutes =
+    { $count ->
+        [one] { $count } minuut geleden voor het laatst hier
+       *[other] { $count } minuten geleden voor het laatst hier
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] { $count } uur geleden voor het laatst hier
+       *[other] { $count } uur geleden voor het laatst hier
+    }
+settings-link-here-days =
+    { $count ->
+        [one] { $count } dag geleden voor het laatst hier
+       *[other] { $count } dagen geleden voor het laatst hier
+    }
+settings-link-forget = Vergeten
+settings-link-not-forgotten = Kon { $name } niet blijvend vergeten, dus het apparaat is de volgende keer dat Aeri start weer terug.
+settings-link-your-phone = Je telefoon
+settings-link-open-there = Open Aeri op je telefoon om te verbinden
+settings-link-reconnecting = Opnieuw verbinden…
+settings-link-reconnecting-to = Opnieuw verbinden met { $name }…
+settings-link-not-moved = Kon de muziek niet naar { $name } verplaatsen
+settings-link-not-back = Kon de muziek niet terughalen van { $name }
+settings-link-cant-play = { $name } kan geen bestanden van deze computer afspelen
+settings-link-their-song = Een nummer op { $name }
+settings-link-share-sources = Mijn bronnen delen met { $name }
+settings-link-share-sources-desc = Stuurt de adressen van je bronnen, inclusief eventuele sleutels erin, via de versleutelde verbinding naar { $name }.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] { $count } bron op deze computer zelf wordt overgeslagen.
+       *[other] { $count } bronnen op deze computer zelf worden overgeslagen.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] { $count } bron van { $name } toegevoegd. Deze staat aan, maar wordt niet gebruikt voor downloads.
+       *[other] { $count } bronnen van { $name } toegevoegd. Deze staan aan, maar worden niet gebruikt voor downloads.
+    }
+settings-link-share-plays = Mijn luistergeschiedenis delen met { $name }
+settings-link-share-plays-desc = Stuurt de afgespeelde nummers uit je geschiedenis naar { $name } en neemt die van daar over via de versleutelde verbinding. Staat uit totdat je dit hier en op { $name } aanzet, omdat een samengevoegde geschiedenis lastig weer te scheiden is.
+settings-link-sync = Nu synchroniseren
+settings-link-sync-desc = Stuur telefoons nu wat hier is gewijzigd en vraag op wat daar is gewijzigd, in plaats van te wachten.
+settings-link-sync-done = Alles wat synchroniseert is nagelopen en doorgegeven aan de telefoons.
 settings-lastfm-connected = Je afgespeelde nummers worden naar het profiel van { $name } gescrobbeld.
 settings-lastfm-allow = Geef Aeri toestemming op de Last.fm-pagina in je browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -477,10 +600,12 @@ settings-hidden-home-show = Tonen
 ## Window
 
 settings-window = Venster
+settings-window-on-top = Venster altijd op de voorgrond houden
+settings-window-on-top-desc = Het volledige venster blijft boven andere vensters. De minispeler heeft een eigen instelling.
 settings-open-on = Pagina bij opstarten
 settings-open-on-desc = Kiest welke pagina bij het starten opent. Voor tabbladen in Bibliotheek moet je inloggen, behalve Downloads. Uitgelogd opent Home.
 settings-home = Home
-settings-close-to-tray-desc-linux = Houdt een pictogram in het systeemvak. Met × verberg je het venster en speelt de muziek door. Klik op het pictogram om het venster te tonen of te verbergen, of gebruik het menu om te tonen, te verbergen of af te sluiten. Op sommige bureaubladen, zoals GNOME, opent een klik het menu. Klik op het nummer in de mediabediening om het venster terug te halen. Ctrl+Q sluit de app.
+settings-close-to-tray-desc-linux = Houdt een pictogram in het systeemvak. Met × verberg je het venster en speelt de muziek door. Klik op het pictogram om het venster te tonen of te verbergen, of gebruik het menu om te tonen, te verbergen of af te sluiten. Op sommige bureaubladen, zoals GNOME, opent een klik het menu. Het muiswiel boven het pictogram verandert het volume, wanneer het bureaublad dit doorgeeft. Klik op het nummer in de mediabediening om het venster terug te halen. Ctrl+Q sluit de app.
 settings-close-to-tray-desc = Houdt een pictogram in het systeemvak. Met × verberg je het venster en speelt de muziek door. Klik op het pictogram om het venster te tonen of te verbergen, of klik met rechts om te verbergen, te tonen of af te sluiten.
 settings-close-to-tray = Sluiten naar systeemvak
 settings-autostart = Openen bij aanmelden
@@ -549,6 +674,12 @@ settings-no-opus = Als een nummer geen Opus heeft
 settings-no-opus-desc = Een paar nummers zijn er alleen als AAC.
 settings-no-opus-aac = Opslaan als AAC
 settings-no-opus-skip = Overslaan
+settings-opus-as-ogg = Opus-downloads opslaan als .ogg
+settings-opus-as-ogg-desc = Gebruik de bestandsextensie .ogg in plaats van .opus voor betere compatibiliteit met andere spelers. Er vindt geen conversie plaats; audio, hoesafbeelding, metadata en songteksten blijven identiek.
+settings-opus-as-ogg-prompt = Ook { $count } bestaande .opus-bestand(en) hernoemen naar .ogg?
+settings-opus-as-ogg-rename = Nu hernoemen
+settings-opus-as-ogg-keep = Houden als .opus
+settings-opus-as-ogg-renamed = { $count } .opus-bestand(en) hernoemd naar .ogg.
 
 ## Network
 
@@ -600,6 +731,18 @@ settings-proxy-timed-out = de proxy antwoordde niet op tijd.
 settings-proxy-sign-in-refused = de proxy accepteerde de gebruikersnaam of het wachtwoord niet.
 settings-proxy-not-found = kan het adres van die proxy niet vinden.
 settings-proxy-restart-desc = De nieuwe proxy-instelling geldt vanaf de volgende start.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Zoek serveradressen op via HTTPS in plaats van de systeem-DNS. Wordt genegeerd wanneer een proxy actief is.
+settings-dns-desc-macos = Zoek serveradressen op via HTTPS in plaats van de systeem-DNS. Wordt genegeerd wanneer een proxy actief is; aanmeldvensters op macOS gebruiken nog steeds de systeem-DNS.
+settings-dns-system = Systeem-DNS gebruiken
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS-URL
+settings-dns-custom-note = Elk RFC 8484 DNS-over-HTTPS-serveradres (https://).
+settings-dns-not-an-address = dat is geen DNS-over-HTTPS-URL, zoals https://1.1.1.1/dns-query
+settings-dns-scheme = gebruik een https://-adres
+settings-dns-no-host = het adres heeft een host nodig
+settings-dns-restart-desc = De nieuwe DNS-instelling wordt vanaf de volgende start gebruikt.
 
 ## Storage
 
@@ -619,7 +762,7 @@ settings-audio-cache-limit = Ruimte voor afgespeelde nummers
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } van { $limit } gebruikt
 settings-history = Luistergeschiedenis bewaren
-settings-history-desc = Noteert wat je afspeelt en hoeveel je ervan hoort, voor je luisterstatistieken. Het blijft op deze computer en wordt nergens naartoe gestuurd. Uitgeschakeld wordt er niets nieuws genoteerd.
+settings-history-desc = Houdt voor je luisterstatistieken bij wat je afspeelt en hoeveel je ervan hoort. Blijft op deze computer, tenzij je dit deelt met een telefoon via Aeri Link. Uitgeschakeld wordt er niets nieuws bijgehouden.
 settings-history-data = Luistergeschiedenis
 settings-clear-history = Geschiedenis wissen
 settings-export-history = Geschiedenis exporteren
@@ -710,7 +853,7 @@ settings-version-copied = Versie gekopieerd
 settings-log-files = Logbestanden
 settings-log-files-desc = aeri.log van deze sessie en aeri.prev.log van de vorige sessie, om bij een bugrapport te voegen.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou en Better Lyrics TTML
-settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op elke kaart staan de makers.
+settings-about-themes-credit = Gemaakt door de community, veel aangepast uit de Better Lyrics-themawinkel; elke kaart vermeldt de makers
 settings-background = Achtergrond
 settings-about-background-credit = Een port van Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Lettertypen en pictogrammen

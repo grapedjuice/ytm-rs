@@ -18,6 +18,7 @@ status-removed-playlists =
     { $count ->
        *[other] Dihapus dari { $count } playlist
     }
+status-saved-to = Disimpan ke { $playlist }
 status-playlist-updated = Playlist diperbarui
 status-playlists-updated = Playlist diperbarui
 status-picture-unreadable = Tidak dapat membaca gambar tersebut. Coba format JPEG, PNG, atau WebP.
@@ -28,10 +29,12 @@ status-library-saved = Disimpan ke koleksi
 status-library-removed = Dihapus dari koleksi
 status-speed-dial-pinned = Disematkan ke Dengarkan lagi
 status-speed-dial-unpinned = Sematan dilepas dari Dengarkan lagi
+status-not-interested = Dihapus dari Beranda
+status-artist-hidden = { $name } disembunyikan. Tampilkan lagi di Pengaturan › Konten & rating.
 status-hidden-from-sidebar = Disembunyikan dari bilah samping. Tampilkan lagi dari menunya di Koleksi › Playlist.
-status-unsubscribed = Unsubscribe
-status-subscribe-failed = Gagal subscribe
-status-unsubscribe-failed = Gagal unsubscribe
+status-unsubscribed = Berhenti berlangganan
+status-subscribe-failed = Gagal berlangganan
+status-unsubscribe-failed = Gagal berhenti berlangganan
 status-like-success = Suka ditambahkan: { $count }
 status-like-refused = YouTube Music tidak menerima perubahan tersebut. Coba lagi nanti.
 status-refused-count = Ditolak YouTube Music: { $count }
@@ -55,8 +58,14 @@ status-episodes = { $count ->
    *[other] { $count } episode
 }
 # { $shown } is { $count } written short: "1.2M".
-status-plays = { $shown } pemutaran
-status-subscribers = { $shown } subscriber
+status-plays =
+    { $count ->
+       *[other] { $shown } pemutaran
+    }
+status-subscribers =
+    { $count ->
+       *[other] { $shown } pengikut
+    }
 status-monthly-audience = { $count ->
    *[other] { $shown } pendengar bulanan
     }
@@ -78,6 +87,6 @@ status-settings-file-empty = File pengaturan itu tidak berisi pengaturan. Tidak 
 status-settings-file-unreadable = Tidak dapat membaca file itu. Tidak ada yang diubah.
 status-settings-bad-value = File pengaturan itu memiliki nilai yang tidak dapat digunakan aplikasi untuk “{ $setting }”. Tidak ada yang diubah.
 
-status-downloads-moved = Musikmu sekarang ada di folder Aeri
+status-downloads-moved = Musik Anda sekarang ada di folder Aeri
 status-downloads-moved-but = { $count } file tidak bisa dipindahkan dan masih ada di folder lama
-status-downloads-not-moved = Musikmu tidak bisa dipindahkan. Semuanya masih di folder lama.
+status-downloads-not-moved = Musik Anda tidak bisa dipindahkan. Semuanya masih di folder lama.

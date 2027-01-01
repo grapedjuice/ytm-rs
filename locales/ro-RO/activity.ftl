@@ -33,6 +33,12 @@ status-export-repeated-page = YouTube Music a trimis de două ori aceeași pagin
 status-deleted = S-a șters „{ $title }”
 status-playlist-loading = Playlistul încă se încarcă. Încearcă din nou în câteva clipe.
 status-playlist-reload = YouTube Music nu a indicat poziția acestor piese în playlist. Reîncarcă playlistul și încearcă din nou.
+status-song-sound-forgotten =
+    { RO_PLURAL($count) ->
+        [one] Sunetul salvat al acestei piese a fost uitat
+        [few] Sunetul salvat a { $count } piese a fost uitat
+       *[other] Sunetul salvat a { $count } de piese a fost uitat
+    }
 status-queue-changed = Lista de redare s-a schimbat între timp. Nu mai poți anula acțiunea
 status-video-unavailable = Acest videoclip nu poate fi afișat
 status-upload-deleted = S-a șters din fișierele încărcate

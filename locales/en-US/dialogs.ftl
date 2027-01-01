@@ -4,6 +4,9 @@ dialog-clear-cache-title = Clear cache?
 dialog-cache-freed-size = This frees up { $size }.
 dialog-clear-history-title = Clear listening history?
 dialog-clear-history-body = Every play noted on this computer is deleted, for every account. This can't be undone.
+dialog-clear-recognized-title = Clear recognized songs?
+dialog-clear-recognized-body = The list of songs you recognized is deleted from this computer. This can't be undone.
+dialog-clear-recognized = Clear recognized songs
 dialog-cache-frees-space = This frees up space.
 dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
@@ -123,3 +126,18 @@ dialog-move-downloads-to = New folder
 dialog-move-downloads = Move to Aeri
 dialog-move-downloads-keep = Keep the old folder
 dialog-move-downloads-moving = Moving your music…
+# The code to pair a phone by, from Settings › Connections › Aeri on your phone.
+dialog-pair-phone-title = Pair a phone
+dialog-pair-phone-body = On your phone, open Settings › Computer and type this code. It works for two minutes.
+# { $time } counts down, such as "1:45".
+dialog-pair-phone-left = { $time } left
+dialog-pair-phone-out = That code has run out.
+dialog-pair-phone-new = New code
+# { $address } is where the phone reaches this computer, such as "192.168.1.20", or several of them, separated by commas.
+dialog-pair-phone-address =
+    { $count ->
+        [one] If your phone doesn't list this computer, type this address there: { $address }
+       *[other] If your phone doesn't list this computer, type one of these addresses there: { $address }
+    }
+# Below that, on Linux. { $port } is a number, such as 26541.
+dialog-pair-phone-firewall = If your phone can't connect, this computer's firewall may be blocking it. Allow TCP port { $port } from your network.

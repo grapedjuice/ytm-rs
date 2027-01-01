@@ -245,9 +245,23 @@ pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
     notch_body(ctx, Side::End, t.end.max(t.last_end), 0.0).map(|b| b.with_min_x(b.left() - NOTCH_FLARE))
 }
 
+/// How much of the window's buttons shows: they leave with Now playing's controls.
+pub fn set_shown(ctx: &egui::Context, shown: f32) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("window-buttons-shown"), shown));
+}
+
+fn how_shown(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(Id::unique("window-buttons-shown"))).unwrap_or(1.0)
+}
+
 /// The layer the notches are painted on, and the one just above it for what's in them.
 fn notch_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
+}
+
+/// Whether `layer` is the window buttons' or that of what's beside them.
+pub fn has_layer(layer: egui::LayerId) -> bool {
+    layer == notch_layer() || layer == notch_items_layer()
 }
 
 fn notch_items_layer() -> egui::LayerId {
@@ -283,7 +297,7 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
     let mut child = ui.new_child(egui::UiBuilder::new().layer_id(notch_items_layer()).max_rect(rect).layout(layout));
     child.set_clip_rect(s);
     // The notch doesn't fade or slide with what put them there (now playing coming up).
-    child.set_opacity(1.0);
+    child.set_opacity(how_shown(child.ctx()));
     // Exactly `w` wide: the caller spaces its buttons itself.
     child.spacing_mut().item_spacing.x = 0.0;
     Some(child)
@@ -513,6 +527,15 @@ pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
     drag_strip_with(ui, rect, id, false)
 }
 
+fn mini_background_at(ctx: &egui::Context, strip: &egui::Response, pos: Pos2) -> bool {
+    ctx.layer_id_at(pos) == Some(strip.layer_id) && ctx.viewport(|v| {
+        v.prev_pass.widgets.get_layer(strip.layer_id)
+            .filter(|w| w.enabled && (w.sense.senses_click() || w.sense.senses_drag()) && w.interact_rect.contains(pos))
+            .last()
+            .is_some_and(|w| w.id == strip.id)
+    })
+}
+
 fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::Response {
     // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
     // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
@@ -521,8 +544,16 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
     let (pressed, down, dragging, press) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging(), i.pointer.press_origin()));
+    // A quick drag can cross the click threshold in the very frame of the press.
+    // egui has already cleared the click target then. Check what was under the
+    // press, not where the pointer has since moved (possibly over a button).
+    let quick_drag = matches!(id, "mini" | "pip") && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
     if pressed {
-        let here = resp.is_pointer_button_down_on();
+        let here = if quick_drag {
+            resp.enabled() && press.is_some_and(|p| mini_background_at(ui.ctx(), &resp, p))
+        } else {
+            resp.is_pointer_button_down_on()
+        };
         ui.ctx().data_mut(|d| d.insert_temp(pressed_here, here));
     } else if !down {
         ui.ctx().data_mut(|d| d.remove::<bool>(pressed_here));
@@ -530,7 +561,14 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     // A press that began in the search box is the field's, whatever the platform's hit test
     // says is on top of it: starting a move there would take the drag text selection needs.
     let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
-    if !in_box && !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+    if !in_box && !resp.double_clicked() && down && (dragging || quick_drag) && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+        // egui-winit skips StartDrag for an unfocused window. The mini player
+        // deliberately leaves the other app in front, even on a click.
+        #[cfg(target_os = "macos")]
+        if !ui.input(|i| i.focused) {
+            mac::drag_unfocused();
+            return resp;
+        }
         // Once: the system moves the window until the button is let go.
         let from = press.map(|p| p * ui.input(|i| i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
         if !from.is_some_and(crate::fullscreen::start_drag) {
@@ -584,6 +622,10 @@ fn window_button_hit(r: Rect, screen: Rect, notch_bottom: f32, close: bool) -> R
 /// The notches, and in the right one minimize, maximize or restore, and close. Last in
 /// the pass, once pages have put what they will in them.
 pub fn window_buttons(ctx: &egui::Context) {
+    // Gone, nor is there anything to click: a tap there first brings them back.
+    if how_shown(ctx) <= 0.02 {
+        return;
+    }
     if classic(ctx) {
         return classic_buttons(ctx);
     }
@@ -595,6 +637,7 @@ pub fn window_buttons(ctx: &egui::Context) {
     // The layer is this area's, so what pages put in the notch (just above it) moves with it.
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
+        ui.set_opacity(how_shown(ctx));
         let fill = notch_fill();
         // The notches move the window too, between their buttons.
         for (b, side) in [(Some(body), Side::End), (start, Side::Start)] {
@@ -632,6 +675,7 @@ fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        ui.set_opacity(how_shown(ctx));
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, HEIGHT));
             // Close reaches the window's right edge, so the pointer thrown into the corner
@@ -831,7 +875,8 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
     if custom() {
-        let var = |name| std::env::var(name).ok();
+        // Trimmed: Command Prompt's `set X=frame && ytm-rs.exe` leaves a space after it.
+        let var = |name| std::env::var(name).ok().map(|v| v.trim().to_owned());
         frame::init(hwnd, strip(gl_vendor, var("YTM_DROP_CAPTION").as_deref(), frame::windhawk(), var("YTM_CAPTION_FIX").as_deref()));
     }
 }
@@ -843,6 +888,8 @@ pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
 enum Strip {
     Nothing,
     Caption,
+    /// The caption and the resize frame.
+    Frame,
     SystemMenu,
 }
 
@@ -857,6 +904,11 @@ enum Strip {
 /// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
 /// it anywhere, `=0` keeps it.
 ///
+/// Some of those chips (HD 4000 and 4600) then still put it a resize frame's width, 7
+/// pixels, too low and too far right, which leaves black lines along the top and left
+/// (#787, #1306). `YTM_CAPTION_FIX=frame` drops the resize frame too. Only when asked for:
+/// it most likely costs Windows' snapping, and most chips on that list have no such report.
+///
 /// Only the older chips have that offset: an Xe or Arc driver draws in place, and
 /// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
 /// machine lost them after an update). `older_intel` is which side of that line a driver
@@ -867,14 +919,15 @@ enum Strip {
 /// draws none on a window without the caption or the system menu style. Windows can't
 /// say whether something else extended the frame, so `windhawk` is whether a Windhawk mod
 /// is in the process. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
-/// caption (as with Windhawk), `menu` the system menu instead (the animations stay, the
-/// Alt+Space menu goes), `off` neither for Windhawk. `YTM_DROP_CAPTION=0` keeps the caption
-/// whatever this says, while `menu` keeps it anyway.
+/// caption (as with Windhawk), `frame` the resize frame too, `menu` the system menu
+/// instead (the animations stay, the Alt+Space menu goes), `off` neither for Windhawk.
+/// `YTM_DROP_CAPTION=0` keeps the caption whatever this says, while `menu` keeps it anyway.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Option<&str>) -> Strip {
     match (fix, forced) {
         (Some("menu"), _) => Strip::SystemMenu,
         (_, Some("0")) => Strip::Nothing,
+        (Some("frame"), _) => Strip::Frame,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
         _ if windhawk && fix != Some("off") => Strip::Caption,
         _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
@@ -937,6 +990,15 @@ mod mac {
         view.window()
     }
 
+    pub fn drag_unfocused() {
+        let Some(window) = main_window() else { return };
+        if let Some(event) = window.currentEvent()
+            && event.r#type() == objc2_app_kit::NSEventType::LeftMouseDragged
+        {
+            window.performWindowDragWithEvent(&event);
+        }
+    }
+
     /// Keep AppKit's rounded frame while the mini player fills the title bar.
     pub fn set_mini(mini: bool) {
         let Some(window) = main_window() else { return };
@@ -946,6 +1008,10 @@ mod mac {
         if mask != window.styleMask() {
             set_mask(&window, mask);
         }
+        // With another app in front, AppKit takes presses in the transparent
+        // title bar for dragging before the mini player's buttons see them.
+        // Let drag_strip start the move only on the background.
+        window.setMovable(!mini);
         window.setTitlebarAppearsTransparent(inset);
         window.setTitleVisibility(if inset { NSWindowTitleVisibility::Hidden } else { NSWindowTitleVisibility::Visible });
         if macos_major() < 26 {
@@ -1150,10 +1216,10 @@ mod frame {
     use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTBOTTOMRIGHT, HTLEFT, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION, WS_SYSMENU, WS_VISIBLE,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
+        WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -1161,6 +1227,9 @@ mod frame {
 
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// The stripped resize frame is back for a moment: see [`resize`].
+    static FRAME_BACK: AtomicBool = AtomicBool::new(false);
 
     /// Windows' own messages to draw a title bar and a frame the old way (not in its headers).
     const WM_NCUAHDRAWCAPTION: u32 = 0xAE;
@@ -1197,6 +1266,7 @@ mod frame {
         let style = match strip {
             Strip::Nothing => 0,
             Strip::Caption => WS_CAPTION.0,
+            Strip::Frame => WS_CAPTION.0 | WS_THICKFRAME.0,
             Strip::SystemMenu => WS_SYSMENU.0,
         };
         STRIPPED.store(style, Ordering::Relaxed);
@@ -1335,9 +1405,31 @@ mod frame {
 
     /// Whether Windows should skip painting the classic frame for `msg` (either while clipped
     /// to the mini player's pill shape, or while borderless full screen has dropped `WS_CAPTION`
-    /// without `Strip::Caption` being set).
+    /// without `Strip::Caption` or `Strip::Frame` being set).
     fn suppress_frame_draw(msg: u32, fullscreen: bool, shaped: impl FnOnce() -> bool) -> bool {
         matches!(msg, WM_NCACTIVATE | WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME | WM_SETTEXT | WM_SETICON) && (fullscreen || shaped())
+    }
+
+    /// A press on an edge or corner, for a window without the resize frame. Windows starts no
+    /// resize for a window that has a system menu and not that style, so the style is back
+    /// until the resize has begun, before anything is drawn. Runs until the resize ends.
+    fn resize(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        FRAME_BACK.store(true, Ordering::Relaxed);
+        // SAFETY: the app's own window, on its thread, with its own message.
+        let result = unsafe {
+            SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) | WS_THICKFRAME.0 as i32);
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        };
+        resize_began(hwnd);
+        result
+    }
+
+    /// Takes the resize frame off again after [`resize`] put it back, if it's still there.
+    fn resize_began(hwnd: HWND) {
+        if FRAME_BACK.swap(false, Ordering::Relaxed) {
+            // SAFETY: the app's own window, on its thread.
+            unsafe { SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(WS_THICKFRAME.0 as i32)) };
+        }
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -1352,11 +1444,20 @@ mod frame {
             }
             let stripped = STRIPPED.load(Ordering::Relaxed);
             if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 {
-                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !stripped;
+                let back = if FRAME_BACK.load(Ordering::Relaxed) { WS_THICKFRAME.0 } else { 0 };
+                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !(stripped & !back);
+            }
+            if stripped & WS_THICKFRAME.0 != 0 {
+                if msg == WM_NCLBUTTONDOWN && (HTLEFT..=HTBOTTOMRIGHT).contains(&(wparam.0 as u32)) {
+                    return resize(hwnd, msg, wparam, lparam);
+                }
+                if msg == WM_ENTERSIZEMOVE {
+                    resize_began(hwnd);
+                }
             }
             // Without the caption style, as GLFW's frameless windows (#196): maximized to
             // the work area, and no old-style title bar drawn on activation or a new title.
-            if stripped == WS_CAPTION.0 {
+            if stripped & WS_CAPTION.0 != 0 {
                 if msg == WM_GETMINMAXINFO {
                     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                     to_work_area(hwnd, &mut *(lparam.0 as *mut MINMAXINFO));
@@ -1620,6 +1721,20 @@ mod tests {
         assert_eq!(strip(None, Some("0"), false, Some("menu")), Strip::SystemMenu);
     }
 
+    /// Only the variable drops the resize frame, on the chips with the black lines (#787,
+    /// #1306) as anywhere: without it they lose the caption alone.
+    #[test]
+    fn the_resize_frame_goes_only_when_asked_for() {
+        use super::{Strip, strip};
+        for gl in ["Intel(R) HD Graphics 4000 (Intel)", "Intel(R) HD Graphics 4600 (Intel)", "Intel(R) UHD Graphics 630 (Intel)"] {
+            assert_eq!(strip(Some(gl), None, false, None), Strip::Caption, "{gl}");
+            assert_eq!(strip(Some(gl), None, false, Some("frame")), Strip::Frame, "{gl}");
+        }
+        assert_eq!(strip(None, None, false, Some("frame")), Strip::Frame);
+        assert_eq!(strip(None, None, true, Some("frame")), Strip::Frame);
+        assert_eq!(strip(None, Some("0"), false, Some("frame")), Strip::Nothing);
+    }
+
     #[test]
     fn linux_draws_its_own_title_bar_only_where_the_desktop_draws_none() {
         assert!(Choice::Auto.own(true, "GNOME"));
@@ -1720,15 +1835,18 @@ mod tap_tests {
     fn dragging_title_bar_does_not_drag_widgets_underneath() {
         let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
         let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
-        let run_drag = |start: Pos2, end: Pos2, with_top_button: bool| -> (bool, bool) {
+        let run_drag = |id: &str, start: Pos2, end: Pos2, with_top_button: bool, quick: bool| -> (bool, bool) {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx, "", &[]);
-            let frames = [
+            let mut frames = [
                 (0.0, vec![]),
                 (0.1, vec![Event::PointerMoved(start), Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]),
                 (0.2, vec![Event::PointerMoved(end)]),
                 (0.3, vec![Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]),
             ];
+            if quick {
+                frames[1].1.push(Event::PointerMoved(end));
+            }
             let mut started_drag = false;
             let mut under_dragged = false;
             for (t, events) in frames {
@@ -1736,7 +1854,7 @@ mod tap_tests {
                 let mut out = ctx.run_ui(raw, |ui| {
                     let under = ui.interact(strip_rect, egui::Id::unique("under-grip"), egui::Sense::DRAG);
                     under_dragged |= under.dragged();
-                    super::drag_strip(ui, strip_rect, "test");
+                    super::drag_strip(ui, strip_rect, id);
                     if with_top_button {
                         ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK);
                     }
@@ -1750,13 +1868,23 @@ mod tap_tests {
         };
 
         // Dragging empty title bar starts window drag without dragging the row underneath.
-        let (started_drag, under_dragged) = run_drag(pos2(100.0, 20.0), pos2(125.0, 20.0), false);
+        let (started_drag, under_dragged) = run_drag("test", pos2(100.0, 20.0), pos2(125.0, 20.0), false, false);
         assert!(started_drag);
         assert!(!under_dragged);
 
         // Dragging off a button on top neither starts window drag nor drags the row underneath.
-        let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true);
+        let (started_drag, under_dragged) = run_drag("test", pos2(220.0, 20.0), pos2(245.0, 20.0), true, false);
         assert!(!started_drag);
         assert!(!under_dragged);
+
+        // In the mini player and picture in picture the first move may arrive with
+        // the press. Crossing a playback button in either direction must still
+        // respect the origin.
+        let background = pos2(100.0, 20.0);
+        let button = pos2(220.0, 20.0);
+        for id in ["mini", "pip"] {
+            assert_eq!(run_drag(id, background, button, true, true), (true, false), "{id}: from the background");
+            assert_eq!(run_drag(id, button, background, true, true), (false, false), "{id}: from a button");
+        }
     }
 }

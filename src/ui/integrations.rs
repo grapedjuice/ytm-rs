@@ -1,11 +1,38 @@
 //! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::backend;
 
 use super::{App, dev_var, notes, updatable};
+
+/// The lyrics for the remote control's clients.
+#[derive(Default)]
+pub(super) struct RemoteLyrics {
+    sent: Option<LyricsSent>,
+    /// What's held back until its romanization comes, and since when.
+    held: Option<(LyricsSent, Instant)>,
+}
+
+/// What the lyrics last sent were made from: anything else here, and they go out again.
+#[derive(PartialEq)]
+struct LyricsSent {
+    id: String,
+    title: String,
+    source: Option<crate::lyrics::Provider>,
+    edit: u64,
+    shift: i32,
+    /// Which answer to a request for a romanization is in them, if any.
+    answer: Option<u64>,
+    romanized: bool,
+    /// `Remote::lyrics_asked` then.
+    asked: usize,
+}
+
+/// How long lyrics are held back for their romanization, so a client doesn't show the
+/// original first.
+const ROMANIZATION_WAIT: Duration = Duration::from_secs(3);
 
 impl App {
     pub(super) fn set_discord_enabled(&mut self, enabled: bool) {
@@ -22,14 +49,16 @@ impl App {
         }
     }
 
-    /// What's playing, as Discord would get it, paused or not.
+    /// What's playing, as Discord would get it, paused or not. Nothing for a song that only
+    /// exists on a paired phone (`can_be_named`).
     pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
-        let t = self.playing_track()?;
+        let t = self.playing_track().filter(|t| can_be_named(t))?;
         let now = crate::unix_ms() as i64;
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
-        let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
+        let live = self.is_live();
+        let dur = if live { 0 } else { (self.audio.status.duration().map_or(0.0, |d| d.as_millis() as f64) / speed) as i64 };
         Some(crate::discord::Presence {
             video_id: t.id.clone(),
             title: t.title.clone(),
@@ -44,6 +73,7 @@ impl App {
             start_ms,
             end_ms: (dur > 0).then_some(start_ms + dur),
             paused: !self.playing() || self.buffering,
+            live,
             jam: self.jam.code().map(crate::jam::share_link),
         })
     }
@@ -189,7 +219,7 @@ impl App {
             cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
-            disliked: track.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
+            disliked: self.heard_disliked(),
             repeat: match self.queue.repeat {
                 super::Repeat::Off => crate::remote::RepeatMode::Off,
                 super::Repeat::All => crate::remote::RepeatMode::All,
@@ -206,6 +236,55 @@ impl App {
         if self.playing() && self.remote.has_clients() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        if self.remote.wants_lyrics() {
+            self.sync_remote_lyrics(ctx);
+        }
+    }
+
+    /// Give the remote control's clients that asked for them the lyrics shown for the
+    /// playing song, in the timing set for them, and romanized when that's shown in place
+    /// of the lines. Runs every frame; they're written out only when one of those changes.
+    fn sync_remote_lyrics(&mut self, ctx: &egui::Context) {
+        // Nothing goes out before the lyrics are in, or it's known there are none.
+        let Some((id, _)) = self.lyrics.as_ref().filter(|(id, _)| self.playing_id() == Some(id.as_str())) else { return };
+        let Some(track) = self.playing_track() else { return };
+        let lyrics = self.lyric_choice();
+        let shift = lyrics.map_or(0, |l| (self.lyric_prefs.offset(id, l.provider, l.sync == crate::lyrics::Sync::Word) * 1000.0).round() as i32);
+        let romanize = lyrics.filter(|l| self.roman_only && self.romanize_lyrics(l));
+        let answer = romanize.and_then(|l| self.romanization_in(id, l));
+        let now = LyricsSent {
+            id: id.clone(),
+            title: track.title.clone(),
+            source: lyrics.map(|l| l.provider),
+            edit: self.lyric_edits.of(id),
+            shift,
+            answer: answer.map(|a| a.generation),
+            romanized: romanize.is_some(),
+            asked: self.remote.lyrics_asked(),
+        };
+        let state = &self.remote_lyrics;
+        if state.sent.as_ref() == Some(&now) {
+            return;
+        }
+        if answer.is_none() && romanize.is_some_and(|l| super::playback::needs_extras(l, "", true, false)) {
+            let since = state.held.as_ref().filter(|(what, _)| *what == now).map(|(_, since)| *since);
+            let left = ROMANIZATION_WAIT.saturating_sub(since.map_or(Duration::ZERO, |s| s.elapsed()));
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                if since.is_none() {
+                    self.remote_lyrics.held = Some((now, Instant::now()));
+                }
+                return;
+            }
+        }
+        let romanized = romanize.map(|l| super::nowplaying::romanized(l, answer.map(|a| &a.extras)));
+        self.remote.publish_lyrics(crate::remote::Lyrics {
+            id: id.clone(),
+            title: track.title.clone(),
+            artist: track.artist_line(),
+            lyrics: romanized.as_ref().or(lyrics).map(|l| crate::lyrics::to_word_lrc(l, shift)).unwrap_or_default(),
+        });
+        self.remote_lyrics = RemoteLyrics { sent: Some(now), held: None };
     }
 
     /// Tell Last.fm and ListenBrainz what's playing, and scrobble it once it has played
@@ -249,16 +328,17 @@ impl App {
             return;
         }
         // A song's music video picked on its switch is still that song.
-        let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
+        let Some(t) = self.heard_song().filter(|_| counts_here(self.playing(), self.buffering, self.phone_plays())) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
+        let Some(due) = scrobble_due(self.is_live(), dur, pos) else { return };
         let now = crate::unix_secs() as i64;
         let play = crate::lastfm::Scrobble {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
             // The song's own title, without the translation YouTube adds ("夜に駆ける (Yoru ni Kakeru)").
             track: crate::lyrics::scrobble_title(&t.title),
             album: t.album.as_ref().map(|a| a.name.clone()),
-            duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
+            duration: Some(dur.as_secs() as u32).filter(|&d| d > 0),
             // When it started, in real time.
             timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,
         };
@@ -274,7 +354,6 @@ impl App {
             video_id: t.id.clone(),
         };
         let http = self.backend.http();
-        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
         if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
             // A play that starts past the mark (last session's song picked up, a long track
             // where it was left) was counted when it got there before.
@@ -301,7 +380,7 @@ impl App {
     /// How long until the playing song has played enough to scrobble, while it hasn't yet:
     /// the hidden window wakes for it then (`sync_scrobbles`).
     pub(super) fn scrobble_wait(&self) -> Option<Duration> {
-        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !self.playing() || self.buffering {
+        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !counts_here(self.playing(), self.buffering, self.phone_plays()) || self.is_live() {
             return None;
         }
         let (generation, done) = self.scrobble?;
@@ -488,9 +567,19 @@ impl App {
         self.tray_wait &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
-            let c = ctx.clone();
+            let (c, audio) = (ctx.clone(), self.audio.clone());
+            let wake = move || c.request_repaint();
+            let show = wake.clone();
+            let turn = move |by: f32| {
+                let vol = audio.volume();
+                let to = (vol + by).clamp(0.0, 1.0);
+                if to != vol {
+                    audio.set_volume(to);
+                    show();
+                }
+            };
             self.tray_error = None;
-            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, move || c.request_repaint()) {
+            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, wake, turn) {
                 Ok(t) => {
                     self.tray = Some(t);
                     self.tray_wait = true;
@@ -572,6 +661,8 @@ impl App {
                 toggle_window(self);
             }
         }
+        #[cfg(not(windows))]
+        crate::tray::VOLUME_STEP.store(self.volume_step, std::sync::atomic::Ordering::Relaxed);
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.
         let playing = self.playing() || self.buffering;
@@ -809,9 +900,46 @@ fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>
     }
 }
 
+/// Whether `pos` of a track of length `dur` can be reported to Last.fm / ListenBrainz,
+/// and whether it has played far enough to scrobble (half its length or 4 minutes, for
+/// songs of at least 30 s). Live streams are skipped outright — no "now playing" and no
+/// scrobble.
+fn scrobble_due(live: bool, dur: Duration, pos: Duration) -> Option<bool> {
+    if live {
+        return None;
+    }
+    Some(dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240)))
+}
+
+/// Whether what plays is this computer's to scrobble. What a phone plays is shown here as if
+/// it were, but the phone tells Last.fm and ListenBrainz of it.
+fn counts_here(playing: bool, buffering: bool, on_phone: bool) -> bool {
+    playing && !buffering && !on_phone
+}
+
+/// Whether other services may be told of `t`. A song that only exists on a paired phone comes
+/// without an id, and is shown here under the phone's name, which is nobody else's business.
+pub(super) fn can_be_named(t: &crate::model::Track) -> bool {
+    !t.id.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_only_on_the_phone_isnt_told_to_other_services() {
+        let song = |id: &str| crate::model::Track { id: id.into(), title: "A song on Pocket".into(), ..Default::default() };
+        assert!(!can_be_named(&song("")));
+        assert!(can_be_named(&song("dQw4w9WgXcQ")), "whatever its title is");
+    }
+
+    #[test]
+    fn what_a_phone_plays_isnt_scrobbled_here() {
+        assert!(counts_here(true, false, false));
+        assert!(!counts_here(true, false, true));
+        assert!(!counts_here(false, false, false) && !counts_here(true, true, false));
+    }
 
     /// The repaint delays egui asks the window for after the tray's wake, once an idle app
     /// (paused, in the tray) runs `pass` in the pass that sees the click and the ones after.
@@ -909,5 +1037,18 @@ mod tests {
         assert_eq!(to_announce(&available, false, Some("9.0.0"), false), None);
         assert_eq!(to_announce(&available, false, Some("8.0.0"), false).as_deref(), Some("9.0.0"));
         assert_eq!(to_announce(&State::Checking, false, None, false), None);
+    }
+
+    #[test]
+    fn live_streams_never_report_or_scrobble() {
+        let s = Duration::from_secs;
+        assert_eq!(scrobble_due(true, s(0), s(0)), None);
+        assert_eq!(scrobble_due(true, s(600), s(300)), None);
+        assert_eq!(scrobble_due(false, s(0), s(600)), Some(false));
+        assert_eq!(scrobble_due(false, s(29), s(29)), Some(false));
+        assert_eq!(scrobble_due(false, s(180), s(89)), Some(false));
+        assert_eq!(scrobble_due(false, s(180), s(90)), Some(true));
+        assert_eq!(scrobble_due(false, s(600), s(239)), Some(false));
+        assert_eq!(scrobble_due(false, s(600), s(240)), Some(true));
     }
 }

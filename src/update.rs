@@ -25,7 +25,7 @@
 //! process's id ([`start_after_exit`]) and waits for it to exit before going on.
 //!
 //! A download is checked against the SHA-256 GitHub's API gives for it before it's
-//! unpacked or run, as is one kept from an earlier check.
+//! unpacked or run, as is one kept from an earlier check. Without one it isn't installed.
 //!
 //! Release notes (the release's Markdown body) are kept per version: the one a check
 //! finds, and any other on request ([`Updater::notes`]), for the update dialog, the
@@ -43,7 +43,7 @@
 //! pretends to be that version; `YTM_UPDATE_FLATPAK=1` (Linux) acts as a Flatpak;
 //! `YTM_UPDATE_DRYRUN=1` logs the install command
 //! instead of running it; `YTM_UPDATE_FEED=<url>` reads the release (or the list of
-//! releases) from there.
+//! releases) from there (its assets need a `digest`, as GitHub's have).
 //!
 //! GitHub's API allows 60 requests an hour without a token, shared by everyone on the
 //! same IP address (a VPN, a proxy, a carrier's NAT). `YTM_GITHUB_TOKEN` sends a token
@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/aeri/releases";
+const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/aeri/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/grapedjuice/aeri/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -113,6 +113,11 @@ const NIGHTLY: &str = "-nightly.";
 /// (`0.4.1-nightly.20261126` from Cargo.toml's 0.4.0), or Cargo.toml's.
 pub fn build_version() -> String {
     option_env!("YTM_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
+}
+
+/// Whether the release workflow built this copy, a nightly included: only it sets `YTM_VERSION`.
+pub fn release_build() -> bool {
+    option_env!("YTM_VERSION").is_some_and(|v| !v.is_empty())
 }
 
 pub fn current_version() -> String {
@@ -769,6 +774,8 @@ impl Updater {
             log::info!("update: {version} is out");
             return Ok(State::Available { version, url: url.to_owned() });
         }
+        // Nothing is installed that can't be checked, so without a hash it isn't downloaded.
+        let sum = asset_sha256(asset).ok_or_else(|| anyhow::anyhow!("release {tag} gives no SHA-256 for {want}"))?;
         let size = asset["size"].as_u64().unwrap_or(0);
         std::fs::create_dir_all(&self.dir)?;
         let path = self.dir.join(want);
@@ -799,15 +806,10 @@ impl Updater {
         }
         // Against the hash GitHub's API gives for the asset, a download kept from an
         // earlier check too: the right size doesn't say the file is the release's.
-        match asset_sha256(asset) {
-            Some(sum) => {
-                let got = file_sha256(&path)?;
-                if got != sum {
-                    let _ = std::fs::remove_file(&path);
-                    anyhow::bail!("{want}'s SHA-256 is {got}, not {sum}");
-                }
-            }
-            None => log::warn!("update: release {tag} gives no SHA-256 for {want}, so it isn't checked"),
+        let got = file_sha256(&path)?;
+        if got != sum {
+            let _ = std::fs::remove_file(&path);
+            anyhow::bail!("{want}'s SHA-256 is {got}, not {sum}");
         }
         // Old downloads are no longer needed.
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
@@ -1242,6 +1244,15 @@ name=io.github.grapedjuice.ytm-rs
             assert_eq!(asset_name("ytm-rs", kind, "0.4.1", os, arch), stable);
             assert_eq!(asset_name("ytm-rs", kind, "0.4.1-nightly.20261126", os, arch), nightly);
         }
+    }
+
+    #[test]
+    fn appimage_asset_name_uses_aarch64() {
+        assert_eq!(asset_name("aeri", Kind::AppImage, "0.5.1", "linux", "aarch64"), "aeri-0.5.1-linux-aarch64.AppImage");
+        assert_eq!(
+            asset_name("aeri", Kind::AppImage, "0.5.1-nightly.20261226", "linux", "aarch64"),
+            "aeri-0.5.1-nightly.20261226-linux-aarch64.AppImage"
+        );
     }
 
     /// The app's own name first, and the old one where a release has no other.

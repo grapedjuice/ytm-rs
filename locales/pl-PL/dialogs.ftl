@@ -22,6 +22,15 @@ dialog-theme-link-install = Zainstaluj motyw
 dialog-theme-switch-title = Zmienić motyw?
 dialog-theme-switch-body = Przełączyć na wbudowany motyw { $name }?
 dialog-theme-switch = Zmień
+dialog-theme-update-title = Zaktualizować { $name }?
+dialog-theme-update-body = Dostępna jest nowa wersja tego motywu. Twoje ustawienia pozostaną bez zmian.
+dialog-theme-update-changelog = Co nowego: { $text }
+dialog-theme-updates-title = Aktualizacje motywów
+dialog-theme-update = Aktualizuj
+dialog-theme-update-all = Aktualizuj wszystkie
+dialog-theme-updates-later = Nie teraz
+dialog-theme-updating = Aktualizowanie…
+dialog-theme-updated = Zaktualizowano
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) otrzyma tytuł i wykonawcę utworów, które odtwarzasz, oraz tych następnych, a także tych, które pobierasz, jeśli włączysz Pobieraj ze źródeł, i może zobaczyć Twój adres IP albo adres proxy, jeśli go używasz. Aeri nie udostępnia ani nie sprawdza źródeł. Dodawaj tylko te, którym ufasz i których masz prawo używać.
 dialog-name = Nazwa
@@ -118,3 +127,15 @@ dialog-move-downloads-to = Nowy folder
 dialog-move-downloads = Przenieś do Aeri
 dialog-move-downloads-keep = Zachowaj stary folder
 dialog-move-downloads-moving = Przenoszenie muzyki…
+dialog-pair-phone-title = Sparuj telefon
+dialog-pair-phone-body = Na telefonie otwórz Ustawienia › Komputer i wpisz ten kod. Jest ważny przez dwie minuty.
+dialog-pair-phone-left = Pozostało: { $time }
+dialog-pair-phone-out = Ten kod wygasł.
+dialog-pair-phone-new = Nowy kod
+dialog-pair-phone-address =
+    { $count ->
+        [one] Jeśli telefon nie wyświetla tego komputera, wpisz tam ten adres: { $address }
+        [few] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
+        [many] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
+       *[other] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
+    }

@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Arată timpul rămas
 player-time-show-length = { $time }. Arată durata piesei
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, conținut explicit
+player-live = LIVE
 
 # From the interface-wide catalog (#228).
 player-full-screen = Ecran complet
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Potrivește la ecran
 player-fill-video = Umple ecranul
 player-comments = Comentarii
+player-likes = Aprecieri · { $shown }
 player-most-replayed = Cel mai redat fragment
 player-most-replayed-at = Cel mai redat fragment · { $time }
 player-related = Similare
@@ -62,10 +64,22 @@ player-pitch-semitones = { RO_PLURAL($count) ->
    *[other] { $pitch } de semitonuri
 }
 player-reverb-amount = Reverberație { $percent }%
+player-bass-amount = Bas +{ $percent }%
+player-vibe-slowed = Încetinit
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Accelerat
+player-sound-saved = Salvat pentru această piesă
+player-remember-song = Memorează pentru această piesă
 player-playing-playlist = Se redă din playlist
 player-playing-album = Se redă de pe album
 player-playing-artist = Se redă de la artist
 player-playing-podcast = Se redă din podcast
+player-playing-library = Se redă din bibliotecă
+player-playing-search = Se redă din căutare
+player-playing-radio = Redare din radio
+player-playing-from = Redare din
+player-reshuffle = Reamestecă
 player-shuffle-on = Redare aleatorie activată
 player-shuffle-off = Redare aleatorie dezactivată
 player-repeat-off = Repetare dezactivată

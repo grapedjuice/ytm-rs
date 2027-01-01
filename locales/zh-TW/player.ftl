@@ -6,6 +6,7 @@ player-time-show-left = { $time }。顯示剩餘時間
 player-time-show-length = { $time }。顯示歌曲長度
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }，兒童不宜內容
+player-live = 直播
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全螢幕
@@ -15,6 +16,7 @@ player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 符合螢幕大小
 player-fill-video = 填滿螢幕
 player-comments = 留言
+player-likes = 喜歡 · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = 最多重播
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,10 +62,23 @@ player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } 個半音
 player-reverb-amount = 殘響 { $percent }%
+player-bass-amount = 低音 +{ $percent }%
+# Ready-made sounds in the speed button's card, named as such versions of songs are online.
+player-vibe-slowed = 慢速版
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = 加速版
+player-sound-saved = 已為這首歌儲存
+player-remember-song = 為這首歌記住
 player-playing-playlist = 來自播放清單
 player-playing-album = 來自專輯
 player-playing-artist = 來自藝人
 player-playing-podcast = 來自 Podcast
+player-playing-library = 正在從媒體庫播放
+player-playing-search = 正在從搜尋結果播放
+player-playing-radio = 正在從電台播放
+player-playing-from = 播放自
+player-reshuffle = 重新隨機播放
 player-shuffle-on = 隨機播放開啟
 player-shuffle-off = 隨機播放關閉
 player-repeat-off = 關閉重複播放

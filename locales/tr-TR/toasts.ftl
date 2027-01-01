@@ -3,9 +3,9 @@
 # After unliking several songs at once; Undo sits beside it.
 likes-removed = { $count } beğeni kaldırıldı
 
-# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
-# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
-# starting in lower case.
+# An AirPlay, Chromecast or DLNA speaker picked as the output device wouldn't play; the
+# music stays on this computer. { $reason } is one of the airplay-, cast- or dlna- lines
+# below, starting in lower case.
 airplay-couldnt-play = { $name } üzerinde çalınamadı: { $reason }
 airplay-unreachable = ona ulaşılamadı
 airplay-busy = başka bir cihazdan çalmakla meşgul
@@ -23,6 +23,12 @@ cast-refused = oynatmayı başlatmıyor (stereo çiftinde veya gruptaysa bunun y
 cast-unreachable = bu bilgisayara ulaşamadı (bir güvenlik duvarı engelliyor olabilir)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Chromecast hoparlörüyle bağlantı kesildi
+# Why a DLNA speaker (a TV, a smart monitor or a network speaker) wouldn't play, as the
+# airplay- lines above. Many TVs ask on their screen whether to allow the computer.
+dlna-refused = bu bilgisayardan çalmayı kabul etmiyor (ekranında izin sorarsa oradan onaylayın)
+# The DLNA speaker playing stopped by itself: turned off, stopped with its own remote, or
+# playing something else.
+dlna-lost = DLNA hoparlörü çalmayı durdurdu
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

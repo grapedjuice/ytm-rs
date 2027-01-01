@@ -6,6 +6,7 @@ player-time-show-left = { $time }. แสดงเวลาที่เหลื
 player-time-show-length = { $time }. แสดงความยาวเพลง
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, เนื้อหาไม่เหมาะสม
+player-live = สด
 
 # From the interface-wide catalog (#228).
 player-full-screen = เต็มหน้าจอ
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = พอดีกับหน้าจอ
 player-fill-video = เติมเต็มหน้าจอ
 player-comments = ความคิดเห็น
+player-likes = ถูกใจ · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = เล่นซ้ำมากที่สุด
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,10 +62,22 @@ player-volume-level = ปริมาณ { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } ครึ่งเสียง
 player-reverb-amount = รีเวิร์บ { $percent }%
+player-bass-amount = เบส +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = เร่งความเร็ว
+player-sound-saved = บันทึกไว้สำหรับเพลงนี้แล้ว
+player-remember-song = จดจำสำหรับเพลงนี้
 player-playing-playlist = กำลังเล่นจากเพลย์ลิสต์
 player-playing-album = กำลังเล่นจากอัลบั้ม
 player-playing-artist = การเล่นจากศิลปิน
 player-playing-podcast = กำลังเล่นจากพอดแคสต์
+player-playing-library = กำลังเล่นจากคลังเพลง
+player-playing-search = กำลังเล่นจากผลการค้นหา
+player-playing-radio = กำลังเล่นจากวิทยุ
+player-playing-from = กำลังเล่นจาก
+player-reshuffle = สุ่มใหม่
 player-shuffle-on = เล่นแบบสุ่ม
 player-shuffle-off = ปิดการเล่นแบบสุ่ม
 player-repeat-off = ปิดซ้ำ

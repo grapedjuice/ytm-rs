@@ -4,6 +4,9 @@ dialog-clear-cache-title = Limpar cache?
 dialog-cache-freed-size = Isso libera { $size }.
 dialog-clear-history-title = Limpar histórico de reprodução?
 dialog-clear-history-body = Todas as reproduções anotadas neste computador serão excluídas, de todas as contas. Isso não pode ser desfeito.
+dialog-clear-recognized-title = Limpar músicas reconhecidas?
+dialog-clear-recognized-body = A lista de músicas que você reconheceu será excluída deste computador. Isso não pode ser desfeito.
+dialog-clear-recognized = Limpar músicas reconhecidas
 dialog-cache-frees-space = Isso libera espaço.
 dialog-delete-playlist-title = Excluir playlist?
 dialog-delete-playlist = Excluir playlist
@@ -22,6 +25,15 @@ dialog-theme-link-install = Instalar tema
 dialog-theme-switch-title = Mudar de tema?
 dialog-theme-switch-body = Mudar para o tema incluído { $name }?
 dialog-theme-switch = Mudar
+dialog-theme-update-title = Atualizar { $name }?
+dialog-theme-update-body = Há uma nova versão deste tema. Suas configurações continuam como estão.
+dialog-theme-update-changelog = Novidades: { $text }
+dialog-theme-updates-title = Atualizações de temas
+dialog-theme-update = Atualizar
+dialog-theme-update-all = Atualizar tudo
+dialog-theme-updates-later = Agora não
+dialog-theme-updating = Atualizando…
+dialog-theme-updated = Atualizado
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) vai receber o título e o artista das músicas que você toca e das próximas, e das que você baixar se ligar Baixar das fontes, e pode ver seu IP, ou o do proxy se você usar um. O Aeri não oferece nem verifica fontes. Adicione só as que você confia e tem o direito de usar.
 dialog-name = Nome
@@ -108,3 +120,13 @@ dialog-move-downloads-to = Pasta nova
 dialog-move-downloads = Mover para Aeri
 dialog-move-downloads-keep = Manter a pasta antiga
 dialog-move-downloads-moving = Movendo suas músicas…
+dialog-pair-phone-title = Parear um celular
+dialog-pair-phone-body = No celular, abra Configurações › Computador e digite este código. Ele vale por dois minutos.
+dialog-pair-phone-left = Restam { $time }
+dialog-pair-phone-out = Este código expirou.
+dialog-pair-phone-new = Novo código
+dialog-pair-phone-address =
+    { $count ->
+        [one] Se o celular não listar este computador, digite este endereço lá: { $address }
+       *[other] Se o celular não listar este computador, digite um destes endereços lá: { $address }
+    }

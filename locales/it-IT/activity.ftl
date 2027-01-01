@@ -33,6 +33,11 @@ status-export-repeated-page = YouTube Music ha inviato due volte la stessa pagin
 status-deleted = “{ $title }” eliminato
 status-playlist-loading = La playlist si sta ancora caricando. Riprova tra poco.
 status-playlist-reload = YouTube Music non ha indicato la posizione dei brani. Ricarica la playlist e riprova.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Suono personalizzato di questo brano dimenticato
+       *[other] Suono personalizzato di { $count } brani dimenticato
+    }
 status-queue-changed = La coda è cambiata. L’operazione non si può annullare.
 status-video-unavailable = Impossibile mostrare il video
 status-upload-deleted = Eliminato dai caricamenti

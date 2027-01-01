@@ -3,7 +3,7 @@
 //! The UI talks to it through `AudioHandle`; status flows back through `AudioStatus`
 //! (lock-free reads for the progress bar) plus a `Finished` event for auto-advance.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,8 @@ use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
 
+mod at_rate;
+pub mod bass;
 pub mod eq;
 mod improve;
 pub mod limiter;
@@ -48,6 +50,8 @@ pub enum AudioCmd {
     Pause,
     Resume,
     Stop,
+    /// `Stop`, for a song that waits to start from there: the position stays at it.
+    StopAt(Duration),
     /// Another song is on its way: with crossfade on, fade this one out instead of
     /// stopping it, and fade the next one in when it starts.
     Handoff,
@@ -71,11 +75,15 @@ pub enum AudioCmd {
     /// or something's just to be looked at again (the pause fade): sets it afresh, leaving
     /// a speaker's own volume alone.
     Refresh,
-    /// Play a song's hook over the paused song, `decoder` placed at it, for `hook::PREVIEW_SECS`
-    /// at most; the song plays on afterwards. Dropped unless `seq` is `preview_seq`.
-    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared> },
+    /// Play a song's hook over the paused song, `decoder` placed at it (`at`), for
+    /// `hook::PREVIEW_SECS` at most, or to its end (`whole`); the song plays on afterwards.
+    /// Dropped unless `seq` is `preview_seq`.
+    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration, whole: bool },
     /// Stop the hook preview, and play the song it paused again.
     EndPreview,
+    /// The engine's own: a preview is over, so the song it paused plays on. Not `Resume`,
+    /// which is the listener's and calls off a preview.
+    PlayOn,
     /// Connecting to network speakers (`key`, called `name`) is done, on a thread of its
     /// own so the engine stays responsive meanwhile.
     /// `attempt` is `Output::connecting`'s, so an older one for the same speakers (picked,
@@ -106,8 +114,40 @@ pub enum AudioEvent {
     GaplessAdvanced { generation: u64 },
     /// The song's download failed, so playback stopped at `at` (or a seek to `at`
     /// couldn't be served). Reopening the song there resolves a fresh stream.
-    Interrupted { generation: u64, at: Duration, failure: stream::DownloadFailure },
+    /// `seek`: how many of the seeks asked for that takes in (`AudioStatus::sought_since`).
+    Interrupted { generation: u64, at: Duration, seek: u64, failure: stream::DownloadFailure },
     Error(String),
+}
+
+/// What another device plays, while the app shows and controls that in place of its own player,
+/// which is stopped then (`AudioStatus::show_elsewhere`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Elsewhere {
+    pub playing: bool,
+    /// Where the song was at `at`. It's counted on from there, at `speed`, while it plays.
+    pub pos: Duration,
+    pub at: Instant,
+    /// Zero while it isn't known.
+    pub length: Duration,
+    pub speed: f32,
+    pub volume: f32,
+}
+
+impl Elsewhere {
+    pub fn position(&self, now: Instant) -> Duration {
+        let on = if self.playing { now.saturating_duration_since(self.at).mul_f32(self.speed.max(0.0)) } else { Duration::ZERO };
+        let pos = self.pos + on;
+        if self.length.is_zero() { pos } else { pos.min(self.length) }
+    }
+}
+
+/// A song that goes on here from another device, which plays it until it has started here.
+#[derive(Clone, Copy, Debug)]
+pub struct Joining {
+    pub generation: u64,
+    /// When it was where the play was asked to start from, and how fast it goes on there.
+    pub at: Instant,
+    pub speed: f32,
 }
 
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -132,8 +172,17 @@ pub struct AudioStatus {
     pub preview_seq: AtomicU64,
     /// A hook preview is playing.
     pub previewing: AtomicBool,
+    /// It paused the song, which plays on after it.
+    preview_paused_song: AtomicBool,
+    /// When its song would have been at 0:00 (ms since EPOCH), for where it has got to.
+    preview_zero: AtomicI64,
+    /// Generation of the play that takes the preview's song over from wherever it has got to
+    /// (0 = none): the preview plays till that one starts.
+    pub carry_gen: AtomicU64,
     /// Generation the engine last started, set once its length is in.
     started_gen: AtomicU64,
+    /// Generation of the active live stream (0 when none or not live).
+    live_gen: AtomicU64,
     /// How long that one takes to fade in over the song before it (ms), 0 for none.
     fade_in_ms: AtomicU32,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
@@ -168,6 +217,8 @@ pub struct AudioStatus {
     /// The visualizer's bars (see `spectrum`), measured only while it's on.
     spectrum: spectrum::Bars,
     spectrum_on: AtomicBool,
+    /// Set once when the mixer is made, also for songs prepared on other threads.
+    mixer_rate: std::sync::OnceLock<rodio::SampleRate>,
     /// How far the output device runs behind the decoder (its buffer), in ms.
     latency_ms: AtomicU32,
     /// Cast runs a burst ahead, so the published position already allows for its buffer.
@@ -186,6 +237,17 @@ pub struct AudioStatus {
     /// Paused, or on the way there: songs fade to silence, and back up when it's cleared
     /// (see `Meter`).
     hushed: AtomicBool,
+    /// The listener paused last, rather than played: as asked, before the player gets to it.
+    /// A hook preview's pause isn't one.
+    paused: AtomicBool,
+    /// The output device went away, and the song stays paused on another one. Also while
+    /// that's still to be seen.
+    device_gone: AtomicBool,
+    /// How many seeks have been asked for, and where the last one goes.
+    sought: std::sync::Mutex<(u64, Duration)>,
+    /// Where the song waits, as last asked for: a `StopAt` the player gets to only later leaves
+    /// the position there.
+    waits_at: std::sync::Mutex<Duration>,
     /// How far that fade has turned the playing song down, 0..1 (f32 bits), for a decoder
     /// put in meanwhile (a seek's) to carry on from.
     faded: AtomicU32,
@@ -201,14 +263,71 @@ pub struct AudioStatus {
     eq: Arc<eq::EqParams>,
     /// Crossfeed, mono and balance, after the equalizer.
     stereo: Arc<stereo::StereoParams>,
-    /// The reverb, between the equalizer and those.
+    /// The bass boost, then the reverb, between the equalizer and those.
+    bass: Arc<bass::BassParams>,
     reverb: Arc<reverb::ReverbParams>,
     /// The speed and pitch of the song the app is on. Another song comes with its own
     /// (`AudioHandle::use_speed`); one still fading out keeps the one it had.
     speed: std::sync::Mutex<Arc<tempo::Speed>>,
+    /// What's shown in place of the player here, which doesn't know of it: what's asked for
+    /// below (`is_playing`, `position`, `duration`, `speed`) is answered from it, as the
+    /// volume is, while the fields stay the player's own.
+    elsewhere: std::sync::Mutex<Option<Elsewhere>>,
+    joining: std::sync::Mutex<Option<Joining>>,
 }
 
 impl AudioStatus {
+    /// A song at the mixer's rate, including one prepared ahead for gapless playback.
+    pub(crate) fn tempo<S: rodio::Source>(&self, decoder: S, speed: Arc<tempo::Speed>, at: Duration, pos: Arc<AtomicU64>) -> tempo::Tempo<S> {
+        let rate = self.mixer_rate.get().copied().unwrap_or_else(|| decoder.sample_rate());
+        tempo::Tempo::new(decoder, speed, at, pos, rate)
+    }
+
+    /// Another device plays, and that's shown from now on. `None`: the player here is again.
+    pub fn show_elsewhere(&self, what: Option<Elsewhere>) {
+        *self.elsewhere.lock().unwrap() = what;
+    }
+
+    pub fn elsewhere(&self) -> Option<Elsewhere> {
+        *self.elsewhere.lock().unwrap()
+    }
+
+    /// The play asked for next (`Joining::generation`) goes on from another device.
+    pub fn join(&self, what: Joining) {
+        *self.joining.lock().unwrap() = Some(what);
+    }
+
+    /// The song waits at `pos`, or loads to start there: shown at once, as the player may be
+    /// busy opening another output. Only while nothing plays here, which would count on.
+    pub fn show_waiting_at(&self, pos: Duration) {
+        let mut waits_at = self.waits_at.lock().unwrap();
+        *waits_at = pos;
+        self.set_position(pos.as_millis() as u64);
+    }
+
+    /// Whether the play `generation` goes on from another device.
+    pub fn joins(&self, generation: u64) -> bool {
+        self.joining.lock().unwrap().is_some_and(|j| j.generation == generation)
+    }
+
+    /// Where the play `generation`, asked for from `at`, is to start by now: there, or where
+    /// the other device has got to since if it goes on from one. Not past the end of the song,
+    /// which is `length` long if that's known. Asked again with that, it counts on from there.
+    pub fn joined_at(&self, generation: u64, at: Duration, length: Option<Duration>) -> Duration {
+        /// So much of the song is left at least.
+        const LEFT: Duration = Duration::from_millis(500);
+        let mut joining = self.joining.lock().unwrap();
+        let Some(j) = joining.as_mut().filter(|j| j.generation == generation) else { return at };
+        let since = std::mem::replace(&mut j.at, Instant::now());
+        let there = at + j.at.saturating_duration_since(since).mul_f32(j.speed.max(0.0));
+        length.map_or(there, |l| there.min(l.saturating_sub(LEFT)).max(at))
+    }
+
+    /// Whether music plays: here, or on the device that's shown.
+    pub fn is_playing(&self) -> bool {
+        self.elsewhere().map_or_else(|| self.playing.load(Ordering::Relaxed), |e| e.playing)
+    }
+
     /// Not connecting to the speakers, nor playing on them, any more: the menu says neither.
     /// Why they failed, if they did, still holds.
     fn remote_gone(&self) {
@@ -219,6 +338,10 @@ impl AudioStatus {
     }
 
     pub fn speed(&self) -> f32 {
+        self.elsewhere().map_or_else(|| self.own_speed(), |e| e.speed)
+    }
+
+    fn own_speed(&self) -> f32 {
         self.speed.lock().unwrap().get()
     }
 
@@ -227,12 +350,66 @@ impl AudioStatus {
     }
 
     pub fn position(&self) -> Duration {
-        Duration::from_millis(self.position_ms.load(Ordering::Relaxed))
+        self.elsewhere().map_or_else(|| Duration::from_millis(self.position_ms.load(Ordering::Relaxed)), |e| e.position(Instant::now()))
+    }
+
+    /// Where the hook preview playing is in its song, if it's all there is to hear: no song
+    /// waits for it to end.
+    pub fn preview_alone_at(&self) -> Option<Duration> {
+        self.preview_at().filter(|_| !self.preview_paused_song.load(Ordering::Relaxed))
+    }
+
+    /// The song stays paused till the listener plays it.
+    pub fn left_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed) || self.device_gone.load(Ordering::Relaxed)
+    }
+
+    /// The song is asked to play, from here on.
+    pub fn play_asked(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+    }
+
+    /// Where the last seek goes, if it was asked for after the first `seek` ones.
+    pub fn sought_since(&self, seek: u64) -> Option<Duration> {
+        let (last, at) = *self.sought.lock().unwrap();
+        (last > seek).then_some(at)
+    }
+
+    /// Takes down what `cmd` asks for, as it's sent.
+    fn note(&self, cmd: &AudioCmd) {
+        match *cmd {
+            AudioCmd::Pause => self.paused.store(true, Ordering::Relaxed),
+            AudioCmd::Resume => self.play_asked(),
+            AudioCmd::Seek(pos) | AudioCmd::SeekLive { pos, .. } => {
+                let mut sought = self.sought.lock().unwrap();
+                *sought = (sought.0 + 1, pos);
+            }
+            AudioCmd::StopAt(at) => *self.waits_at.lock().unwrap() = at,
+            _ => {}
+        }
+    }
+
+    /// Where the preview that play `generation` takes over is by now, while it still plays.
+    pub fn carried_at(&self, generation: u64) -> Option<Duration> {
+        // The place is read first: another preview calls the takeover off before it sets its own.
+        self.preview_at().filter(|_| self.carry_gen.load(Ordering::Acquire) == generation)
+    }
+
+    fn preview_at(&self) -> Option<Duration> {
+        let zero = self.preview_zero.load(Ordering::Acquire);
+        self.previewing.load(Ordering::Acquire).then(|| Duration::from_millis((now_ms() as i64 - zero).max(0) as u64))
+    }
+
+    fn set_preview_at(&self, at: Duration) {
+        self.preview_zero.store(now_ms() as i64 - at.as_millis() as i64, Ordering::Release);
     }
 
     /// Position extrapolated to now while playing, so progress moves smoothly between
     /// the engine's 100 ms updates.
     pub fn position_smooth(&self) -> Duration {
+        if let Some(e) = self.elsewhere() {
+            return e.position(Instant::now());
+        }
         let pos = self.position_ms.load(Ordering::Relaxed);
         if !self.playing.load(Ordering::Relaxed) {
             return Duration::from_millis(pos);
@@ -242,6 +419,10 @@ impl AudioStatus {
     }
 
     pub fn duration(&self) -> Option<Duration> {
+        self.elsewhere().map_or_else(|| self.own_duration(), |e| Some(e.length).filter(|l| !l.is_zero()))
+    }
+
+    fn own_duration(&self) -> Option<Duration> {
         let d = self.duration_ms.load(Ordering::Relaxed);
         (d > 0).then(|| Duration::from_millis(d))
     }
@@ -268,6 +449,12 @@ impl AudioStatus {
         (d > 0).then(|| Duration::from_millis(d))
     }
 
+    /// Whether the song asked for as `generation` is a live stream, once it has started
+    /// (paused too).
+    pub fn is_live(&self, generation: u64) -> bool {
+        generation != 0 && self.live_gen.load(Ordering::Acquire) == generation
+    }
+
     /// What the audio of the song asked for as `generation` is, once it has started
     /// (paused too). `None` for one still loading, or one that never said.
     pub fn stream_info(&self, generation: u64) -> Option<crate::quality::StreamInfo> {
@@ -285,12 +472,12 @@ impl AudioStatus {
     /// How far the speakers run behind the position (the output buffer), on the song's
     /// clock: more of the song at a faster speed.
     fn output_latency(&self) -> Duration {
-        Duration::from_millis(self.latency_ms.load(Ordering::Relaxed) as u64).mul_f32(self.speed())
+        Duration::from_millis(self.latency_ms.load(Ordering::Relaxed) as u64).mul_f32(self.own_speed())
     }
 
     /// Delay that timed lyrics still need to allow for on the published clock.
     pub fn lyric_latency(&self) -> Duration {
-        if self.cast_clock.load(Ordering::Relaxed) { Duration::ZERO } else { self.output_latency() }
+        if self.cast_clock.load(Ordering::Relaxed) || self.elsewhere().is_some() { Duration::ZERO } else { self.output_latency() }
     }
 
     fn playback_position(&self, decoded: Duration, from: Duration) -> Duration {
@@ -298,9 +485,8 @@ impl AudioStatus {
     }
 
     fn heard_position(&self, decoded: Duration, from: Duration) -> Duration {
-        let heard = decoded.saturating_sub(self.output_latency());
-        // A new Cast stream starts at the seek point even while its burst is filling.
-        if self.cast_clock.load(Ordering::Relaxed) { heard.max(from) } else { heard }
+        // What a speaker is sent after a seek starts there, even while its buffer is filling.
+        decoded.saturating_sub(self.output_latency()).max(from)
     }
 
     /// The app's own volume while a speaker's is on the slider.
@@ -732,11 +918,25 @@ pub struct AudioHandle {
 }
 
 impl AudioHandle {
+    /// One with no player behind it, and what it's sent.
+    #[cfg(test)]
+    pub fn unplayed() -> (Self, Receiver<AudioCmd>) {
+        let (tx, rx) = unbounded();
+        (Self { tx, status: Arc::default() }, rx)
+    }
+
     pub fn send(&self, cmd: AudioCmd) {
+        self.status.note(&cmd);
         let _ = self.tx.send(cmd);
     }
 
+    /// What the slider shows: this computer's, a speaker's, or that of the device whose
+    /// playing is shown.
     pub fn volume(&self) -> f32 {
+        self.status.elsewhere().map_or_else(|| self.volume_here(), |e| e.volume)
+    }
+
+    fn volume_here(&self) -> f32 {
         f32::from_bits(self.status.volume.load(Ordering::Relaxed))
     }
 
@@ -745,9 +945,10 @@ impl AudioHandle {
         self.status.remote.lock().unwrap().clone()
     }
 
-    /// The app's own volume, to save: not a speaker's, while one's is on the slider.
+    /// The app's own volume, to save: not a speaker's, or another device's, while one's is on
+    /// the slider.
     pub fn own_volume(&self) -> f32 {
-        self.status.kept().unwrap_or_else(|| self.volume())
+        self.status.kept().unwrap_or_else(|| self.volume_here())
     }
 
     pub fn set_normalize(&self, level: Normalize) {
@@ -769,7 +970,7 @@ impl AudioHandle {
             let moved = |v: f32| if on { v.cbrt() } else { v.powi(3) };
             match self.status.kept() {
                 Some(v) => self.status.keep(Some(moved(v))),
-                None => self.status.volume.store(moved(self.volume()).to_bits(), Ordering::Relaxed),
+                None => self.status.volume.store(moved(self.volume_here()).to_bits(), Ordering::Relaxed),
             }
         }
         self.send(AudioCmd::Refresh);
@@ -810,7 +1011,12 @@ impl AudioHandle {
         self.status.skip_silence.store(on, Ordering::Relaxed);
     }
 
+    /// While another device's playing is shown, that one's: who shows it passes it on.
     pub fn set_volume(&self, v: f32) {
+        if let Some(e) = &mut *self.status.elsewhere.lock().unwrap() {
+            e.volume = v;
+            return;
+        }
         self.status.volume.store(v.to_bits(), Ordering::Relaxed);
         self.send(AudioCmd::Volume(v));
     }
@@ -825,6 +1031,12 @@ impl AudioHandle {
     /// Takes effect at once, gliding there.
     pub fn set_stereo(&self, s: stereo::Settings) {
         self.status.stereo.set(s);
+    }
+
+    /// The bass boost, 0 (off) to 100. Takes effect at once, gliding there over `over` ms
+    /// (see `set_eq`).
+    pub fn set_bass(&self, amount: u8, over: u32, anew: bool) {
+        self.status.bass.set_over(amount, over, anew);
     }
 
     /// The reverb's amount, 0 (off) to 100, and its room. Takes effect at once, gliding
@@ -895,7 +1107,7 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
         }
         Err(e) => match shared.failure() {
             Some(failure) => {
-                let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
+                let _ = events.send(AudioEvent::Interrupted { generation, at: pos, seek, failure });
             }
             // Stopped, or skipped, while it waited: nothing to seek in any more.
             None if shared.cancelled() => {}
@@ -906,9 +1118,10 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
     }
 }
 
-/// A hook preview's sound: fades in, and out after `hook::PREVIEW_SECS` or once `stop` is set.
-struct PreviewSource {
-    inner: TrackDecoder,
+/// A hook preview's sound: fades in, and out after `hook::PREVIEW_SECS` (unless `whole`) or
+/// once `stop` is set.
+struct PreviewSource<S> {
+    inner: S,
     stop: Arc<AtomicBool>,
     /// Its normalization, `f32` bits: the setting can change while it plays.
     gain: Arc<AtomicU32>,
@@ -922,15 +1135,16 @@ struct PreviewSource {
 
 const PREVIEW_FADE: Duration = Duration::from_millis(250);
 
-impl PreviewSource {
-    fn new(inner: TrackDecoder, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>) -> Self {
-        let per_sec = rodio::Source::sample_rate(&inner).get() as u64 * rodio::Source::channels(&inner).get() as u64;
+impl<S: rodio::Source> PreviewSource<S> {
+    fn new(inner: S, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>, whole: bool) -> Self {
+        let per_sec = inner.sample_rate().get() as u64 * inner.channels().get() as u64;
         let fade = per_sec * PREVIEW_FADE.as_millis() as u64 / 1000;
-        Self { inner, stop, gain, at: 0, fade, end: per_sec * crate::hook::PREVIEW_SECS as u64, out_at: None }
+        let end = if whole { u64::MAX } else { per_sec * crate::hook::PREVIEW_SECS as u64 };
+        Self { inner, stop, gain, at: 0, fade, end, out_at: None }
     }
 }
 
-impl Iterator for PreviewSource {
+impl<S: rodio::Source> Iterator for PreviewSource<S> {
     type Item = rodio::Sample;
 
     fn next(&mut self) -> Option<rodio::Sample> {
@@ -948,7 +1162,7 @@ impl Iterator for PreviewSource {
     }
 }
 
-impl rodio::Source for PreviewSource {
+impl<S: rodio::Source> rodio::Source for PreviewSource<S> {
     fn current_span_len(&self) -> Option<usize> {
         self.inner.current_span_len()
     }
@@ -969,6 +1183,8 @@ struct Preview {
     stop: Arc<AtomicBool>,
     gain: Arc<AtomicU32>,
     shared: Arc<Shared>,
+    /// Where in its song it started.
+    from: Duration,
     /// It paused the song, which plays again once it's over.
     paused_song: bool,
 }
@@ -982,13 +1198,23 @@ impl Preview {
     }
 }
 
+/// Fades out the hook preview, if one's playing. Whether the song it paused is to play on.
+fn end_preview(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) -> bool {
+    let Some(p) = preview.take() else { return false };
+    status.previewing.store(false, Ordering::Relaxed);
+    p.end(leaving)
+}
+
 /// Stops the hook previews at once, the one playing and those fading out: their device is gone.
-fn drop_previews(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) {
+/// Whether the one playing had paused the song.
+fn drop_previews(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) -> bool {
+    let paused_song = preview.as_ref().is_some_and(|p| p.paused_song);
     for (p, s) in preview.take().map(|p| (p.player, p.shared)).into_iter().chain(leaving.drain(..)) {
         p.stop();
         s.cancel();
     }
     status.previewing.store(false, Ordering::Relaxed);
+    paused_song
 }
 
 /// A song fading out under the next one, kept until it's silent.
@@ -1120,6 +1346,13 @@ fn skip_lead(src: &mut impl Iterator<Item = f32>, channels: usize, rate: u32, ma
         }
     }
     Duration::from_secs(1) * skipped as u32 / rate
+}
+
+/// Drops the next `by` of `src`, in whole frames. Returns how much went.
+fn skip(src: &mut impl Iterator<Item = f32>, channels: usize, rate: u32, by: Duration) -> Duration {
+    let frames = (by.as_secs_f64() * rate as f64) as usize;
+    let gone = src.take(frames * channels).count() / channels.max(1);
+    Duration::from_secs_f64(gone as f64 / rate.max(1) as f64)
 }
 
 impl Drop for Fading {
@@ -1331,7 +1564,7 @@ fn output_channels(default: u16) -> u16 {
 
 impl Output {
     /// Doesn't open the device: the first song does. Also whether there's one to open.
-    fn new(destination: Destination) -> (Self, bool) {
+    fn new(destination: Destination, status: &AudioStatus) -> (Self, bool) {
         // Mix at the device's own format, so the usual case needs no conversion.
         let device = target(card(&destination));
         let found = device.is_some();
@@ -1339,6 +1572,7 @@ impl Output {
         let channels = config.as_ref().and_then(|c| std::num::NonZero::new(output_channels(c.channels()))).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
         let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        status.mixer_rate.set(rate).unwrap();
         let lost = Arc::new(AtomicBool::new(false));
         if destination.is_remote() {
             destination::discover();
@@ -1384,9 +1618,9 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
-    /// Whether a Chromecast speaker has the mixer.
+    /// Whether a speaker that fetches the music has the mixer: see `destination::Stream::fetches`.
     fn casting(&self) -> bool {
-        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+        self.remote.as_ref().is_some_and(destination::Stream::fetches)
     }
 
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
@@ -1457,13 +1691,13 @@ impl Output {
             *status.remote.lock().unwrap() = RemoteState::Failed(destination::describe(kind, &anyhow::anyhow!("the audio wasn't handed over")));
             return false;
         };
-        let bridge = Bridge::new(source, self.slot.clone(), status, true);
+        let bridge = Bridge::new(source, self.slot.clone(), status, kind.rate(), true);
         let volume = session.volume();
         match session.play(bridge, has_track, self.reporter(tx)) {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
-                status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
+                status.cast_clock.store(stream.fetches(), Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
@@ -1580,7 +1814,7 @@ impl Output {
         sink.log_on_drop(false);
         // A mono device would keep only the left of what it's given: balanced right, nothing.
         let stereo = sink.config().channel_count().get() >= 2;
-        sink.mixer().add(Bridge::new(source, self.slot.clone(), status, stereo));
+        sink.mixer().add(Bridge::new(source, self.slot.clone(), status, sink.config().sample_rate(), stereo));
         // The position counts samples handed to the device; it plays them a buffer later
         // (rodio asks for ~50 ms), plus the shared-mode device period (~10 ms) and the
         // limiter's lookahead.
@@ -1673,8 +1907,8 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
     }
 }
 
-/// Where the playing song is as heard on the Chromecast speaker that has the mixer, if one
-/// does: the decoder runs a burst ahead, which the output taking over shouldn't skip.
+/// Where the playing song is as heard on the speaker that fetches it, if one does: the
+/// decoder runs a burst ahead, which the output taking over shouldn't skip.
 fn left_cast(output: &Output, status: &AudioStatus, song_ms: &AtomicU64, from: Duration, current: u64) -> Option<Duration> {
     (output.casting() && current != 0).then(|| status.heard_position(Duration::from_millis(song_ms.load(Ordering::Relaxed)), from))
 }
@@ -1901,10 +2135,20 @@ pub struct OutputDevice {
 /// The connected output devices, by the names Windows' sound settings show. `picked`, the
 /// one picked in settings, is listed even where it'd be left out (see `offered`).
 pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
+    output_devices_filtered(picked, false)
+}
+
+/// Like [`output_devices`], optionally hiding disconnected Linux HDMI/DisplayPort ALSA
+/// outputs whose `/proc/asound/card*/eld#*` reports `monitor_present 0`.
+pub fn output_devices_filtered(picked: Option<&str>, hide_disconnected: bool) -> Vec<OutputDevice> {
     let Ok(all) = rodio::cpal::default_host().output_devices() else { return Vec::new() };
+    let disconnected = if hide_disconnected { disconnected_alsa() } else { DisconnectedAlsa::default() };
     let all = all
         .filter_map(|d| {
             let id = device_id(&d)?;
+            if picked != Some(id.as_str()) && should_hide_alsa(&id, &disconnected) {
+                return None;
+            }
             let desc = d.description().ok()?;
             // "Speakers (Realtek(R) Audio)" rather than just "Speakers".
             let name = desc.extended().next().unwrap_or(desc.name()).to_owned();
@@ -1912,6 +2156,115 @@ pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
         })
         .collect();
     offered(all, picked)
+}
+
+#[derive(Default)]
+struct DisconnectedAlsa {
+    /// HDMI/DP-only cards (by card id and card number) where every `eld#*` reports
+    /// `monitor_present 0`: hide every PCM on the card.
+    cards: std::collections::HashSet<String>,
+    /// Hybrid cards (both analog and HDMI playback PCMs, by card id and card number) where
+    /// every `eld#*` reports `monitor_present 0`: hide `alsa:hdmi:` and any PCM whose `DEV=`
+    /// matches one of the card's HDMI playback devices (e.g. `plughw:CARD=2,DEV=3`).
+    hdmi_devs: std::collections::HashMap<String, std::collections::HashSet<String>>,
+}
+
+fn alsa_card_id(id: &str) -> Option<&str> {
+    let pcm = id.strip_prefix("alsa:")?;
+    pcm.split("CARD=").nth(1)?.split(',').next().filter(|s| !s.is_empty())
+}
+
+fn alsa_dev_id(id: &str) -> Option<&str> {
+    let pcm = id.strip_prefix("alsa:")?;
+    pcm.split("DEV=").nth(1)?.split(',').next().filter(|s| !s.is_empty())
+}
+
+fn should_hide_alsa(id: &str, disc: &DisconnectedAlsa) -> bool {
+    let Some(card) = alsa_card_id(id) else { return false };
+    if disc.cards.contains(card) {
+        return true;
+    }
+    let Some(devs) = disc.hdmi_devs.get(card) else { return false };
+    id.strip_prefix("alsa:").is_some_and(|pcm| pcm.starts_with("hdmi:")) || alsa_dev_id(id).is_some_and(|d| devs.contains(d))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn eld_monitor_present(text: &str) -> bool {
+    text.lines().any(|l| l.trim().strip_prefix("monitor_present").is_some_and(|v| v.trim() == "1"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn pcm_is_hdmi(info: &str) -> bool {
+    info.lines().any(|l| {
+        let Some(val) = l.trim().strip_prefix("id:").or_else(|| l.trim().strip_prefix("name:")) else { return false };
+        let lower = val.trim().to_ascii_lowercase();
+        lower.contains("hdmi") || lower.contains("displayport") || lower.split_whitespace().any(|w| w == "dp")
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn disconnected_alsa_from(root: &std::path::Path) -> DisconnectedAlsa {
+    let mut out = DisconnectedAlsa::default();
+    let Ok(entries) = std::fs::read_dir(root) else { return out };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with("card") || !name[4..].bytes().all(|b| b.is_ascii_digit()) || name.len() == 4 {
+            continue;
+        }
+        let card_num = &name[4..];
+        let dir = entry.path();
+        let Ok(card_id) = std::fs::read_to_string(dir.join("id")) else { continue };
+        let card_id = card_id.trim();
+        if card_id.is_empty() {
+            continue;
+        }
+        let Ok(children) = std::fs::read_dir(&dir) else { continue };
+        let mut saw_eld = false;
+        let mut any_present = false;
+        let mut has_non_hdmi_playback = false;
+        let mut hdmi_devs = std::collections::HashSet::new();
+        for child in children.flatten() {
+            let cname = child.file_name();
+            let Some(cname) = cname.to_str() else { continue };
+            if cname.starts_with("eld#") {
+                saw_eld = true;
+                if std::fs::read_to_string(child.path()).is_ok_and(|s| eld_monitor_present(&s)) {
+                    any_present = true;
+                }
+            } else if let Some(dev_num) = cname.strip_prefix("pcm").and_then(|s| s.strip_suffix('p'))
+                && !dev_num.is_empty()
+                && dev_num.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(info) = std::fs::read_to_string(child.path().join("info"))
+            {
+                if pcm_is_hdmi(&info) {
+                    hdmi_devs.insert(dev_num.to_owned());
+                } else {
+                    has_non_hdmi_playback = true;
+                }
+            }
+        }
+        if saw_eld && !any_present {
+            if has_non_hdmi_playback {
+                out.hdmi_devs.insert(card_id.to_owned(), hdmi_devs.clone());
+                out.hdmi_devs.insert(card_num.to_owned(), hdmi_devs);
+            } else {
+                out.cards.insert(card_id.to_owned());
+                out.cards.insert(card_num.to_owned());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn disconnected_alsa() -> DisconnectedAlsa {
+    disconnected_alsa_from(std::path::Path::new("/proc/asound"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn disconnected_alsa() -> DisconnectedAlsa {
+    DisconnectedAlsa::default()
 }
 
 /// What of `all` to offer, by name. Linux's ALSA lists each output many ways (#337): its
@@ -1984,7 +2337,8 @@ fn alsa_rank(id: &str) -> Option<u8> {
 /// Our mixer's output, as a source in the device's mixer. Never ends, so the device
 /// keeps it; gives the mixer back when the device's stream drops it.
 struct Bridge {
-    inner: Option<MixerSource>,
+    /// Brought to the device's rate first, so what follows runs at it and the limiter comes last.
+    inner: Option<at_rate::AtRate<MixerSource>>,
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     /// A frame is taken from the mixer whole, so crossfeed, mono and balance can mix its
     /// sides, and the mixer's always given back on a frame boundary (else the next device
@@ -1994,6 +2348,7 @@ struct Bridge {
     /// Here, after the mixer, so one equalizer covers both songs in a crossfade and a
     /// new song or a seek doesn't restart it.
     eq: eq::Eq,
+    bass: bass::Bass,
     /// Likewise: the last song's tail rings on into the next, or past a seek.
     reverb: reverb::Reverb,
     /// None on a mono device.
@@ -2003,14 +2358,16 @@ struct Bridge {
 }
 
 impl Bridge {
-    fn new(source: MixerSource, slot: Arc<std::sync::Mutex<Option<MixerSource>>>, status: &AudioStatus, stereo: bool) -> Self {
+    fn new(source: MixerSource, slot: Arc<std::sync::Mutex<Option<MixerSource>>>, status: &AudioStatus, rate: rodio::SampleRate, stereo: bool) -> Self {
         let channels = rodio::Source::channels(&source).get();
-        let rate = rodio::Source::sample_rate(&source).get();
+        let source = at_rate::AtRate::new(source, rate);
+        let rate = rate.get();
         let eq = eq::Eq::new(status.eq.clone(), rate, channels);
+        let bass = bass::Bass::new(status.bass.clone(), rate, channels);
         let reverb = reverb::Reverb::new(status.reverb.clone(), rate);
         let stereo = stereo.then(|| stereo::Stereo::new(status.stereo.clone(), rate));
         let limiter = limiter::Limiter::new(status.limit.clone(), rate, channels);
-        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, reverb, stereo, limiter }
+        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, bass, reverb, stereo, limiter }
     }
 }
 
@@ -2020,11 +2377,14 @@ impl Iterator for Bridge {
         let channel = self.at;
         self.at = (self.at + 1) % self.frame.len();
         if channel == 0 {
-            for (c, s) in self.frame.iter_mut().enumerate() {
-                *s = self.eq.process(self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0), c);
+            if let Some(inner) = &mut self.inner {
+                inner.frame(&mut self.frame);
             }
-            // The room adds to the music's peaks.
-            if self.reverb.process(&mut self.frame) {
+            for (c, s) in self.frame.iter_mut().enumerate() {
+                *s = self.eq.process(*s, c);
+            }
+            // Both add to the music's peaks.
+            if self.bass.process(&mut self.frame) | self.reverb.process(&mut self.frame) {
                 self.limiter.boost();
             }
             if let Some(st) = &mut self.stereo {
@@ -2047,10 +2407,10 @@ impl rodio::Source for Bridge {
         None
     }
     fn channels(&self) -> rodio::ChannelCount {
-        self.inner.as_ref().map_or(std::num::NonZero::new(self.frame.len() as u16).unwrap(), |s| s.channels())
+        std::num::NonZero::new(self.frame.len() as u16).unwrap()
     }
     fn sample_rate(&self) -> rodio::SampleRate {
-        self.inner.as_ref().map_or(std::num::NonZero::new(48_000).unwrap(), |s| s.sample_rate())
+        self.inner.as_ref().map_or(std::num::NonZero::new(48_000).unwrap(), at_rate::AtRate::rate)
     }
     fn total_duration(&self) -> Option<Duration> {
         None
@@ -2060,7 +2420,7 @@ impl rodio::Source for Bridge {
 impl Drop for Bridge {
     fn drop(&mut self) {
         if let Some(source) = self.inner.take() {
-            *self.slot.lock().unwrap() = Some(source);
+            *self.slot.lock().unwrap() = Some(source.into_inner());
         }
     }
 }
@@ -2070,7 +2430,7 @@ const DEVICE_CHECK: Duration = Duration::from_secs(1);
 
 /// How long nothing plays before the output device is let go. An open stream counts as
 /// audio playing to the OS (on Windows it keeps the computer from sleeping), even paused.
-const IDLE_CLOSE: Duration = Duration::from_secs(30);
+const IDLE_CLOSE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<AudioEvent>, wake: impl Fn() + Send + 'static) -> AudioHandle {
     let (tx, rx) = unbounded();
@@ -2097,9 +2457,10 @@ fn run(
     events: Sender<AudioEvent>,
     wake: impl Fn(),
 ) {
+    let myself = AudioHandle { tx: tx.clone(), status: status.clone() };
     // An open device costs CPU even while silent, and keeps Windows awake: it waits for
     // the first song, as after `IDLE_CLOSE`.
-    let (mut output, found) = Output::new(device);
+    let (mut output, found) = Output::new(device, &status);
     if !found {
         let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
         wake();
@@ -2191,15 +2552,18 @@ fn run(
     let mut sleep_rise = None;
     // Where the playing song went silent, for `silent_tail`.
     let mut quiet_from: Option<Duration> = None;
-    // Where to carry on from after a pause dropped an AirPlay speaker's buffer.
+    // Where to carry on from after a pause lost what a speaker had buffered.
     let mut rewind: Option<Duration> = None;
-    // Paused by an AirPlay 2 speaker pausing itself, which holds what it was sent.
+    // Paused by a speaker pausing itself (AirPlay 2, DLNA), which holds what it was sent.
     let mut held = false;
     // Whether the volume was the speaker's, last time round: it changes hands with the output.
     let mut on_speaker = false;
     // The hook preview playing, and ones fading out.
     let mut preview: Option<Preview> = None;
     let mut leaving: Vec<(Player, Arc<Shared>)> = Vec::new();
+    // A preview is over that had paused the song: it plays on before anything else is looked
+    // at, so a pause or another preview already waiting comes after.
+    let mut play_on = false;
     // The song and position last counted toward `listened_us`.
     let mut listened_at: Option<(u64, Duration)> = None;
     loop {
@@ -2214,7 +2578,8 @@ fn run(
         };
         let timeout = improve_in.map_or(timeout, |t| timeout.min(t));
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
-        match rx.recv_timeout(timeout) {
+        let cmd = if std::mem::take(&mut play_on) { Ok(AudioCmd::PlayOn) } else { rx.recv_timeout(timeout) };
+        match cmd {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 // Taken before looking whether the song's still wanted: the app moves on to
                 // another first, and to that one's speed after.
@@ -2226,10 +2591,11 @@ fn run(
                 log::debug!("audio: start generation {generation}");
                 // Playing something calls off a preview, also one still on its way.
                 status.preview_seq.fetch_add(1, Ordering::Relaxed);
-                if let Some(p) = preview.take() {
-                    p.end(&mut leaving);
-                    status.previewing.store(false, Ordering::Relaxed);
+                let carried = status.carried_at(generation);
+                if let Some(was) = carried {
+                    log::info!("audio: generation {generation} takes over from its preview at {was:?}, itself at {at:?}");
                 }
+                end_preview(&mut preview, &mut leaving, &status);
                 // Starting up again after being let go is the listener's doing, not the next
                 // song coming along: a speaker that failed gets another go.
                 if !output.is_open() {
@@ -2240,7 +2606,9 @@ fn run(
                     wake();
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                clear(&mut player, &output);
+                // The song in before the mixer gets it: the mixer takes the format it starts with.
+                let (fresh, queue) = Player::new();
+                player = fresh;
                 // A song asked for while paused plays. What was fading out under the paused
                 // one goes, rather than come back up.
                 pause_at = None;
@@ -2251,9 +2619,9 @@ fn run(
                 if status.hushed.swap(false, Ordering::Relaxed) {
                     fading.clear();
                 }
+                status.device_gone.store(false, Ordering::Relaxed);
                 let gain = norm_gain(&status, Some(&s));
                 show_norm(&status, Some(&s));
-                log::info!("audio: loudness {:?} dB, normalization gain {gain:.3}", s.loudness());
                 // The timer's fade carries on across songs; one started after it went off
                 // plays at full volume.
                 if sleep_hush && sleep.is_none() {
@@ -2273,12 +2641,24 @@ fn run(
                 let lead = if at.is_zero() && !s.feed && fading.iter().any(|f| f.waiting.is_some()) {
                     let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
                     skip_lead(&mut decoder, ch, rate, s.head_in_memory().saturating_sub(LEAD_MARGIN).min(MAX_LEAD))
-                } else {
+                } else if s.is_live() {
+                    // A broadcast is picked up where it is now.
                     Duration::ZERO
+                } else {
+                    // The device it goes on from played on while the output opened here. Only as
+                    // far as that's in memory, as above.
+                    let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
+                    let length = Some(s.length_ms()).filter(|ms| *ms > 0).map(Duration::from_millis);
+                    let on = status.joined_at(generation, at, length).saturating_sub(at);
+                    if on.is_zero() { on } else { skip(&mut decoder, ch, rate, on.min(s.in_memory_from(at).saturating_sub(LEAD_MARGIN))) }
                 };
                 let crossfade = status.crossfade_ms.load(Ordering::Relaxed);
-                let style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
+                let mut style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
                 let mut fade_in = 0;
+                if carried.is_some() {
+                    // The same music as the preview fading out: the two add up to it all along.
+                    (fade_in, style) = (PREVIEW_FADE.as_millis() as u32, CrossfadeStyle::Linear);
+                }
                 for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
                     fade_in = f.start(crossfade, style);
                     log::debug!("audio: {style:?} crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
@@ -2288,20 +2668,24 @@ fn run(
                 song_ms = Arc::new(AtomicU64::new(0));
                 speed = its_speed;
                 position_start = at + lead;
-                // The decoder's own rate, before the device's resampling.
                 let rate = rodio::Source::sample_rate(&decoder).get();
+                log::info!("audio: song at {rate} Hz, loudness {:?} dB, normalization gain {gain:.3}", s.loudness());
                 // Sing: started on the song's vocals from where it opened, the skipped lead included.
                 let decoder = crate::sing::Sing::new(decoder, Some(s.clone()), at, lead);
-                player.append(Meter::new(tempo::Tempo::new(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                player.append(Meter::new(status.tempo(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                output.mixer.add(queue);
                 player.play();
-                if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
-                    cast.track_ready();
+                if let Some(speaker) = &output.remote {
+                    speaker.track_ready();
                 }
-                // 0 means the stream didn't say; keep the length the UI already knows.
-                if s.length_ms() > 0 {
+                // Live streams have no finite length; clear any duration the UI put in.
+                // Otherwise 0 means the stream didn't say; keep the length the UI already knows.
+                if s.is_live() {
+                    status.duration_ms.store(0, Ordering::Relaxed);
+                } else if s.length_ms() > 0 {
                     status.duration_ms.store(s.length_ms(), Ordering::Relaxed);
                 }
-                length = status.duration();
+                length = status.own_duration();
                 quiet_from = None;
                 tail = None;
                 if let Some(old) = shared.replace(s.clone())
@@ -2320,6 +2704,7 @@ fn run(
                 status.publish_info(generation, &s, rate);
                 status.mark_listen(generation);
                 status.fade_in_ms.store(fade_in, Ordering::Relaxed);
+                status.live_gen.store(if s.is_live() { generation } else { 0 }, Ordering::Release);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2332,8 +2717,9 @@ fn run(
                     && !player.empty()
                     && status.gapless.load(Ordering::Relaxed)
                     && !status.hushed.load(Ordering::Relaxed)
-                    && queued.is_none())
-                    .then(|| shared.as_ref().map(|c| c.failed_flag()))
+                    && queued.is_none()
+                    && !s.is_live())
+                    .then(|| shared.as_ref().filter(|c| !c.is_live()).map(|c| c.failed_flag()))
                     .flatten();
                 let Some(prev_failed) = prev_failed else {
                     if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &s)) {
@@ -2345,7 +2731,7 @@ fn run(
                 let (next_fade_out, next_norm) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(gain.to_bits())));
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
-                let rate = rodio::Source::sample_rate(&*next_tempo).get();
+                let rate = next_tempo.song_rate().get();
                 let next_speed = next_tempo.speed().clone();
                 player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
@@ -2391,13 +2777,14 @@ fn run(
                 tail = None;
                 ending_sent = false;
                 prepare_sent = false;
-                let dur_ms = if q.shared.length_ms() > 0 { q.shared.length_ms() } else { q.fallback_duration_ms };
+                let dur_ms = if q.shared.is_live() { 0 } else if q.shared.length_ms() > 0 { q.shared.length_ms() } else { q.fallback_duration_ms };
                 status.duration_ms.store(dur_ms, Ordering::Relaxed);
-                length = status.duration();
+                length = status.own_duration();
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
                 status.mark_listen(q.generation);
+                status.live_gen.store(if q.shared.is_live() { q.generation } else { 0 }, Ordering::Release);
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
@@ -2424,7 +2811,7 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
-                let song = tempo::Tempo::new(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), speed.clone(), at, song_ms.clone());
+                let song = status.tempo(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), speed.clone(), at, song_ms.clone());
                 if casting {
                     output.flush();
                 }
@@ -2456,7 +2843,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
-            Ok(AudioCmd::Preview { seq, decoder, shared: s }) => {
+            Ok(AudioCmd::Preview { seq, decoder, shared: s, at: from, whole }) => {
                 if seq != status.preview_seq.load(Ordering::Relaxed) {
                     s.cancel();
                     continue;
@@ -2487,33 +2874,33 @@ fn run(
                 }
                 let stop = Arc::new(AtomicBool::new(false));
                 let gain = Arc::new(AtomicU32::new(norm_gain(&status, Some(&s)).to_bits()));
-                let p = Player::connect_new(&output.mixer);
+                let (p, queue) = Player::new();
                 p.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
-                p.append(PreviewSource::new(decoder, stop.clone(), gain.clone()));
+                let song = status.tempo(decoder, Arc::default(), Duration::ZERO, Arc::default());
+                p.append(PreviewSource::new(song, stop.clone(), gain.clone(), whole));
+                output.mixer.add(queue);
                 p.play();
                 log::info!("audio: hook preview {seq}");
-                preview = Some(Preview { player: p, stop, gain, shared: s, paused_song });
-                status.previewing.store(true, Ordering::Relaxed);
+                preview = Some(Preview { player: p, stop, gain, shared: s, from, paused_song });
+                status.carry_gen.store(0, Ordering::Release);
+                status.preview_paused_song.store(paused_song, Ordering::Relaxed);
+                status.set_preview_at(from);
+                status.previewing.store(true, Ordering::Release);
                 wake();
             }
             Ok(AudioCmd::EndPreview) => {
-                if let Some(p) = preview.take() {
-                    status.previewing.store(false, Ordering::Relaxed);
-                    // Unless paused (or played) meanwhile by the listener: `paused_song` is
-                    // then off.
-                    if p.end(&mut leaving) && !status.playing.load(Ordering::Relaxed) {
-                        let _ = tx.send(AudioCmd::Resume);
-                    }
-                    wake();
-                }
+                play_on = end_preview(&mut preview, &mut leaving, &status);
+                wake();
             }
-            // Paused by the listener (or the sleep timer) during a preview: it stays paused after.
+            // Paused by the listener (or the sleep timer) during a preview: that's what they
+            // hear, so it goes, and the song it paused stays so.
             Ok(AudioCmd::Pause) if preview.as_ref().is_some_and(|p| p.paused_song) => {
-                if let Some(p) = &mut preview {
-                    p.paused_song = false;
-                }
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                end_preview(&mut preview, &mut leaving, &status);
+                wake();
             }
             Ok(AudioCmd::Pause) if output.pauses() && !player.is_paused() => {
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
                 // It stops at once, at what it was playing, and keeps the rest; playing
                 // again picks up there. No fade: what it holds was sent before this.
                 log::debug!("audio: pause at {:?}, the speaker pausing itself", song_pos(&song_ms));
@@ -2532,6 +2919,9 @@ fn run(
             }
             Ok(AudioCmd::Pause) => {
                 log::debug!("audio: pause at {:?}", song_pos(&song_ms));
+                // Also a preview playing over a song paused before it, or still on its way.
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                end_preview(&mut preview, &mut leaving, &status);
                 // Cancel any unstarted or in-flight gapless track so pausing near the end
                 // can't start the next song; resuming re-stages it if still near the end.
                 clear_queued(&mut queued, &mut prepare_sent, false);
@@ -2547,12 +2937,11 @@ fn run(
                 // So the UI (and the system media controls it syncs) see it even when idle.
                 wake();
             }
-            Ok(AudioCmd::Resume) => {
+            Ok(cmd @ (AudioCmd::Resume | AudioCmd::PlayOn)) => {
                 log::debug!("audio: resume (generation {current})");
-                status.preview_seq.fetch_add(1, Ordering::Relaxed);
-                if let Some(p) = preview.take() {
-                    p.end(&mut leaving);
-                    status.previewing.store(false, Ordering::Relaxed);
+                if matches!(cmd, AudioCmd::Resume) {
+                    status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                    end_preview(&mut preview, &mut leaving, &status);
                 }
                 if current != 0 {
                     output.remote_retry = true;
@@ -2562,10 +2951,16 @@ fn run(
                     }
                     if std::mem::take(&mut held) {
                         output.remote.as_ref().inspect(|a| a.resume());
+                        // It wouldn't pause, and dropped what it had to be silent: as below.
+                        // (Asked once it's told to play on: refusing after that, it drops
+                        // nothing.)
+                        if !output.pauses() && seek_done == seek_seq {
+                            rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
+                        }
                     }
                     // The speaker never played what it dropped at the pause: back to there.
                     if let Some(pos) = rewind.take() {
-                        let _ = tx.send(AudioCmd::Seek(pos));
+                        myself.send(AudioCmd::Seek(pos));
                     }
                     // The sleep pause can still be fading out.
                     if sleep_hush && sleep.is_none() {
@@ -2576,6 +2971,7 @@ fn run(
                     }
                     // Fades back in from where the pause got to (in a few ms with the fade off).
                     status.hushed.store(false, Ordering::Relaxed);
+                    status.device_gone.store(false, Ordering::Relaxed);
                     sleep_hush = false;
                     pause_at = None;
                     player.play();
@@ -2605,16 +3001,18 @@ fn run(
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
                 fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro });
                 current = 0;
+                status.live_gen.store(0, Ordering::Release);
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
             }
-            Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
+            Ok(cmd @ (AudioCmd::Stop | AudioCmd::StopAt(_) | AudioCmd::Handoff)) => {
+                if !matches!(cmd, AudioCmd::Handoff) {
+                    status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                    end_preview(&mut preview, &mut leaving, &status);
+                }
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                let cast = match &output.remote {
-                    Some(destination::Stream::Chromecast(cast)) => Some(cast),
-                    _ => None,
-                };
+                let cast = output.remote.as_ref().filter(|s| s.fetches());
                 // Cut short (a skip, or stop), not a song that ended: a speaker's buffer of
                 // it goes too. One that ended keeps it, the end of the song still to be heard.
                 if let Some(cast) = cast {
@@ -2648,13 +3046,19 @@ fn run(
                     fading.clear();
                 }
                 current = 0;
+                status.live_gen.store(0, Ordering::Release);
                 prepared_seek = Prepared::default();
                 // Also stops a seek still waiting on this download.
                 if let Some(old) = shared.take() {
                     old.cancel();
                 }
                 status.playing.store(false, Ordering::Relaxed);
-                status.set_position(0);
+                if let AudioCmd::StopAt(_) = cmd {
+                    let waits_at = status.waits_at.lock().unwrap();
+                    status.set_position(waits_at.as_millis() as u64);
+                } else {
+                    status.set_position(0);
+                }
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
                 let (pos, live) = match cmd {
@@ -2663,7 +3067,7 @@ fn run(
                     _ => unreachable!(),
                 };
                 seek_seq += 1;
-                if current == 0 {
+                if current == 0 || shared.as_ref().is_some_and(|s| s.is_live()) {
                     continue;
                 }
                 // Wherever a better stream was being placed, it's the new spot that counts.
@@ -2678,7 +3082,8 @@ fn run(
                 ending_sent = false;
                 // A seek while paused is where to carry on from. A Chromecast speaker
                 // fetches the new spot's silence meanwhile: playing again loads it afresh.
-                rewind = (output.casting() && player.is_paused()).then_some(pos);
+                // (One that pauses itself takes nothing till then.)
+                rewind = (output.casting() && !output.pauses() && player.is_paused()).then_some(pos);
                 // A Chromecast speaker's flush is a new stream it has to come and fetch, and
                 // the mixer isn't pulled until it does: it gets one, with the new decoder
                 // (`Replace`), and no seek in place, which would wait on the mixer.
@@ -2743,7 +3148,8 @@ fn run(
                 }
             }
             Ok(AudioCmd::DeviceLost) => {
-                drop_previews(&mut preview, &mut leaving, &status);
+                status.device_gone.store(true, Ordering::Relaxed);
+                let paused_song = drop_previews(&mut preview, &mut leaving, &status);
                 wake();
                 let was = output.device.clone();
                 // A speaker that hung up (on to another device, or turned off) isn't taken
@@ -2752,6 +3158,7 @@ fn run(
                     let reason = match remote {
                         destination::Stream::AirPlay(_) => crate::tr!("airplay-lost"),
                         destination::Stream::Chromecast(_) => crate::tr!("cast-lost"),
+                        destination::Stream::Dlna(_) => crate::tr!("dlna-lost"),
                     };
                     output.remote_retry = false;
                     output.notice = Some(reason.to_owned());
@@ -2760,8 +3167,11 @@ fn run(
                 let heard = left_cast(&output, &status, &song_ms, position_start, current);
                 output.open(tx.clone(), &status);
                 if let Some(at) = heard {
-                    let _ = tx.send(AudioCmd::Seek(at));
+                    myself.send(AudioCmd::Seek(at));
                 }
+                // A song paused for a preview stays so when its device went, as below.
+                play_on = paused_song && output.device == was;
+                status.device_gone.store(output.device != was, Ordering::Relaxed);
                 // The device itself went away, not a hiccup on the same one: pause, as
                 // unplugging headphones does, rather than carry on out of the speakers.
                 if output.device != was && !player.is_paused() && (current != 0 || !fading.is_empty()) {
@@ -2797,9 +3207,10 @@ fn run(
                 // A device let go while idle opens again with the next song.
                 if (output.is_open() || idle_since.is_none()) && (!output.is_open() || output.default_changed()) {
                     let heard = left_cast(&output, &status, &song_ms, position_start, current);
+                    play_on = drop_previews(&mut preview, &mut leaving, &status);
                     output.open(tx.clone(), &status);
                     if let Some(at) = heard.filter(|_| !output.casting()) {
-                        let _ = tx.send(AudioCmd::Seek(at));
+                        myself.send(AudioCmd::Seek(at));
                     }
                 }
             }
@@ -2812,7 +3223,7 @@ fn run(
                     continue;
                 }
                 output.connecting = None;
-                drop_previews(&mut preview, &mut leaving, &status);
+                play_on = drop_previews(&mut preview, &mut leaving, &status);
                 if !output.connected(&name, kind, session, tx.clone(), &status, current != 0 || !fading.is_empty()) && !output.open(tx.clone(), &status) {
                     let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
                     wake();
@@ -2847,7 +3258,11 @@ fn run(
         }
 
         if preview.as_ref().is_some_and(|p| p.player.empty()) {
-            let _ = tx.send(AudioCmd::EndPreview);
+            play_on = end_preview(&mut preview, &mut leaving, &status);
+            wake();
+        }
+        if let Some(p) = &preview {
+            status.set_preview_at(p.from + p.player.get_pos());
         }
         leaving.retain(|(p, s)| {
             let gone = p.empty();
@@ -2860,7 +3275,7 @@ fn run(
             sleep = None;
             sleep_hush = true;
             log::info!("audio: sleep timer, pausing");
-            let _ = tx.send(AudioCmd::Pause);
+            myself.send(AudioCmd::Pause);
         }
         if current != 0 && dev_lost.is_some_and(|lost| song_pos(&song_ms) >= lost) {
             dev_lost = None;
@@ -2920,14 +3335,6 @@ fn run(
         {
             output.open(tx.clone(), &status);
         }
-        // A speaker that held a pause gone (let go after a while, or another device picked):
-        // what it held is lost, so playing again goes back to what it last played.
-        if held && !output.pauses() {
-            held = false;
-            if current != 0 {
-                rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
-            }
-        }
         // The volume's the speaker's while one plays, and the players' otherwise. The slider
         // shows the speaker's own level meanwhile, the app's kept aside, and back after.
         if output.remote.is_some() != on_speaker {
@@ -2959,6 +3366,15 @@ fn run(
             output.device = None;
             status.remote_gone();
         }
+        // A speaker that held a pause gone (let go of just now, or another device picked), or
+        // one that wouldn't pause after all: what it held is lost, so playing again goes back
+        // to what it last played. Not with a seek still on its way: it goes on from there.
+        if held && !output.pauses() {
+            held = false;
+            if current != 0 && seek_done == seek_seq {
+                rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
+            }
+        }
         if !fading.is_empty() {
             // The next song is taking too long: don't hold this one up any longer.
             for f in fading.iter_mut().filter(|f| f.waiting.is_some_and(|(at, _)| at.elapsed() > HANDOFF_WAIT)) {
@@ -2984,7 +3400,7 @@ fn run(
                     improving = None;
                 }
                 improve::Step::Switch(song, ms) => {
-                    let rate = rodio::Source::sample_rate(&*song).get();
+                    let rate = song.song_rate().get();
                     // The same play goes on: its generation, history and gain stay as they are,
                     // and nothing is told that a song started.
                     let new = improving.take().unwrap().took_over(shared.as_ref());
@@ -2999,6 +3415,7 @@ fn run(
                     prepared_seek = Prepared::default();
                     status.duration_ms.store(new.length_ms(), Ordering::Relaxed);
                     status.stream_ms.store(new.length_ms(), Ordering::Relaxed);
+                    status.live_gen.store(0, Ordering::Release);
                     length = Some(Duration::from_millis(new.length_ms()));
                     (quiet_from, tail) = (None, None);
                     status.publish_info(current, &new, rate);
@@ -3022,7 +3439,7 @@ fn run(
             // podcast feed's file: the ads its host puts in make it run longer than YouTube
             // Music's length, so it plays to its real end.
             let crossfade = Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64).mul_f32(speed.get());
-            let fades = !crossfade.is_zero() && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed);
+            let fades = !crossfade.is_zero() && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed && !s.is_live());
             // Where its music ends is looked for a while before, once it's all here: a
             // second decoder then never waits on (or steers) the download. (Long mixes,
             // never kept whole, end as before.)
@@ -3066,7 +3483,7 @@ fn run(
                 && !status.hushed.load(Ordering::Relaxed)
                 && let Some(d) = length
                 && pos + stage_before >= d
-                && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed)
+                && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed && !s.is_live())
             {
                 prepare_sent = true;
                 let _ = events.send(AudioEvent::PrepareNext { generation: current });
@@ -3095,16 +3512,20 @@ fn run(
                 }
             }
             // Paused just before the end, the song's over only once it's played again:
-            // the next one mustn't start playing.
-            if player.empty() && !status.hushed.load(Ordering::Relaxed) {
+            // the next one mustn't start playing. Nor may it with a command still waiting: it
+            // can be that pause, sent as the end of a preview let the song go on.
+            if player.empty() && !status.hushed.load(Ordering::Relaxed) && rx.is_empty() {
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // A failed download ends the decoder early: that's not the song ending.
+                // Nor is the place it got to the one to go on from, with a seek still waiting on that.
+                let seek = if seek_busy.load(Ordering::Acquire) { seek_done } else { seek_seq };
                 let event = match shared.as_ref().and_then(|s| s.failure()) {
-                    Some(failure) => AudioEvent::Interrupted { generation: current, at: song_pos(&song_ms), failure },
+                    Some(failure) => AudioEvent::Interrupted { generation: current, at: song_pos(&song_ms), seek, failure },
                     None => AudioEvent::Finished { generation: current },
                 };
                 let _ = events.send(event);
                 current = 0;
+                status.live_gen.store(0, Ordering::Release);
                 shared = None;
                 status.playing.store(false, Ordering::Relaxed);
                 wake();
@@ -3170,6 +3591,9 @@ mod tests {
         status.cast_clock.store(false, Ordering::Relaxed);
         assert_eq!(status.playback_position(after, from), after);
         assert_eq!(status.lyric_latency(), Duration::from_millis(8_400));
+        // On AirPlay, nothing from before a seek is heard after it either.
+        assert_eq!(status.set_heard(from + burst, from), from);
+        assert_eq!(status.set_heard(after, from), from + Duration::from_secs(2));
     }
 
     /// ALSA as it lists a PC's outputs under PipeWire (this one's, cut down): the plugins
@@ -3387,6 +3811,90 @@ mod tests {
     }
 
     #[test]
+    fn a_live_stream_stays_marked_while_paused_and_clears_for_other_generations() {
+        let status = AudioStatus::default();
+        assert!(!status.is_live(0));
+        status.live_gen.store(2, Ordering::Release);
+        status.playing.store(false, Ordering::Relaxed);
+        assert!(status.is_live(2));
+        assert!(!status.is_live(0));
+        assert!(!status.is_live(1));
+        assert!(!status.is_live(3));
+        status.live_gen.store(0, Ordering::Release);
+        assert!(!status.is_live(2));
+    }
+
+    #[test]
+    fn only_the_play_that_takes_a_preview_over_goes_by_its_place() {
+        let status = AudioStatus::default();
+        status.set_preview_at(Duration::from_secs(60));
+        status.carry_gen.store(3, Ordering::Release);
+        assert_eq!((status.carried_at(3), status.preview_alone_at()), (None, None));
+        status.previewing.store(true, Ordering::Release);
+        let at = status.carried_at(3).unwrap();
+        assert!(at >= Duration::from_secs(60) && at < Duration::from_secs(62), "{at:?}");
+        assert_eq!(status.carried_at(4), None);
+        // Over a song it paused, that one comes back instead.
+        assert!(status.preview_alone_at().is_some());
+        status.preview_paused_song.store(true, Ordering::Relaxed);
+        assert_eq!(status.preview_alone_at(), None);
+    }
+
+    #[test]
+    fn a_pause_counts_from_when_its_asked_for() {
+        // Nothing takes the commands: the player hasn't got to them yet.
+        let (audio, _rx) = AudioHandle::unplayed();
+        assert!(!audio.status.left_paused());
+        audio.send(AudioCmd::Pause);
+        assert!(audio.status.left_paused());
+        audio.send(AudioCmd::Resume);
+        assert!(!audio.status.left_paused());
+        audio.send(AudioCmd::Pause);
+        audio.status.play_asked();
+        assert!(!audio.status.left_paused());
+        // Silent for a hook preview, it plays on after that. Its end isn't the listener's Play either.
+        audio.status.hushed.store(true, Ordering::Relaxed);
+        assert!(!audio.status.left_paused());
+        audio.send(AudioCmd::Pause);
+        audio.send(AudioCmd::EndPreview);
+        assert!(audio.status.left_paused());
+        audio.status.play_asked();
+        audio.status.device_gone.store(true, Ordering::Relaxed);
+        assert!(audio.status.left_paused());
+    }
+
+    #[test]
+    fn a_broken_stream_goes_to_the_last_seek_asked_for() {
+        let (audio, _rx) = AudioHandle::unplayed();
+        let s = Duration::from_secs;
+        assert_eq!(audio.status.sought_since(0), None);
+        audio.send(AudioCmd::Seek(s(30)));
+        audio.send(AudioCmd::Seek(s(0)));
+        assert_eq!(audio.status.sought_since(1), Some(s(0)));
+        assert_eq!(audio.status.sought_since(2), None);
+        audio.send(AudioCmd::SeekLive { pos: s(90), at: Instant::now() });
+        assert_eq!(audio.status.sought_since(2), Some(s(90)));
+        assert_eq!(audio.status.sought_since(3), None);
+    }
+
+    #[test]
+    fn a_seek_while_a_song_waits_outlasts_the_stop_before_it() {
+        let (events, _rx) = unbounded();
+        let audio = spawn(1.0, false, Destination::default(), events, || {});
+        let s = Duration::from_secs;
+        // The engine finds the output device first, so the stop is still to come as the seek is made.
+        audio.send(AudioCmd::StopAt(s(30)));
+        audio.status.show_waiting_at(s(60));
+        audio.send(AudioCmd::SleepAt(None));
+        let up = Instant::now();
+        while !audio.tx.is_empty() {
+            assert!(up.elapsed() < s(30), "the engine never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(audio.status.position(), s(60));
+    }
+
+    #[test]
     fn the_sleep_timer_pauses_when_it_runs_out_and_not_once_called_off() {
         let (events, _rx) = unbounded();
         let audio = spawn(1.0, false, Destination::default(), events, || {});
@@ -3407,6 +3915,7 @@ mod tests {
         audio.send(AudioCmd::SleepAt(Some(Instant::now() + Duration::from_millis(30))));
         std::thread::sleep(Duration::from_millis(300));
         assert!(audio.status.hushed.load(Ordering::Relaxed));
+        assert!(audio.status.left_paused());
     }
 
     #[test]
@@ -3460,6 +3969,69 @@ mod tests {
         let mut from = None;
         assert!(!silent_tail(&mut from, 0.0, s(190), None));
         assert!(!silent_tail(&mut from, 0.0, s(195), None));
+    }
+
+    /// Another device's playing is shown in place of the player's here, whose own state stays
+    /// what it is, and so does the volume that's saved.
+    #[test]
+    fn what_plays_elsewhere_is_shown_and_the_player_keeps_its_own() {
+        let s = Duration::from_secs;
+        let status = AudioStatus::default();
+        status.duration_ms.store(200_000, Ordering::Relaxed);
+        status.set_position(7000);
+        let (tx, sent) = unbounded();
+        let audio = AudioHandle { tx, status: Arc::new(status) };
+        audio.set_volume(0.5);
+        assert!(matches!(sent.try_recv(), Ok(AudioCmd::Volume(_))));
+        let status = &audio.status;
+        let at = Instant::now().checked_sub(s(10)).unwrap();
+        let there = Elsewhere { playing: true, pos: s(30), at, length: s(60), speed: 2.0, volume: 0.25 };
+        status.show_elsewhere(Some(there));
+        assert!(status.is_playing() && !status.playing.load(Ordering::Relaxed));
+        // Counted on by its speed, and not past its end.
+        assert!((status.position().as_secs_f32() - 50.0).abs() < 0.5 && (status.position_smooth().as_secs_f32() - 50.0).abs() < 0.5);
+        assert_eq!((status.duration(), status.speed(), audio.volume()), (Some(s(60)), 2.0, 0.25));
+        assert_eq!(there.position(at + s(100)), s(60));
+        assert_eq!(Elsewhere { length: Duration::ZERO, ..there }.position(at + s(100)), s(230));
+        // Not started here, whatever plays there.
+        status.started_gen.store(2, Ordering::Release);
+        assert!(!status.started(2));
+        // Turned there, not here, and what's saved is this computer's.
+        audio.set_volume(0.75);
+        assert_eq!((audio.volume(), audio.own_volume()), (0.75, 0.5));
+        assert!(sent.try_recv().is_err());
+        // Paused it stands still.
+        status.show_elsewhere(Some(Elsewhere { playing: false, ..there }));
+        assert_eq!((status.is_playing(), status.position()), (false, s(30)));
+        status.show_elsewhere(None);
+        assert_eq!((status.position(), status.duration(), audio.volume()), (s(7), Some(s(200)), 0.5));
+        // It comes back from further on than it was here.
+        status.show_waiting_at(s(31));
+        assert_eq!((status.position(), status.position_smooth()), (s(31), s(31)));
+    }
+
+    /// A song that goes on from another device starts where that has got to while it loaded:
+    /// only the play it's for, and not past its end.
+    #[test]
+    fn a_song_from_elsewhere_starts_where_it_is_by_then() {
+        let s = Duration::from_secs;
+        let status = AudioStatus::default();
+        assert_eq!(status.joined_at(3, s(30), None), s(30));
+        status.join(Joining { generation: 3, at: Instant::now().checked_sub(s(4)).unwrap(), speed: 1.5 });
+        assert!(status.joins(3) && !status.joins(4));
+        assert_eq!(status.joined_at(4, s(30), Some(s(200))), s(30));
+        assert!((status.joined_at(3, s(30), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
+        // Once more as it starts: only what has gone by since.
+        assert!((status.joined_at(3, s(36), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
+        let late = || status.join(Joining { generation: 3, at: Instant::now().checked_sub(s(4)).unwrap(), speed: 1.5 });
+        late();
+        assert_eq!(status.joined_at(3, s(30), Some(s(33))), Duration::from_millis(32_500));
+        late();
+        assert_eq!(status.joined_at(3, s(30), Some(s(20))), s(30));
+        let mut samples = (0..1000).map(|n| n as f32);
+        assert_eq!(skip(&mut samples, 2, 100, Duration::from_millis(500)), Duration::from_millis(500));
+        assert_eq!(samples.next(), Some(100.0));
+        assert_eq!(skip(&mut samples, 2, 100, Duration::ZERO), Duration::ZERO);
     }
 
     #[test]
@@ -3894,9 +4466,7 @@ mod tests {
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         mixer.add(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), samples.clone()));
         let slot = Arc::new(std::sync::Mutex::new(None));
-        let (eq, stereo, limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), Some(stereo::Stereo::new(status.stereo.clone(), 48_000)), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
-        let reverb = reverb::Reverb::new(status.reverb.clone(), 48_000);
-        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, reverb, stereo, limiter };
+        let bridge = Bridge::new(source, slot.clone(), &status, NonZero::new(48_000).unwrap(), true);
         let (mut eq, mut limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let want = samples.iter().enumerate().map(|(n, s)| limiter.process(eq.process(*s, n % 2), n % 2));
         assert!(bridge.take(samples.len()).map(f32::to_bits).eq(want.map(f32::to_bits)));
@@ -4097,8 +4667,9 @@ mod tests {
         let wave = (0..88_200).flat_map(|_| [0.5, -0.5]).collect::<Vec<f32>>();
         let buf = rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(44_100).unwrap(), wave);
         // Through `Tempo`, as songs play: its seek starts the new spot on the left.
-        let t = tempo::Tempo::new(buf, Arc::new(tempo::Speed::default()), Duration::ZERO, Arc::new(AtomicU64::new(0)));
-        let mut m = Meter::new(t, Arc::new(AudioStatus::default()), 0, Arc::new(AtomicU32::new(0)));
+        let status = Arc::new(AudioStatus::default());
+        let t = status.tempo(buf, Arc::new(tempo::Speed::default()), Duration::ZERO, Arc::new(AtomicU64::new(0)));
+        let mut m = Meter::new(t, status, 0, Arc::new(AtomicU32::new(0)));
         let mut out: Vec<f32> = m.by_ref().take(441).collect();
         rodio::Source::try_seek(&mut m, Duration::from_millis(500)).unwrap();
         out.extend(m.by_ref().take(4_410));
@@ -4141,4 +4712,70 @@ mod tests {
         // The old spot has faded out and is done.
         assert!(fading.iter().all(|f| f.player.empty()));
     }
+
+    #[test]
+    fn disconnected_hdmi_outputs_are_hidden_without_hiding_analog_or_connected_ones() {
+        let root = std::env::temp_dir().join(format!("aeri-asound-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // card0: HDMI-only GPU with no monitor plugged in -> hide all PCMs on card0.
+        std::fs::create_dir_all(root.join("card0/pcm3p")).unwrap();
+        std::fs::write(root.join("card0/id"), "NVidia\n").unwrap();
+        std::fs::write(root.join("card0/eld#0.0"), "monitor_present\t\t0\neld_valid\t\t0\n").unwrap();
+        std::fs::write(root.join("card0/pcm3p/info"), "id: HDMI 0\nname: HDMI 0\n").unwrap();
+        // card1: HDMI-only GPU WITH a monitor plugged in -> keep all PCMs.
+        std::fs::create_dir_all(root.join("card1/pcm3p")).unwrap();
+        std::fs::write(root.join("card1/id"), "AMD\n").unwrap();
+        std::fs::write(root.join("card1/eld#0.0"), "monitor_present\t\t0\n").unwrap();
+        std::fs::write(root.join("card1/eld#0.1"), "monitor_present\t\t1\n").unwrap();
+        std::fs::write(root.join("card1/pcm3p/info"), "id: HDMI 0\nname: HDMI 0\n").unwrap();
+        // card2: Hybrid card (analog + disconnected HDMI) -> hide only `hdmi:`, keep analog.
+        std::fs::create_dir_all(root.join("card2/pcm0p")).unwrap();
+        std::fs::create_dir_all(root.join("card2/pcm3p")).unwrap();
+        std::fs::write(root.join("card2/id"), "PCH\n").unwrap();
+        std::fs::write(root.join("card2/eld#0.0"), "monitor_present\t\t0\n").unwrap();
+        std::fs::write(root.join("card2/pcm0p/info"), "id: ALC287 Analog\nname: ALC287 Analog\n").unwrap();
+        std::fs::write(root.join("card2/pcm3p/info"), "id: HDMI 0\nname: HDMI 0\n").unwrap();
+        // card3: Analog/USB card with no ELD files -> never hidden.
+        std::fs::create_dir_all(root.join("card3/pcm0p")).unwrap();
+        std::fs::write(root.join("card3/id"), "USB\n").unwrap();
+        std::fs::write(root.join("card3/pcm0p/info"), "id: USB Audio\nname: USB Audio\n").unwrap();
+
+        let disc = disconnected_alsa_from(&root);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(should_hide_alsa("alsa:sysdefault:CARD=NVidia", &disc));
+        assert!(should_hide_alsa("alsa:hdmi:CARD=NVidia,DEV=0", &disc));
+        assert!(should_hide_alsa("alsa:plughw:CARD=0,DEV=3", &disc));
+        assert!(!should_hide_alsa("alsa:hdmi:CARD=AMD,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:plughw:CARD=1,DEV=3", &disc));
+        assert!(!should_hide_alsa("alsa:sysdefault:CARD=AMD", &disc));
+        assert!(should_hide_alsa("alsa:hdmi:CARD=PCH,DEV=0", &disc));
+        assert!(should_hide_alsa("alsa:plughw:CARD=2,DEV=3", &disc));
+        assert!(should_hide_alsa("alsa:plughw:CARD=PCH,DEV=3", &disc));
+        assert!(!should_hide_alsa("alsa:front:CARD=PCH,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:plughw:CARD=2,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:sysdefault:CARD=PCH", &disc));
+        assert!(!should_hide_alsa("alsa:front:CARD=USB,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:pipewire", &disc));
+
+        // End-to-end through `offered`: `plughw:CARD=<num>,DEV=<dev>` must not slip back in
+        // under the same name once `hdmi:CARD=<name>` is filtered out.
+        let raw = vec![
+            OutputDevice { id: "alsa:hdmi:CARD=NVidia,DEV=0".into(), name: "HDA NVidia, HDMI 0".into() },
+            OutputDevice { id: "alsa:plughw:CARD=0,DEV=3".into(), name: "HDA NVidia, HDMI 0".into() },
+            OutputDevice { id: "alsa:hdmi:CARD=AMD,DEV=0".into(), name: "HDA AMD, HDMI 0".into() },
+            OutputDevice { id: "alsa:plughw:CARD=1,DEV=3".into(), name: "HDA AMD, HDMI 0".into() },
+            OutputDevice { id: "alsa:hdmi:CARD=PCH,DEV=0".into(), name: "HDA Intel PCH, HDMI 0".into() },
+            OutputDevice { id: "alsa:plughw:CARD=2,DEV=3".into(), name: "HDA Intel PCH, HDMI 0".into() },
+            OutputDevice { id: "alsa:front:CARD=PCH,DEV=0".into(), name: "HDA Intel PCH, ALC287 Analog".into() },
+            OutputDevice { id: "alsa:plughw:CARD=2,DEV=0".into(), name: "HDA Intel PCH, ALC287 Analog".into() },
+            OutputDevice { id: "alsa:front:CARD=USB,DEV=0".into(), name: "USB Audio".into() },
+        ];
+        let filtered: Vec<_> = raw.into_iter().filter(|d| !should_hide_alsa(&d.id, &disc)).collect();
+        let names: Vec<_> = offered(filtered, None).into_iter().map(|d| d.name).collect();
+        assert_eq!(names, vec!["HDA AMD, HDMI 0", "HDA Intel PCH, ALC287 Analog", "USB Audio"]);
+    }
 }
+
+#[cfg(test)]
+mod resample_tests;

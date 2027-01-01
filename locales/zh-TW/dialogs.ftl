@@ -4,6 +4,9 @@ dialog-clear-cache-title = 清除快取？
 dialog-cache-freed-size = 將釋放 { $size }。
 dialog-clear-history-title = 清除聆聽紀錄？
 dialog-clear-history-body = 這台電腦上記下的每次播放都會刪除，涵蓋所有帳戶。這項操作無法復原。
+dialog-clear-recognized-title = 清除已辨識歌曲？
+dialog-clear-recognized-body = 你辨識過的歌曲清單會從這台電腦中刪除。這項操作無法復原。
+dialog-clear-recognized = 清除已辨識歌曲
 dialog-cache-frees-space = 這將會釋放出一些空間。
 dialog-delete-playlist-title = 刪除播放清單？
 dialog-delete-playlist = 刪除播放清單
@@ -22,6 +25,15 @@ dialog-theme-link-install = 安裝主題
 dialog-theme-switch-title = 切換主題？
 dialog-theme-switch-body = 切換到內建主題 { $name }？
 dialog-theme-switch = 切換
+dialog-theme-update-title = 要更新 { $name } 嗎？
+dialog-theme-update-body = 這個主題有新版本了。你的設定會維持原樣。
+dialog-theme-update-changelog = 更新內容：{ $text }
+dialog-theme-updates-title = 主題更新
+dialog-theme-update = 更新
+dialog-theme-update-all = 全部更新
+dialog-theme-updates-later = 暫時不要
+dialog-theme-updating = 更新中…
+dialog-theme-updated = 已更新
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name }（{ $host }）會收到你正在播和接下來要播的歌的歌名和藝人；如果打開「從來源下載」，也會收到你下載的歌。它還看得到你的 IP，有用 Proxy 的話就是 Proxy 的 IP。Aeri 不提供也不檢查來源。只加你信得過、而且有權使用的來源。
 dialog-name = 名稱
@@ -109,3 +121,13 @@ dialog-move-downloads-to = 新資料夾
 dialog-move-downloads = 移到 Aeri
 dialog-move-downloads-keep = 保留舊資料夾
 dialog-move-downloads-moving = 正在移動你的音樂…
+dialog-pair-phone-title = 配對手機
+dialog-pair-phone-body = 在手機上開啟「設定 › 電腦」，並輸入這組代碼。代碼有效時間為兩分鐘。
+dialog-pair-phone-left = 剩餘 { $time }
+dialog-pair-phone-out = 該代碼已過期。
+dialog-pair-phone-new = 新代碼
+dialog-pair-phone-address =
+    { $count ->
+        [one] 如果手機沒有列出這台電腦，請在那裡輸入這個位址：{ $address }
+       *[other] 如果手機沒有列出這台電腦，請在那裡輸入其中一個位址：{ $address }
+    }

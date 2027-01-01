@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube לא הגיב כראוי
 backend-offline = אין חיבור ל-YouTube Music. שירים שהורדו עדיין מתנגנים, דרך ספרייה › הורדות.
 backend-offline-in-downloads = אין חיבור ל-YouTube Music. שירים שהורדו עדיין מתנגנים.
 backend-offline-proxy = אין חיבור ל-YouTube Music דרך הפרוקסי (הגדרות › רשת › פרוקסי). שירים שהורדו עדיין מתנגנים.
+backend-offline-dns = לא ניתן להגיע אל YouTube Music באמצעות הגדרת ה-DNS מעל HTTPS שלך (הגדרות › רשת › DNS מעל HTTPS). שירים שהורדו עדיין מתנגנים.
 backend-unreachable = אין חיבור ל-YouTube Music
 backend-stream-refused = YouTube סירב לאחרונה לכל הזרמה שהייתה לשיר הזה. אפשר לנסות שוב מאוחר יותר
 backend-tool-downloading = { $name } עדיין בהורדה; אפשר לנסות שוב בעוד רגע
@@ -26,6 +27,8 @@ backend-tool-failed = לא ניתן להוריד את { $name }
 backend-proxy-region = YouTube Music אינו זמין באזור שממנו הפרוקסי מתחבר. אפשר לנסות פרוקסי או שרת אחר (הגדרות › רשת)
 backend-region = YouTube Music אינו זמין במדינה שממנה מגיע החיבור הזה
 backend-bot-check = Google מבקש מהחיבור הזה להוכיח שאינו בוט, ולכן YouTube Music לא יענה לאפליקציה כרגע. אפשר לנסות שוב מאוחר יותר או מרשת אחרת
+backend-connection-refused = YouTube דוחה את החיבור הזה. אם ה-VPN פעיל, נסו לכבות אותו.
+backend-connection-refused-signed-out = YouTube דוחה את החיבור הזה. אם ה-VPN פעיל, נסו לכבות אותו. גם התחברות לחשבון עשויה לעזור.
 backend-signed-out = YouTube Music ניתק את ההפעלה הזו. יש להתחבר שוב
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music החזיר HTTP { $status }

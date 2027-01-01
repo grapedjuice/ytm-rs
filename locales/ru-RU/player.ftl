@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Показать оставшееся вре�
 player-time-show-length = { $time }. Показать длительность трека
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Ненормативная лексика
+player-live = ЭФИР
 
 # From the interface-wide catalog (#228).
 player-full-screen = Полноэкранный режим
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписать в экран
 player-fill-video = Заполнить экран
 player-comments = Комментарии
+player-likes = Отметки «Нравится» · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Чаще всего переслушивают
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -65,10 +67,22 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } полутона
 }
 player-reverb-amount = Реверберация { $percent }%
+player-bass-amount = Басы +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
+player-sound-saved = Сохранено для этого трека
+player-remember-song = Запомнить для этого трека
 player-playing-playlist = Из плейлиста
 player-playing-album = Из альбома
 player-playing-artist = Со страницы исполнителя
 player-playing-podcast = Из подкаста
+player-playing-library = Из медиатеки
+player-playing-search = Из поиска
+player-playing-radio = Играет из радио
+player-playing-from = Играет из
+player-reshuffle = Перемешать снова
 player-shuffle-on = Включить перемешивание
 player-shuffle-off = Выключить перемешивание
 player-repeat-off = Выключить повтор

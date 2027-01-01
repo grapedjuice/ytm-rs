@@ -33,6 +33,11 @@ status-export-repeated-page = O YouTube Music enviou a mesma página desta lista
 status-deleted = «{ $title }» eliminado
 status-playlist-loading = Esta lista de reprodução ainda está a carregar. Tente novamente daqui a pouco.
 status-playlist-reload = O YouTube Music não informou a posição das faixas. Recarregue a lista de reprodução e tente de novo.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Som guardado desta música esquecido
+       *[other] Som guardado de { $count } músicas esquecido
+    }
 status-queue-changed = A fila mudou. Não é possível desfazer.
 status-video-unavailable = Não é possível exibir este vídeo
 status-upload-deleted = Excluído dos seus uploads

@@ -112,7 +112,7 @@ fn radio(ui: &Ui, center: egui::Pos2, on: f32, accent: Color32) {
 
 /// A numbered step's heading, in capitals.
 fn small_caps(ui: &mut Ui, step: u8, text: &str) {
-    ui.label(RichText::new(format!("{step} · {}", text.to_uppercase())).font(theme::bold(11.5)).color(theme::text_faint()));
+    ui.label(RichText::new(format!("{step} · {}", crate::i18n::upper(text))).font(theme::bold(11.5)).color(theme::text_faint()));
     ui.add_space(8.0);
 }
 
@@ -500,7 +500,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
     let api = app.backend.api();
     settings_card(ui, |ui| {
         ui.add_space(14.0);
-        ui.label(RichText::new(crate::tr!("sync-title").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+        ui.label(RichText::new(crate::i18n::upper(crate::tr!("sync-title"))).font(theme::bold(11.5)).color(theme::text_faint()));
         ui.add_space(6.0);
         for link in &links {
             let own = Transfer::own(link, &api);
@@ -1159,7 +1159,7 @@ fn list_header(ui: &mut Ui) {
     let (num, sp, _, yt, status) = columns(rect);
     let c = theme::text_faint();
     let f = theme::bold(11.0);
-    for (x, t) in [(num, "#"), (sp, "SPOTIFY"), (yt, "YOUTUBE MUSIC"), (status, &crate::tr!("settings-status").to_uppercase())] {
+    for (x, t) in [(num, "#"), (sp, "SPOTIFY"), (yt, "YOUTUBE MUSIC"), (status, &crate::i18n::upper(crate::tr!("settings-status")))] {
         ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, t, f.clone(), c);
     }
 }
@@ -1363,12 +1363,12 @@ fn review(app: &mut App, ui: &mut Ui) {
                     Decision::Keep => crate::tr!("transfer-review-kept"),
                     Decision::Pick(_) => crate::tr!("transfer-review-picked"),
                 }).map_or_else(String::new, |label| format!(" · {label}"));
-                ui.painter().text(pos2(x, head.top() + 1.0), Align2::LEFT_TOP, format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total))).to_uppercase(), theme::bold(11.5), theme::text_faint());
+                ui.painter().text(pos2(x, head.top() + 1.0), Align2::LEFT_TOP, crate::i18n::upper(&format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total)))), theme::bold(11.5), theme::text_faint());
                 text_at(ui, pos2(x, head.top() + 17.0), &sp.name, theme::bold(21.0), theme::text(), tw);
                 let r = text_at(ui, pos2(x, head.top() + 45.0), &sp.artist_line(), theme::regular(14.0), theme::text_dim(), tw - 100.0);
                 if sp.local {
                     let gx = if sp.artists.is_empty() { x } else { r.right() + 10.0 };
-                    let label = crate::tr!("transfer-local-file").to_uppercase();
+                    let label = crate::i18n::upper(crate::tr!("transfer-local-file"));
                     let g = widgets::galley(ui, &label, theme::bold(10.5), theme::text(), 200.0);
                     tag(ui, pos2(gx + g.size().x + 14.0, head.top() + 54.0), &label, theme::glass(0.14));
                 }
@@ -1377,7 +1377,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                 ui.painter().rect_filled(line, 0.0, theme::glass_panel(0.10));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(crate::tr!("transfer-pick-youtube-match").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                    ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-pick-youtube-match"))).font(theme::bold(11.5)).color(theme::text_faint()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         search = pill(ui, crate::tr!("transfer-search-youtube"), Some(icon::SEARCH), false).on_hover_text(crate::tr!("transfer-find-yourself")).clicked();
                     });
@@ -1514,7 +1514,7 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
                 let text_w = (ui.available_width() - 200.0).max(120.0);
                 ui.vertical(|ui| {
                     ui.set_width(text_w);
-                    ui.label(RichText::new(crate::tr!("transfer-choosing-for").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                    ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-choosing-for"))).font(theme::bold(11.5)).color(theme::text_faint()));
                     ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
                     // Only the search page's covers play; elsewhere the whole row picks.
                     dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
@@ -1584,9 +1584,9 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
         ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, super::fmt_time(d), theme::regular(13.0), theme::text_dim());
         right -= if d >= 3600 { 66.0 } else { 52.0 };
     }
-    right = tag(ui, pos2(right, rect.center().y), &if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }.to_uppercase(), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
+    right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
     if current {
-        right = tag(ui, pos2(right, rect.center().y), &crate::tr!("transfer-current-pick").to_uppercase(), theme::with_alpha(accent, 0.35)) - 8.0;
+        right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(crate::tr!("transfer-current-pick")), theme::with_alpha(accent, 0.35)) - 8.0;
     }
     let x = img.right() + 12.0;
     let tw = right - x - 8.0;
@@ -1749,7 +1749,7 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 330.0).max(200.0));
             ui.add_space(22.0);
-            ui.label(RichText::new(crate::tr!("transfer-complete").to_uppercase()).font(theme::bold(13.0)).color(accent));
+            ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-complete"))).font(theme::bold(13.0)).color(accent));
             ui.add_space(2.0);
             ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
             ui.add_space(2.0);
@@ -1805,7 +1805,7 @@ fn done_missed(ui: &mut Ui, missed: &[(Track, NotAdded)], copy: &mut Option<Stri
         egui::Frame::new().fill(theme::glass_panel(0.04)).corner_radius(theme::panel_radius()).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(numbered(crate::tr!("transfer-not-added"), missed.len()).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                ui.label(RichText::new(crate::i18n::upper(&numbered(crate::tr!("transfer-not-added"), missed.len()))).font(theme::bold(11.5)).color(theme::text_faint()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
                         *copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));

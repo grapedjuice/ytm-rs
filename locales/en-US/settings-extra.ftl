@@ -28,7 +28,12 @@ themes-remove = Remove
 # On an installed theme's card.
 themes-update-available = Update available
 themes-import = Import theme file
-themes-top = Top themes from the community
+themes-community = Themes from the community
+# The two lists of them: the most downloaded and the newest.
+themes-popular = Popular
+themes-new = New
+themes-show-more = Show more
+themes-all-installed = You already have all of these.
 themes-browse = Browse all themes
 themes-downloads =
     { $count ->
@@ -36,6 +41,30 @@ themes-downloads =
        *[other] { $count } downloads
     }
 themes-by-and-downloads = by { $name } · { $downloads }
+# { $age }: how long a theme has been out, one of the themes-age- messages.
+themes-by-and-age = by { $name } · { $age }
+themes-age-today = today
+themes-age-yesterday = yesterday
+themes-age-days =
+    { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } week ago
+       *[other] { $count } weeks ago
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } month ago
+       *[other] { $count } months ago
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } year ago
+       *[other] { $count } years ago
+    }
 themes-link-install = Install this theme
 themes-applied = Theme { $name } applied
 themes-installed-toast = Installed { $name }

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::scrobble_store::{Credentials, QueueFile, Vault};
+use crate::scrobble_store::{Credentials, QueueFile, SEPARATOR, Vault, load_login};
 
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -64,8 +64,13 @@ static SENDING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::defaul
 /// Set when Last.fm turned the saved session down, until the UI picks it up.
 static REVOKED: AtomicBool = AtomicBool::new(false);
 
+/// Text that build.rs masked.
+pub(crate) fn unmask_text(masked: &[u8], pad: &[u8]) -> Option<String> {
+    String::from_utf8(masked.iter().zip(pad).map(|(a, b)| a ^ b).collect()).ok()
+}
+
 fn unmask(masked: &[u8], pad: &[u8]) -> Option<(String, String)> {
-    let plain = String::from_utf8(masked.iter().zip(pad).map(|(a, b)| a ^ b).collect()).ok()?;
+    let plain = unmask_text(masked, pad)?;
     let (key, secret) = plain.split_once('\n')?;
     Some((key.to_owned(), secret.to_owned()))
 }
@@ -90,9 +95,8 @@ pub fn init(data_dir: &Path) {
 }
 
 fn load_state(data_dir: &Path, credentials: Arc<dyn Credentials>) -> State {
-    let session = credentials.get(VAULT, data_dir).and_then(|b| {
-        let s = String::from_utf8(b).ok()?;
-        let (name, key) = s.split_once('\n')?;
+    let session = load_login(credentials.as_ref(), VAULT, data_dir).and_then(|s| {
+        let (name, key) = s.split_once(SEPARATOR)?;
         if name.trim().is_empty() || key.trim().is_empty() {
             return None;
         }
@@ -130,7 +134,7 @@ fn save_session(data_dir: &Path, credentials: &dyn Credentials, session: &Sessio
     anyhow::ensure!(!session.name.trim().is_empty() && !session.key.trim().is_empty(), "last.fm: incomplete session");
     // Drop any ownerless queue before startup could recover it with the new credentials.
     let queue = QueueFile(data_dir.join("lastfm_queue.json")).prepare(&session.name)?;
-    credentials.set(VAULT, data_dir, format!("{}\n{}", session.name, session.key).as_bytes())?;
+    credentials.set(VAULT, data_dir, format!("{}{SEPARATOR}{}", session.name, session.key).as_bytes())?;
     Ok(queue)
 }
 
@@ -167,7 +171,7 @@ pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
                 };
                 let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
                 use_session(&mut STATE.lock().unwrap(), session, queue);
-                log::info!("last.fm: signed in as {name}");
+                log::info!("last.fm: signed in");
                 return Ok(name);
             }
             // 14: not allowed yet.
@@ -201,7 +205,7 @@ fn now_playing_with<F: Future<Output = anyhow::Result<()>> + Send>(state: &Mutex
 }
 
 async fn send_now_playing(http: &reqwest::Client, s: &Scrobble, session: &Session) -> anyhow::Result<()> {
-    let duration = s.duration.map(|d| d.to_string());
+    let duration = s.duration.filter(|&d| d > 0).map(|d| d.to_string());
     let mut params = vec![("artist", s.artist.as_str()), ("track", s.track.as_str())];
     if let Some(album) = &s.album {
         params.push(("album", album));
@@ -283,8 +287,8 @@ fn scrobble_with<F: Future<Output = anyhow::Result<Value>> + Send>(
     }
 }
 
-async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> anyhow::Result<Value> {
-    let fields: Vec<(String, String)> = batch
+fn batch_fields(batch: &[Scrobble]) -> Vec<(String, String)> {
+    batch
         .iter()
         .enumerate()
         .flat_map(|(i, s)| {
@@ -292,12 +296,16 @@ async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> any
             if let Some(album) = &s.album {
                 f.push((format!("album[{i}]"), album.clone()));
             }
-            if let Some(d) = s.duration {
+            if let Some(d) = s.duration.filter(|&d| d > 0) {
                 f.push((format!("duration[{i}]"), d.to_string()));
             }
             f
         })
-        .collect();
+        .collect()
+}
+
+async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> anyhow::Result<Value> {
+    let fields = batch_fields(batch);
     let params: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     call(http, "track.scrobble", &params, Some(sk), true).await
 }
@@ -377,6 +385,9 @@ async fn call(http: &reqwest::Client, method: &str, params: &[(&str, &str)], sk:
 }
 
 fn open_browser(url: &str) {
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     unsafe {
         use windows::Win32::UI::Shell::ShellExecuteW;
@@ -439,9 +450,35 @@ mod tests {
     }
 
     #[test]
+    fn a_login_is_saved_without_line_breaks_and_an_older_one_is_saved_again() {
+        use crate::scrobble_tests::{MemoryCredentials, Profile};
+        let profile = Profile::new();
+        let credentials = Arc::new(MemoryCredentials::default());
+        let loaded = || load_state(&profile.0, credentials.clone()).session.map(|s| (s.name.clone(), s.key.clone()));
+        let saved = || String::from_utf8(credentials.get(VAULT, &profile.0).unwrap()).unwrap();
+        let alice = Some(("alice".to_owned(), "k".to_owned()));
+        save_session(&profile.0, credentials.as_ref(), &Session { name: "alice".into(), key: "k".into() }).unwrap();
+        assert!(!saved().contains('\n'));
+        assert_eq!(loaded(), alice);
+        credentials.set(VAULT, &profile.0, b"alice\nk").unwrap();
+        assert_eq!(loaded(), alice);
+        assert!(!saved().contains('\n'));
+        assert_eq!(loaded(), alice);
+    }
+
+    #[test]
     fn unmask_undoes_the_build_scripts_xor() {
         let pad = [7u8, 200, 13, 99, 1, 42, 250, 0, 31];
         let masked: Vec<u8> = b"abc\ndef12".iter().zip(&pad).map(|(a, b)| a ^ b).collect();
         assert_eq!(unmask(&masked, &pad), Some(("abc".into(), "def12".into())));
+    }
+
+    #[test]
+    fn zero_duration_is_left_out() {
+        let zero = Scrobble { artist: "Artist".into(), track: "Track".into(), album: None, duration: Some(0), timestamp: 1 };
+        let normal = Scrobble { duration: Some(180), ..zero.clone() };
+        let fields = batch_fields(&[zero, normal]);
+        assert!(fields.iter().all(|(k, _)| k != "duration[0]"), "{fields:?}");
+        assert!(fields.iter().any(|(k, v)| k == "duration[1]" && v == "180"), "{fields:?}");
     }
 }

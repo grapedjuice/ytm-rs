@@ -24,11 +24,55 @@ fn playlist_label(id: &str, opened_show: bool) -> &'static str {
 
 impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
-    /// of thing it is, its name, and where it opens.
-    pub(super) fn playing_from(&self) -> Option<(&'static str, String, Target)> {
-        let source = self.queue_source.as_ref().filter(|_| !self.queue.plays_elsewhere())?;
-        let (label, name) = self.source_label_and_name(source)?;
-        Some((label, name, source.clone()))
+    /// of thing it is, its name, and where it opens (if it has a page to open).
+    pub(super) fn playing_from(&self) -> Option<(&'static str, String, Option<super::PlayingOrigin>)> {
+        if self.queue.current_entry().is_some_and(|e| e.queued) {
+            return Some((crate::tr!("player-playing-from"), crate::tr!("ui-queue").to_owned(), None));
+        }
+        if self.queue.current().is_some_and(|t| self.queue.is_mixed(&t.id)) {
+            return Some((crate::tr!("player-playing-from"), crate::tr!("settings-smart-shuffle").to_owned(), None));
+        }
+        if !self.queue.plays_elsewhere() {
+            if let Some(source) = self.queue_source.as_ref()
+                && let Some((label, name)) = self.source_label_and_name(source)
+            {
+                return Some((label, name, Some(super::PlayingOrigin::Target(source.clone()))));
+            }
+            if let Some(list) = self.queue_list.as_ref() {
+                match list {
+                    QueueList::History => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-history").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::History)))));
+                    }
+                    QueueList::Uploads => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-uploads").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Uploads)))));
+                    }
+                    QueueList::Downloads => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("settings-downloads").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Downloads)))));
+                    }
+                    QueueList::Cached => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-cached").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Cached)))));
+                    }
+                    QueueList::Recognized => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-recognized").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Recognized)))));
+                    }
+                    QueueList::Offline(id) => {
+                        let name = self
+                            .source_label_and_name(&Target::Playlist(id.clone()))
+                            .map(|(_, n)| n)
+                            .unwrap_or_else(|| crate::tr!("settings-downloads").to_owned());
+                        return Some((playlist_label(id, false), name, Some(super::PlayingOrigin::OfflinePlaylist(id.clone()))));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(query) = self.played_search.as_ref().filter(|q| !q.trim().is_empty()) {
+                return Some((crate::tr!("player-playing-search"), query.clone(), Some(super::PlayingOrigin::Page(super::Page::Search(query.clone())))));
+            }
+        }
+        if let Some(name) = self.played_radio.as_ref().filter(|n| !n.trim().is_empty()) {
+            return Some((crate::tr!("player-playing-radio"), name.clone(), None));
+        }
+        None
     }
 
     pub(super) fn source_label_and_name(&self, source: &Target) -> Option<(&'static str, String)> {
@@ -304,6 +348,7 @@ impl App {
         let target = if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) };
         self.queue_list = QueueList::of(&target);
         self.queue_source = Some(target);
+        self.played_radio = None;
         let tracks = self.listed(tracks);
         if shuffled {
             self.play_shuffled(tracks, fill);
@@ -419,6 +464,7 @@ impl App {
             Done::NotKept => {
                 if matches!(&self.play_pending, Some((Target::Playlist(p), _)) if p == id) {
                     self.play_pending = None;
+                    self.play_failed = true;
                 }
                 if self.page_list() == Some(id) {
                     self.loading = false;
@@ -525,8 +571,10 @@ impl App {
             let o = self.lists.get(id).filter(|o| o.complete && !self.receiving(id) && !edits.pending(id))?;
             (id != LIKED_MUSIC || !edits.likes_pending()).then(|| (id.clone(), o.c.tracks.iter().map(|t| t.id.clone()).collect()))
         };
-        // A removal that can still be undone isn't one yet.
-        let lists: Option<Vec<(String, Vec<String>)>> = if self.undo.is_none() && crate::downloads::cleanup() { kept.iter().map(settled).collect() } else { None };
+        // A removal that can still be undone isn't one yet, and a song missing from a list may
+        // only have gone unchecked.
+        let settles = self.undo.is_none() && crate::downloads::cleanup() && !crate::downloads::cleanup_held();
+        let lists: Option<Vec<(String, Vec<String>)>> = if settles { kept.iter().map(settled).collect() } else { None };
         self.backend.request(Req::KeptListed { kept, lists: lists.unwrap_or_default() });
     }
 
@@ -552,7 +600,7 @@ impl App {
     }
 
     /// The backend checks its queue and the files before deciding what still needs to go.
-    fn download_kept(&mut self, id: &str, tracks: &[Track]) {
+    pub(super) fn download_kept(&mut self, id: &str, tracks: &[Track]) {
         if !self.wants_downloaded(id) {
             return;
         }
@@ -601,6 +649,11 @@ impl App {
     fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
         let tracks: Vec<Entry> = tracks.into_iter().zip(set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, id, s)).collect();
         let playing_it = self.queue_source == Some(Target::Playlist(id.to_owned()));
+        self.fill_queue_with(id, load, tracks, more, playing_it);
+    }
+
+    /// As `Queue::fill_from`, going on to them if playback was waiting.
+    pub(super) fn fill_queue_with(&mut self, id: &str, load: u64, tracks: Vec<Entry>, more: bool, playing_it: bool) {
         let saved = match &mut self.undo {
             Some(super::undo::Undo::Queue(saved)) => Some(saved),
             _ => None,
@@ -794,7 +847,7 @@ mod tests {
 
     #[test]
     fn pinned_playlists_come_first() {
-        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None, album_explicit: false };
         let cards = [card("a"), card("b"), card("c"), card("d")];
         let pinned = ["d".to_owned(), "b".to_owned(), "gone".to_owned()];
         assert_eq!(pinned_first(&pinned, &cards, 0..4), [3, 1, 0, 2]);
@@ -805,7 +858,7 @@ mod tests {
 
     #[test]
     fn the_playlist_picked_last_is_found_by_id_while_it_is_listed() {
-        let card = |id: &str, title: &str| Card { title: title.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let card = |id: &str, title: &str| Card { title: title.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None, album_explicit: false };
         let cards = [card("PL1", "Chill"), card("PL2", "Late night")];
         assert_eq!(remembered_playlist(&cards, "PL2"), Some(("PL2".to_owned(), "Late night".to_owned())));
         assert_eq!(remembered_playlist(&cards, "PL1"), Some(("PL1".to_owned(), "Chill".to_owned())));
@@ -890,6 +943,7 @@ mod tests {
         Collection {
             id: id.into(),
             is_album: false,
+            album_explicit: false,
             save_id: None,
             mix: None,
             title: String::new(),
@@ -1036,7 +1090,7 @@ mod tests {
     fn a_playlist_made_here_stays_listed_until_the_library_has_it() {
         use super::{MADE_FOR, keep_made};
         use std::time::{Duration, Instant};
-        let card = |id: &str| Card { title: id.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let card = |id: &str| Card { title: id.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None, album_explicit: false };
         let ids = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
         // A library loaded before YouTube Music lists them: both are put in, the newer
         // first, after Liked Music.

@@ -21,7 +21,7 @@ use anyhow::{Context, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 mod ap2;
-mod pair;
+pub mod pair;
 
 /// What a speaker picked was saved as before "Play on": this and its mDNS name (see
 /// `destination::Destination::parse`).
@@ -57,6 +57,17 @@ pub struct Speaker {
     buffered: bool,
     /// It takes MFi-SAP (`et` has 4): an `/auth-setup` before ANNOUNCE.
     auth_setup: bool,
+}
+
+impl Speaker {
+    pub fn ip(&self) -> IpAddr {
+        self.addr.ip()
+    }
+
+    #[cfg(test)]
+    pub fn fake(id: &str, name: &str, ip: [u8; 4]) -> Self {
+        Self { id: id.into(), name: name.into(), addr: (ip, 7000).into(), pair: false, buffered: false, auth_setup: false }
+    }
 }
 
 static SPEAKERS: LazyLock<Mutex<HashMap<String, Speaker>>> = LazyLock::new(Default::default);
@@ -401,7 +412,7 @@ impl Rtsp {
         };
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(|e| anyhow!("no randomness: {e}"))?;
-        let proofs = srp_client(salt, b_pub, &secret).ok_or_else(|| anyhow!("its pairing key was no good"))?;
+        let proofs = srp_client(USER, PIN, salt, b_pub, &secret).ok_or_else(|| anyhow!("its pairing key was no good"))?;
         let m3 = tlv_encode(&[(STATE, &[3]), (PUBLIC_KEY, &proofs.a_pub), (PROOF, &proofs.m1)]);
         let res = self.request("POST", Some("/pair-setup"), &hkp, Some(("application/octet-stream", &m3)))?;
         let items = tlv_decode(&res.body);

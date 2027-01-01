@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube ไม่ตอบสนองอย่าง
 backend-offline = ติดต่อ YouTube Music ไม่ได้ เพลงที่ดาวน์โหลดไว้ยังเล่นได้ จาก คลังเพลง › ดาวน์โหลด
 backend-offline-in-downloads = ติดต่อ YouTube Music ไม่ได้ เพลงที่ดาวน์โหลดไว้ยังเล่นได้
 backend-offline-proxy = ติดต่อ YouTube Music ผ่านพร็อกซีไม่ได้ (การตั้งค่า › เครือข่าย › หนังสือมอบฉันทะ) เพลงที่ดาวน์โหลดไว้ยังเล่นได้
+backend-offline-dns = ไม่สามารถเชื่อมต่อ YouTube Music ด้วยการตั้งค่า DNS over HTTPS ของคุณได้ (การตั้งค่า › เครือข่าย › DNS over HTTPS) เพลงที่ดาวน์โหลดไว้ยังคงเล่นได้
 backend-unreachable = ติดต่อ YouTube Music ไม่ได้
 backend-stream-refused = ช่วงนี้ YouTube ปฏิเสธทุกสตรีมที่มีสำหรับเพลงนี้ ลองอีกครั้งในภายหลัง
 backend-tool-downloading = { $name } ยังดาวน์โหลดอยู่ โปรดลองอีกครั้งในอีกสักครู่
@@ -26,6 +27,8 @@ backend-tool-failed = ดาวน์โหลด { $name } ไม่สำเ�
 backend-proxy-region = YouTube Music ไม่พร้อมใช้งานในภูมิภาคที่พร็อกซีของคุณเชื่อมต่อ ลองใช้พร็อกซีหรือเซิร์ฟเวอร์อื่น (การตั้งค่า › เครือข่าย)
 backend-region = YouTube Music ใช้ไม่ได้ในประเทศที่การเชื่อมต่อนี้มาจาก
 backend-bot-check = Google ขอให้การเชื่อมต่อนี้พิสูจน์ว่าไม่ใช่บอท YouTube Music จึงยังไม่ตอบแอป ลองอีกครั้งในภายหลังหรือจากเครือข่ายอื่น
+backend-connection-refused = YouTube ปฏิเสธการเชื่อมต่อนี้ หากคุณใช้ VPN อยู่ ลองปิดดู
+backend-connection-refused-signed-out = YouTube ปฏิเสธการเชื่อมต่อนี้ หากคุณใช้ VPN อยู่ ลองปิดดู การลงชื่อเข้าใช้อาจช่วยได้เช่นกัน
 backend-signed-out = YouTube Music ออกจากระบบเซสชันนี้แล้ว โปรดลงชื่อเข้าใช้อีกครั้ง
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music ส่งคืน HTTP { $status }

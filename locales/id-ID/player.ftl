@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Tampilkan sisa waktu
 player-time-show-length = { $time }. Tampilkan durasi lagu
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Eksplisit
+player-live = LANGSUNG
 
 # From the interface-wide catalog (#228).
 player-full-screen = Layar penuh
@@ -15,6 +16,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Sesuaikan dengan layar
 player-fill-video = Penuhi layar
 player-comments = Komentar
+player-likes = Suka · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Paling sering diputar ulang
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -58,12 +60,28 @@ player-more = Selengkapnya
 player-less = Lebih sedikit
 player-volume-level = Volume { $percent }%
 player-speed-pitch-details = { $name } · { $details }
-player-pitch-semitones = { $pitch } seminada
+player-pitch-semitones =
+    { $count ->
+       *[other] { $pitch } seminada
+    }
 player-reverb-amount = Reverb { $percent }%
+player-bass-amount = Bass +{ $percent }%
+# Ready-made sounds in the speed button's card, named as such versions of songs are online.
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
+player-sound-saved = Tersimpan untuk lagu ini
+player-remember-song = Ingat untuk lagu ini
 player-playing-playlist = Diputar dari playlist
 player-playing-album = Diputar dari album
 player-playing-artist = Diputar dari artis
 player-playing-podcast = Diputar dari podcast
+player-playing-library = Diputar dari koleksi
+player-playing-search = Diputar dari pencarian
+player-playing-radio = Memutar dari radio
+player-playing-from = Memutar dari
+player-reshuffle = Acak ulang
 player-shuffle-on = Acak aktif
 player-shuffle-off = Acak nonaktif
 player-repeat-off = Pengulangan nonaktif

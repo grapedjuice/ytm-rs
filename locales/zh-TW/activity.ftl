@@ -33,6 +33,11 @@ status-export-repeated-page = YouTube Music 把這個播放清單的同一頁送
 status-deleted = 已刪除「{ $title }」
 status-playlist-loading = 播放清單仍在載入中。請稍後再試。
 status-playlist-reload = YouTube Music 沒有提供這些歌曲在播放清單中的位置。請重新載入並稍後再試。
+status-song-sound-forgotten =
+    { $count ->
+        [one] 已忘記這首歌的專屬音效設定
+       *[other] 已忘記 { $count } 首歌的專屬音效設定
+    }
 status-queue-changed = 待播清單已經變更，無法復原
 status-video-unavailable = 無法顯示這部影片
 status-upload-deleted = 已從你的上傳內容中刪除

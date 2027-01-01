@@ -22,6 +22,15 @@ dialog-theme-link-install = התקנת ערכת נושא
 dialog-theme-switch-title = להחליף ערכת נושא?
 dialog-theme-switch-body = לעבור לערכת הנושא המובנית { $name }?
 dialog-theme-switch = החלפה
+dialog-theme-update-title = לעדכן את { $name }?
+dialog-theme-update-body = יצאה גרסה חדשה לערכת העיצוב הזו. ההגדרות שלך נשארות כפי שהן.
+dialog-theme-update-changelog = מה חדש: { $text }
+dialog-theme-updates-title = עדכוני ערכות עיצוב
+dialog-theme-update = עדכן
+dialog-theme-update-all = עדכן הכול
+dialog-theme-updates-later = לא עכשיו
+dialog-theme-updating = מעדכן…
+dialog-theme-updated = עודכן
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = אל { $name } ({ $host }) יישלחו הכותרת והאומן של השירים שאתם מפעילים ושל אלה שבתור, וגם של אלה שתורידו אם תפעילו הורדה ממקורות, והוא יכול לראות את כתובת ה-IP שלכם, או של הפרוקסי אם אתם משתמשים באחד. Aeri לא מספק מקורות ולא בודק אותם. יש להוסיף רק מקורות שאתם סומכים עליהם ויש לכם זכות להשתמש בהם.
 dialog-name = שם
@@ -110,3 +119,14 @@ dialog-move-downloads-to = תיקייה חדשה
 dialog-move-downloads = העברה אל Aeri
 dialog-move-downloads-keep = השארת התיקייה הישנה
 dialog-move-downloads-moving = המוזיקה שלך בהעברה…
+dialog-pair-phone-title = צימוד טלפון
+dialog-pair-phone-body = בטלפון שלך, פתח הגדרות › מחשב והקלד קוד זה. הוא תקף לשתי דקות.
+dialog-pair-phone-left = נותרו { $time }
+dialog-pair-phone-out = תוקף הקוד פג.
+dialog-pair-phone-new = קוד חדש
+dialog-pair-phone-address =
+    { $count ->
+        [one] אם הטלפון שלך לא מציג מחשב זה, הקלד שם כתובת זו: { $address }
+        [two] אם הטלפון שלך לא מציג מחשב זה, הקלד שם אחת מכתובות אלה: { $address }
+       *[other] אם הטלפון שלך לא מציג מחשב זה, הקלד שם אחת מכתובות אלה: { $address }
+    }

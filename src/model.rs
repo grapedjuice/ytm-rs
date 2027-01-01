@@ -268,6 +268,9 @@ pub struct Card {
     /// song doesn't have it (an album without a name would show blank wherever it went).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
+    /// An album's own E badge; a song card keeps its badge on the track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub album_explicit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -311,6 +314,10 @@ pub struct Shelf {
     /// The page the header's More button opens. Listen again's is its longer list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<BrowseLink>,
+    /// The token behind each item's Not interested, for those whose menu here carries one, by
+    /// `ytm::target_key`. They're this account's and this answer's: never kept on disk.
+    #[serde(skip)]
+    pub not_interested: std::sync::Arc<std::collections::HashMap<String, String>>,
     pub kind: ShelfKind,
 }
 
@@ -330,7 +337,7 @@ mod quick_picks_tests {
 
     fn shelf(title: &str, songs: bool) -> Shelf {
         let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
-        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, kind }
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind }
     }
 
     #[test]
@@ -349,6 +356,16 @@ mod quick_picks_tests {
         assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, .. }));
         assert!(parsed.more.is_none());
     }
+}
+
+/// A chip over a radio's songs ("Familiar", "Discover", "1980s"), named in the song info
+/// language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadioChip {
+    pub title: String,
+    /// The mix it plays (see `ytm::radio`).
+    pub mix: String,
+    pub selected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

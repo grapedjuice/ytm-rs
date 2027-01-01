@@ -22,6 +22,15 @@ dialog-theme-link-install = Instalar tema
 dialog-theme-switch-title = ¿Cambiar de tema?
 dialog-theme-switch-body = ¿Cambiar al tema incluido { $name }?
 dialog-theme-switch = Cambiar
+dialog-theme-update-title = ¿Actualizar { $name }?
+dialog-theme-update-body = Hay una nueva versión de este tema. Tus ajustes se mantendrán igual.
+dialog-theme-update-changelog = Novedades: { $text }
+dialog-theme-updates-title = Actualizaciones de temas
+dialog-theme-update = Actualizar
+dialog-theme-update-all = Actualizar todos
+dialog-theme-updates-later = Ahora no
+dialog-theme-updating = Actualizando…
+dialog-theme-updated = Actualizado
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) recibirá el título y el artista de las canciones que reproduzcas y de las siguientes, y de las que descargues si activas Descargar de las fuentes, y puede ver tu IP, o la de tu proxy si usas uno. Aeri no ofrece ni comprueba fuentes. Añade solo las que confíes y tengas derecho a usar.
 dialog-name = Nombre
@@ -108,3 +117,13 @@ dialog-move-downloads-to = Carpeta nueva
 dialog-move-downloads = Mover a Aeri
 dialog-move-downloads-keep = Mantener la carpeta antigua
 dialog-move-downloads-moving = Moviendo tu música…
+dialog-pair-phone-title = Vincular un teléfono
+dialog-pair-phone-body = En tu teléfono, abre Ajustes › Ordenador e introduce este código. Es válido durante dos minutos.
+dialog-pair-phone-left = Quedan { $time }
+dialog-pair-phone-out = Ese código ha caducado.
+dialog-pair-phone-new = Nuevo código
+dialog-pair-phone-address =
+    { $count ->
+        [one] Si tu teléfono no muestra este ordenador, escribe esta dirección allí: { $address }
+       *[other] Si tu teléfono no muestra este ordenador, escribe una de estas direcciones allí: { $address }
+    }

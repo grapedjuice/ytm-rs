@@ -13,6 +13,7 @@ pub struct Prefs {
     pub target: String,
     /// Used when the lyrics are already in `target`.
     pub fallback_target: Option<String>,
+    pub skip_romanization: BTreeSet<&'static str>,
     pub skip_translation: BTreeSet<&'static str>,
     pub global_offset: f32,
     pub word_trim: f32,
@@ -37,6 +38,14 @@ pub const TEXT_SCALE: (f32, f32, f32) = (0.6, 1.8, 0.1);
 /// … and of the translation size setting.
 pub const DECO_SCALE: (f32, f32, f32) = (0.6, 2.0, 0.1);
 
+/// Only skip a language identified by the selected lyrics source.
+fn excluded(languages: &BTreeSet<&str>, language: Option<&str>) -> bool {
+    language.is_some_and(|tag| {
+        let base = base_language(tag);
+        languages.iter().any(|code| code.eq_ignore_ascii_case(base))
+    })
+}
+
 impl Prefs {
     pub fn load(get: &dyn Fn(&str) -> Option<String>) -> Self {
         // Stored like the extension's `preferredProviderList`: keys in order, "d_" = off;
@@ -57,12 +66,16 @@ impl Prefs {
                 order.push((provider, on));
             }
         }
+        let new_words = !order.iter().any(|(p, _)| *p == Provider::LrclibWord);
         for (di, p) in Provider::ALL.iter().enumerate() {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
             }
             let at = if *p == Provider::OriginalRetimed {
                 order.iter().position(|(q, _)| q.sync() == SyncKind::Unsynced).unwrap_or(order.len())
+            } else if *p == Provider::YoutubeSynced {
+                // After every other timed source, wherever those are.
+                order.iter().rposition(|(q, _)| q.sync() != SyncKind::Unsynced).map_or(0, |i| i + 1)
             } else {
                 Provider::ALL[..di]
                     .iter()
@@ -71,16 +84,35 @@ impl Prefs {
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
             };
+            // Whoever moved YouTube Music's plain lyrics up wants its lyrics first: the timed
+            // ones go in ahead of them.
+            let at = match order.iter().position(|s| *s == (Provider::YoutubePlain, true)) {
+                Some(plain) if *p == Provider::YoutubeSynced => at.min(plain),
+                _ => at,
+            };
             order.insert(at, (*p, !p.is_netease() && !p.is_simpmusic()));
         }
+        // New to a saved order, LRCLib's word-timed lyrics go with its line-timed ones: ahead
+        // of them when they were moved up, and off when they're off. Done last, so no other
+        // new source is placed next to them up there.
+        let at = |p| order.iter().position(|(q, _)| *q == p);
+        if new_words && let (Some(words), Some(lines)) = (at(Provider::LrclibWord), at(Provider::LrclibSynced)) {
+            let on = order[lines].1;
+            order.remove(words);
+            order.insert(if on { words.min(lines) } else { words }, (Provider::LrclibWord, on));
+        }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        let skipped = get("lyric_skip_languages").unwrap_or_default();
-        let skipped: BTreeSet<_> = skipped.split(',').collect();
+        let skipped = |key: &str| {
+            let saved = get(key).unwrap_or_default();
+            let codes: BTreeSet<_> = saved.split(',').collect();
+            source_languages().map(|(base, _)| base).filter(|base| codes.contains(base)).collect()
+        };
         Self {
             order,
             target: get("lyric_lang").filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
             fallback_target: get("lyric_fallback_lang").filter(|l| !l.is_empty()),
-            skip_translation: source_languages().map(|(base, _)| base).filter(|base| skipped.contains(base)).collect(),
+            skip_romanization: skipped("lyric_skip_romanization"),
+            skip_translation: skipped("lyric_skip_languages"),
             global_offset: num("lyric_offset"),
             word_trim: num("lyric_trim_word"),
             line_trim: num("lyric_trim_line"),
@@ -100,12 +132,12 @@ impl Prefs {
         }
     }
 
-    /// Only skip a language identified by the selected lyrics source.
     pub fn skips_translation(&self, language: Option<&str>) -> bool {
-        language.is_some_and(|tag| {
-            let base = base_language(tag);
-            self.skip_translation.iter().any(|code| code.eq_ignore_ascii_case(base))
-        })
+        excluded(&self.skip_translation, language)
+    }
+
+    pub fn skips_romanization(&self, language: Option<&str>) -> bool {
+        excluded(&self.skip_romanization, language)
     }
 
     /// Translation language for lyrics in `language`: uses `fallback_target` when the source
@@ -120,11 +152,21 @@ impl Prefs {
         &self.target
     }
 
+    /// The other of the two languages, to try when the source omitted or misreported its
+    /// language and the lyrics turn out to already be in `target_for(language)`. `None`
+    /// without a fallback language picked.
+    pub fn fallback_for(&self, language: Option<&str>) -> Option<&str> {
+        let target = self.target_for(language);
+        let fallback = self.fallback_target.as_deref().filter(|fb| !fb.is_empty())?;
+        [fallback, self.target.as_str()].into_iter().find(|l| !base_language(l).eq_ignore_ascii_case(base_language(target)))
+    }
+
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         let order: Vec<String> = self.order.iter().map(|(p, on)| if *on { p.key().to_owned() } else { format!("d_{}", p.key()) }).collect();
         storage.set_string("lyric_providers", order.join(","));
         storage.set_string("lyric_lang", self.target.clone());
         storage.set_string("lyric_fallback_lang", self.fallback_target.clone().unwrap_or_default());
+        storage.set_string("lyric_skip_romanization", self.skip_romanization.iter().copied().collect::<Vec<_>>().join(","));
         storage.set_string("lyric_skip_languages", self.skip_translation.iter().copied().collect::<Vec<_>>().join(","));
         storage.set_string("lyric_offset", format!("{:.1}", self.global_offset));
         storage.set_string("lyric_trim_word", format!("{:.1}", self.word_trim));
@@ -207,8 +249,12 @@ impl Prefs {
 
 fn base_language(tag: &str) -> &str {
     let base = tag.trim().split(['-', '_']).next().unwrap_or_default();
-    // YouTube uses the older code for Hebrew.
-    if base.eq_ignore_ascii_case("iw") { "he" } else { base }
+    match base {
+        // YouTube uses the older code for Hebrew, and Google an older one for Filipino.
+        b if b.eq_ignore_ascii_case("iw") => "he",
+        b if b.eq_ignore_ascii_case("tl") => "fil",
+        b => b,
+    }
 }
 
 /// One choice per language, with a catalog code for its localized name.
@@ -292,15 +338,33 @@ mod tests {
     }
 
     #[test]
+    fn romanization_exceptions_are_independent_of_translation() {
+        let mut p = Prefs::load(&|k| (k == "lyric_skip_languages").then(|| "hi".into()));
+        assert!(!p.skips_romanization(Some("hi")));
+        p.skip_romanization.insert("bn");
+        let mut storage = Strings::default();
+        p.save(&mut storage);
+        let back = Prefs::load(&|k| storage.0.get(k).cloned());
+        for lang in ["bn", "BN-BD", "bn_IN"] {
+            assert!(back.skips_romanization(Some(lang)));
+            assert!(!back.skips_translation(Some(lang)));
+        }
+        assert!(back.skips_translation(Some("hi")));
+        for lang in [None, Some("und"), Some("hi"), Some("bnn")] {
+            assert!(!back.skips_romanization(lang));
+        }
+    }
+
+    #[test]
     fn translation_exceptions_follow_the_source_language_and_survive_a_restart() {
         let mut p = Prefs::load(&|_| None);
         assert!(!p.skips_translation(Some("de")));
-        p.skip_translation.extend(["ro", "de", "he", "zh"]);
+        p.skip_translation.extend(["ro", "de", "he", "zh", "fil"]);
         let mut storage = Strings::default();
         p.save(&mut storage);
         let back = Prefs::load(&|k| storage.0.get(k).cloned());
         assert_eq!(back.skip_translation, p.skip_translation);
-        for lang in ["ro", "ro_MD", "DE-AT", "iw-IL", "zh-Hant-TW"] {
+        for lang in ["ro", "ro_MD", "DE-AT", "iw-IL", "zh-Hant-TW", "tl"] {
             assert!(back.skips_translation(Some(lang)), "{lang}");
         }
         for lang in [None, Some(""), Some("und"), Some("fr"), Some("rom")] {
@@ -317,10 +381,14 @@ mod tests {
 
         p.fallback_target = Some("en".into());
         assert_eq!(p.target_for(Some("tr")), "en");
+        // Tagged Turkish but found to be English already: Turkish after all.
+        assert_eq!(p.fallback_for(Some("tr")), Some("tr"));
         assert_eq!(p.target_for(Some("TR-TR")), "en");
         assert_eq!(p.target_for(Some("en")), "tr");
+        assert_eq!(p.fallback_for(Some("en")), Some("en"));
         assert_eq!(p.target_for(Some("ja")), "tr");
         assert_eq!(p.target_for(None), "tr");
+        assert_eq!(p.fallback_for(None), Some("en"));
 
         let mut storage = Strings::default();
         p.save(&mut storage);
@@ -440,7 +508,7 @@ mod tests {
         };
         let p = Prefs::load(&get);
         assert_eq!(p.order.len(), Provider::ALL.len());
-        assert_eq!(p.order[0], (Provider::LrclibSynced, true));
+        assert_eq!(p.order[..2], [(Provider::LrclibWord, true), (Provider::LrclibSynced, true)]);
         assert!(p.order.contains(&(Provider::BLyricsRich, false)));
         assert_eq!(p.pins, HashMap::from([("a".to_owned(), Provider::MusixmatchSaved), ("b".to_owned(), Provider::LrclibSynced)]));
         assert_eq!(p.song_offset("v", Provider::SimpMusicRichSynced), 1.5);
@@ -521,10 +589,35 @@ mod tests {
             let i = p.order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap();
             assert!(p.order[i].1);
             assert!(p.order[..i].iter().all(|(q, _)| q.sync() != SyncKind::Unsynced));
-            assert!(p.order[i + 1..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced));
+            // YouTube Music's times come next: for a speed edit they can be the original's.
+            assert_eq!(p.order[i + 1], (Provider::YoutubeSynced, true));
+            assert!(p.order[i + 2..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced));
         }
         let get = |k: &str| (k == "lyric_providers").then(|| "d_original-retimed".to_owned());
         assert!(Prefs::load(&get).order.contains(&(Provider::OriginalRetimed, false)));
+    }
+
+    #[test]
+    fn youtube_music_moved_up_takes_its_timed_lyrics_along() {
+        let s = set(&[Provider::BLyricsRich, Provider::YoutubeSynced, Provider::YoutubePlain]);
+        let shown = |order: &str| Prefs::load(&|k: &str| (k == "lyric_providers").then(|| order.to_owned())).choose("v", &s);
+        assert_eq!(shown("yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::YoutubeSynced));
+        // Never moved, or moved but switched off: they go in after the other synced sources.
+        assert_eq!(shown("bLyrics-richsynced,lrclib-synced,yt-lyrics"), Some(Provider::BLyricsRich));
+        assert_eq!(shown("d_yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::BLyricsRich));
+    }
+
+    #[test]
+    fn lrclib_moved_up_or_switched_off_takes_its_word_timed_lyrics_along() {
+        let s = set(&[Provider::BLyricsRich, Provider::LrclibWord, Provider::LrclibSynced, Provider::LegatoSynced]);
+        let shown = |order: &str| Prefs::load(&|k: &str| (k == "lyric_providers").then(|| order.to_owned())).choose("v", &s);
+        assert_eq!(shown("lrclib-synced,bLyrics-richsynced"), Some(Provider::LrclibWord));
+        assert_eq!(shown("bLyrics-richsynced,lrclib-synced"), Some(Provider::BLyricsRich));
+        // Ahead of what's timed by the line, wherever it was.
+        assert_eq!(shown("d_bLyrics-richsynced,netease-wordsynced,legato-synced,lrclib-synced"), Some(Provider::LrclibWord));
+        assert_eq!(shown("d_bLyrics-richsynced,d_lrclib-synced,legato-synced"), Some(Provider::LegatoSynced));
+        // Once saved, it stays where the listener has it.
+        assert_eq!(shown("lrclib-synced,lrclib-wordsynced"), Some(Provider::LrclibSynced));
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

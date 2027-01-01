@@ -19,6 +19,7 @@ backend-unexpected-reply = لم يستجب YouTube بشكل صحيح
 backend-offline = تعذّر الوصول إلى YouTube Music. الأغاني المنزَّلة ما زالت تُشغَّل، من المكتبة › التنزيلات.
 backend-offline-in-downloads = تعذّر الوصول إلى YouTube Music. الأغاني المنزَّلة ما زالت تُشغَّل.
 backend-offline-proxy = تعذّر الوصول إلى YouTube Music عبر الوكيل (الإعدادات › الشبكة › الوكيل). الأغاني المنزَّلة ما زالت تُشغَّل.
+backend-offline-dns = تعذّر الوصول إلى YouTube Music باستخدام إعداد DNS عبر HTTPS (الإعدادات › الشبكة › DNS عبر HTTPS). لا تزال الأغاني المنزّلة قابلة للتشغيل.
 backend-unreachable = تعذّر الوصول إلى YouTube Music
 backend-stream-refused = رفض YouTube كل بثّ توفّر لهذه الأغنية مؤخراً؛ أعد المحاولة لاحقاً
 backend-tool-downloading = لا يزال { $name } قيد التنزيل؛ أعد المحاولة بعد لحظات
@@ -26,6 +27,8 @@ backend-tool-failed = تعذّر تنزيل { $name }
 backend-proxy-region = YouTube Music غير متاح من الموقع الذي يتصل منه الوكيل. جرّب وكيلاً أو خادماً آخر (الإعدادات › الشبكة)
 backend-region = YouTube Music غير متاح في البلد الذي يأتي منه هذا الاتصال
 backend-bot-check = يطلب Google من هذا الاتصال إثبات أنه ليس روبوتاً، لذلك لن يجيب YouTube Music التطبيق حالياً. حاول لاحقاً أو من شبكة أخرى
+backend-connection-refused = يرفض YouTube هذا الاتصال. إذا كنت تستخدم VPN، فجرّب إيقافه.
+backend-connection-refused-signed-out = يرفض YouTube هذا الاتصال. إذا كنت تستخدم VPN، فجرّب إيقافه. قد يساعد تسجيل الدخول أيضاً.
 backend-signed-out = قام YouTube Music بتسجيل خروج هذه الجلسة؛ سجّل الدخول مجدداً
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = أعاد YouTube Music رمز HTTP { $status }

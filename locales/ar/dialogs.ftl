@@ -22,6 +22,15 @@ dialog-theme-link-install = تثبيت السمة
 dialog-theme-switch-title = تبديل السمة؟
 dialog-theme-switch-body = التبديل إلى السمة المضمَّنة { $name }؟
 dialog-theme-switch = تبديل
+dialog-theme-update-title = تحديث { $name }؟
+dialog-theme-update-body = تتوفر نسخة جديدة من هذا السمة. ستبقى إعداداتك كما هي.
+dialog-theme-update-changelog = ما الجديد: { $text }
+dialog-theme-updates-title = تحديثات السمات
+dialog-theme-update = تحديث
+dialog-theme-update-all = تحديث الكل
+dialog-theme-updates-later = ليس الآن
+dialog-theme-updating = جارٍ التحديث…
+dialog-theme-updated = تم التحديث
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = سيُرسل إلى { $name } ({ $host }) عنوان الأغاني التي تشغّلها والفنان، وكذلك الأغاني التالية في الانتظار، والأغاني التي تنزّلها إذا فعّلت التنزيل من المصادر، ويمكنه رؤية عنوان IP الخاص بك، أو عنوان وكيلك إذا كنت تستخدم وكيلاً. لا يوفّر Aeri المصادر ولا يتحقق منها. أضف فقط المصادر التي تثق بها ويحق لك استخدامها.
 dialog-name = الاسم
@@ -125,3 +134,17 @@ dialog-move-downloads-to = المجلد الجديد
 dialog-move-downloads = نقل إلى Aeri
 dialog-move-downloads-keep = إبقاء المجلد القديم
 dialog-move-downloads-moving = جارٍ نقل الموسيقى…
+dialog-pair-phone-title = إقران هاتف
+dialog-pair-phone-body = على هاتفك، افتح الإعدادات › الكمبيوتر واكتب هذا الرمز. يظل صالحاً لمدة دقيقتين.
+dialog-pair-phone-left = متبقٍ { $time }
+dialog-pair-phone-out = انتهت صلاحية هذا الرمز.
+dialog-pair-phone-new = رمز جديد
+dialog-pair-phone-address =
+    { $count ->
+        [zero] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب هذا العنوان هناك: { $address }
+        [one] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب هذا العنوان هناك: { $address }
+        [two] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذين العنوانين هناك: { $address }
+        [few] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
+        [many] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
+       *[other] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
+    }

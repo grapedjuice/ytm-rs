@@ -164,7 +164,7 @@ impl App {
 }
 
 /// A kept playlist's row: its cover, title and owner.
-fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) -> Response {
+fn playlist_row(ui: &mut Ui, id: &str, playlist: &Playlist, width: f32, selected: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
     let resp = widgets::named(resp, &playlist.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -172,7 +172,7 @@ fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) ->
     ui.painter().rect_filled(r, theme::thumb_radius().min(8.0) + 2.0, theme::glass(fill));
     widgets::focus_ring(ui, &resp, r, theme::thumb_radius().min(8.0) + 2.0);
     let art = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(40.0));
-    widgets::paint_cover(ui, art, &playlist.thumbs, theme::thumb_radius().min(6.0), 1.0);
+    widgets::paint_list_cover(ui, art, &playlist.thumbs, id, theme::thumb_radius().min(6.0), 1.0);
     let x = art.right() + 12.0;
     let w = (r.right() - x - 12.0).max(0.0);
     if playlist.author.is_empty() {
@@ -203,7 +203,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     ui.horizontal_wrapped(|ui| {
         for (id, playlist) in playlists {
             ui.push_id(id, |ui| {
-                if playlist_row(ui, playlist, width, selected.as_ref() == Some(id)).clicked() {
+                if playlist_row(ui, id, playlist, width, selected.as_ref() == Some(id)).clicked() {
                     selected = Some(id.clone());
                 }
             });
@@ -231,6 +231,12 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         ui.label(crate::tr!("nav-empty"));
     }
     let dur_w = widgets::list_dur_w(tracks.iter().copied());
+    let top = ui.cursor().top();
+    if let Some(target_id) = widgets::scroll_to_song_target(ui)
+        && let Some(k) = tracks.iter().position(|t| t.id == target_id)
+    {
+        widgets::try_scroll_to_list_index(ui, top, k);
+    }
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
         let track = tracks[i];
         let available = is_available(track);
@@ -245,7 +251,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         }
     });
     // The song playing, clicked in the list the queue plays from: it pauses or resumes.
-    let toggles = picked.is_some_and(|i| app.playing_song().is(&tracks[i].id)) && app.resume_at.is_none() && !app.click_replays();
+    let toggles = picked.is_some_and(|i| app.playing_song().is(&tracks[i].id)) && (app.resume_at.is_none() || app.phone_plays()) && !app.click_replays();
     if toggles {
         app.actions.push(Action::TogglePlay);
     } else if play_all || picked.is_some() {

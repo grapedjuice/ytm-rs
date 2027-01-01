@@ -6,6 +6,7 @@
 //! (Discord rate-limits activity updates) and reconnects every 15 s while Discord is
 //! closed.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
@@ -18,12 +19,18 @@ use serde::{Deserialize, Serialize};
 const CLIENT_ID: &str = "1521756469433991299";
 
 /// That application's name, unless the listener gives another.
-pub const APP_NAME: &str = "Youtube Music";
+pub const APP_NAME: &str = "Aeri";
 
 /// The app's icon, from its website: the example song's artwork in Settings' preview.
 pub const ICON: &str = "https://aerimusic.app/icon-192.png";
 
 const RETRY: Duration = Duration::from_secs(15);
+
+/// Discord takes this many updates per `WINDOW` and drops the rest without an error: the
+/// last of many would be lost, and an older song or time stay on the card.
+const MAX_SENDS: usize = 5;
+/// Discord's 20 s, and one more for its clock starting later than ours.
+const WINDOW: Duration = Duration::from_secs(21);
 
 /// What a line of the card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +209,8 @@ pub struct Presence {
     pub start_ms: i64,
     pub end_ms: Option<i64>,
     pub paused: bool,
+    /// A live broadcast: no song length or elapsed progress bar.
+    pub live: bool,
     /// The share link of the Listen together room we're in.
     pub jam: Option<String>,
 }
@@ -210,7 +219,7 @@ impl Presence {
     fn url(&self, page: Page) -> Option<String> {
         match page {
             Page::None => None,
-            Page::Song => Some(format!("https://music.youtube.com/watch?v={}", self.video_id)),
+            Page::Song => (!self.video_id.is_empty()).then(|| format!("https://music.youtube.com/watch?v={}", self.video_id)),
             Page::Artist => self.artist_id.as_ref().map(|id| format!("https://music.youtube.com/channel/{id}")),
             Page::Album => self.album_id.as_ref().map(|id| format!("https://music.youtube.com/browse/{id}")),
             Page::Jam => self.jam.clone(),
@@ -312,7 +321,7 @@ impl Card {
             badge,
             art,
             art_url,
-            times: (prefs.progress && !p.paused).then_some((p.start_ms, p.end_ms)),
+            times: (prefs.progress && !p.paused && !p.live).then(|| (p.start_ms, p.end_ms.filter(|&end| end > p.start_ms))),
             buttons,
         }
     }
@@ -375,13 +384,25 @@ impl Discord {
     }
 }
 
+/// How long until Discord takes another update, `sent` being when the last ones went out,
+/// oldest first and at most `MAX_SENDS` of them.
+fn wait_to_send(sent: &VecDeque<Instant>, now: Instant) -> Duration {
+    match sent.front() {
+        Some(&first) if sent.len() >= MAX_SENDS => WINDOW.saturating_sub(now.saturating_duration_since(first)),
+        _ => Duration::ZERO,
+    }
+}
+
 fn run(id: &str, rx: Receiver<Option<Card>>) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut want: Option<Card> = None;
     let mut dirty = false;
     let mut next_try = Instant::now();
+    let mut sent = VecDeque::with_capacity(MAX_SENDS);
     loop {
-        match rx.recv_timeout(RETRY) {
+        // Newer states still come in while one waits its turn: the last goes out.
+        let wait = wait_to_send(&sent, Instant::now());
+        match rx.recv_timeout(if dirty && !wait.is_zero() { wait } else { RETRY }) {
             Ok(p) => {
                 // Let a burst (skip, skip, seek) settle, then send only the last state.
                 std::thread::sleep(Duration::from_millis(400));
@@ -391,7 +412,7 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if !dirty {
+        if !dirty || !wait_to_send(&sent, Instant::now()).is_zero() {
             continue;
         }
         if client.is_none() {
@@ -411,6 +432,10 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
             }
         }
         let c = client.as_mut().expect("connected above");
+        if sent.len() == MAX_SENDS {
+            sent.pop_front();
+        }
+        sent.push_back(Instant::now());
         let res = match &want {
             Some(card) => c.set_activity(activity(card)),
             None => c.clear_activity(),
@@ -511,12 +536,24 @@ mod tests {
             start_ms: 1000,
             end_ms: Some(200_000),
             paused: false,
+            live: false,
             jam: None,
         }
     }
 
     const SONG_URL: &str = "https://music.youtube.com/watch?v=v1";
     const ARTIST_URL: &str = "https://music.youtube.com/channel/UC1";
+
+    #[test]
+    fn a_burst_goes_out_at_once_then_waits_for_discord() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut sent: VecDeque<_> = (0..4).map(at).collect();
+        assert_eq!(wait_to_send(&sent, at(4)), Duration::ZERO);
+        sent.push_back(at(4));
+        assert_eq!(wait_to_send(&sent, at(5)), WINDOW - Duration::from_secs(5));
+        assert_eq!(wait_to_send(&sent, start + WINDOW), Duration::ZERO);
+    }
 
     #[test]
     fn defaults_keep_the_old_card() {
@@ -610,7 +647,7 @@ mod tests {
     fn badge_can_be_the_picked_app_icon() {
         let prefs = Prefs { badge: BadgeShows::AppIcon, ..Prefs::default() };
         let a = serde_json::to_value(activity(&Card::new(&song(), &prefs))).unwrap();
-        assert_eq!(a["assets"]["small_image"], "https://aerimusic.app/badge/vinyl.png");
+        assert_eq!(a["assets"]["small_image"], "https://aerimusic.app/badge/vinyl.png?v=2");
         assert_eq!(a["assets"]["small_text"], APP_NAME);
         // Renamed, it's named that way.
         let c = Card::new(&song(), &Prefs { app_name: "Tunes".into(), ..prefs });
@@ -624,6 +661,7 @@ mod tests {
             let url = v.badge_url();
             assert!(std::path::Path::new(&format!("site/badge/{}.png", v.id)).exists(), "{url}");
             assert_eq!(crate::appicon::Variant::by_badge_url(&url).map(|b| b.id), Some(v.id));
+            assert!(url.contains(".png?v="), "{url}");
             assert!(url.len() <= 256);
         }
     }
@@ -672,6 +710,22 @@ mod tests {
     }
 
     #[test]
+    fn live_stream_drops_timestamps_and_ignores_clock_drift() {
+        let prefs = Prefs::default();
+        let live = |start_ms: i64| Card::new(&Presence { live: true, start_ms, end_ms: Some(start_ms + 120_000), ..song() }, &prefs);
+        let c = live(1000);
+        assert_eq!(c.times, None);
+        assert_eq!(c.lines[0].as_ref().map(|l| l.text.as_str()), Some("Believer"));
+        assert_eq!(c.lines[1].as_ref().map(|l| l.text.as_str()), Some("Imagine Dragons"));
+        assert!(c.art.is_some() && !c.buttons.is_empty());
+        assert!(serde_json::to_value(activity(&c)).unwrap()["timestamps"].is_null());
+        assert!(live(0).same(&live(60_000)));
+        // A non-positive duration on a non-live track drops only `end`.
+        let zero_end = Card::new(&Presence { start_ms: 5000, end_ms: Some(5000), ..song() }, &prefs);
+        assert_eq!(zero_end.times, Some((5000, None)));
+    }
+
+    #[test]
     fn jam_button_only_in_a_room() {
         let prefs = Prefs { buttons: [Page::Jam, Page::None], ..Prefs::default() };
         assert!(Card::new(&song(), &prefs).buttons.is_empty());
@@ -695,6 +749,15 @@ mod tests {
         assert_eq!(c.lines[1].as_ref().and_then(|l| l.url.as_deref()), Some(ARTIST_URL));
         assert_eq!(c.art_url.as_deref(), Some(SONG_URL));
         assert_eq!(c.buttons, vec![("View artist", ARTIST_URL.to_owned())]);
+    }
+
+    #[test]
+    fn a_song_without_an_id_has_no_link() {
+        let prefs = Prefs { links: [true, true], art_link: true, buttons: [Page::Song, Page::None], ..Prefs::default() };
+        let c = Card::new(&Presence { video_id: String::new(), ..song() }, &prefs);
+        assert_eq!(c.lines[0], Some(Line { text: "Believer".into(), url: None }));
+        assert_eq!(c.art_url, None);
+        assert!(c.buttons.is_empty());
     }
 
     #[test]

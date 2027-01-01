@@ -6,6 +6,7 @@ player-time-show-left = { $time }。残り時間を表示
 player-time-show-length = { $time }。曲の長さを表示
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }、露骨な表現を含む曲
+player-live = ライブ
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全画面表示
@@ -65,10 +66,22 @@ player-pitch-semitones =
        *[other] { $pitch } 半音
     }
 player-reverb-amount = リバーブ { $percent }%
+player-bass-amount = 低音 +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
+player-sound-saved = この曲用に保存済み
+player-remember-song = この曲用に記憶する
 player-playing-playlist = プレイリストから再生中
 player-playing-album = アルバムから再生中
 player-playing-artist = アーティストから再生中
 player-playing-podcast = ポッドキャストから再生中
+player-playing-library = ライブラリから再生中
+player-playing-search = 検索から再生中
+player-playing-radio = ラジオから再生中
+player-playing-from = 再生元
+player-reshuffle = シャッフルし直す
 player-shuffle-on = シャッフルをオン
 player-shuffle-off = シャッフルをオフ
 player-repeat-off = リピートをオフ

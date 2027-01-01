@@ -22,6 +22,15 @@ dialog-theme-link-install = ติดตั้งธีม
 dialog-theme-switch-title = สลับธีมหรือไม่
 dialog-theme-switch-body = สลับไปใช้ธีมที่มีมาให้ { $name } หรือไม่
 dialog-theme-switch = สลับ
+dialog-theme-update-title = อัปเดต { $name } หรือไม่?
+dialog-theme-update-body = มีธีมเวอร์ชันใหม่พร้อมใช้งาน การตั้งค่าของคุณจะยังคงเหมือนเดิม
+dialog-theme-update-changelog = มีอะไรใหม่: { $text }
+dialog-theme-updates-title = การอัปเดตธีม
+dialog-theme-update = อัปเดต
+dialog-theme-update-all = อัปเดตทั้งหมด
+dialog-theme-updates-later = ไว้ทีหลัง
+dialog-theme-updating = กำลังอัปเดต…
+dialog-theme-updated = อัปเดตแล้ว
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) จะได้รับชื่อเพลงและศิลปินของเพลงที่คุณเล่นและเพลงถัดไป รวมถึงเพลงที่คุณดาวน์โหลดหากเปิดดาวน์โหลดจากแหล่ง และอาจเห็นที่อยู่ IP ของคุณ หรือของพร็อกซีหากคุณใช้ Aeri ไม่ได้จัดหาหรือตรวจสอบแหล่ง เพิ่มเฉพาะแหล่งที่คุณไว้ใจและมีสิทธิ์ใช้
 dialog-name = ชื่อ
@@ -107,3 +116,12 @@ dialog-move-downloads-to = โฟลเดอร์ใหม่
 dialog-move-downloads = ย้ายไปที่ Aeri
 dialog-move-downloads-keep = ใช้โฟลเดอร์เก่าต่อ
 dialog-move-downloads-moving = กำลังย้ายเพลงของคุณ…
+dialog-pair-phone-title = จับคู่โทรศัพท์
+dialog-pair-phone-body = บนโทรศัพท์ของคุณ เปิด การตั้งค่า › คอมพิวเตอร์ แล้วพิมพ์รหัสนี้ รหัสนี้ใช้ได้นานสองนาที
+dialog-pair-phone-left = เหลืออีก { $time }
+dialog-pair-phone-out = รหัสนี้หมดอายุแล้ว
+dialog-pair-phone-new = รหัสใหม่
+dialog-pair-phone-address =
+    { $count ->
+       *[other] หากโทรศัพท์ของคุณไม่แสดงคอมพิวเตอร์เครื่องนี้ ให้พิมพ์ที่อยู่นี้ลงไป: { $address }
+    }

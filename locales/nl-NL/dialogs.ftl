@@ -22,6 +22,15 @@ dialog-theme-link-install = Thema installeren
 dialog-theme-switch-title = Van thema wisselen?
 dialog-theme-switch-body = Overschakelen naar het meegeleverde thema { $name }?
 dialog-theme-switch = Wisselen
+dialog-theme-update-title = { $name } bijwerken?
+dialog-theme-update-body = Er is een nieuwe versie van dit thema beschikbaar. Je instellingen blijven zoals ze zijn.
+dialog-theme-update-changelog = Nieuw: { $text }
+dialog-theme-updates-title = Thema-updates
+dialog-theme-update = Bijwerken
+dialog-theme-update-all = Alles bijwerken
+dialog-theme-updates-later = Niet nu
+dialog-theme-updating = Bijwerken…
+dialog-theme-updated = Bijgewerkt
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) krijgt de titel en artiest van de nummers die je afspeelt en van die hierna, en van de nummers die je downloadt als je Downloaden van bronnen aanzet, en kan je IP-adres zien, of dat van je proxy als je er een gebruikt. Aeri levert geen bronnen en controleert ze niet. Voeg alleen bronnen toe die je vertrouwt en die je mag gebruiken.
 dialog-name = Naam
@@ -109,3 +118,13 @@ dialog-move-downloads-to = Nieuwe map
 dialog-move-downloads = Naar Aeri verplaatsen
 dialog-move-downloads-keep = Oude map houden
 dialog-move-downloads-moving = Je muziek wordt verplaatst…
+dialog-pair-phone-title = Telefoon koppelen
+dialog-pair-phone-body = Open op je telefoon Instellingen › Computer en typ deze code. Hij werkt twee minuten.
+dialog-pair-phone-left = Nog { $time }
+dialog-pair-phone-out = Die code is verlopen.
+dialog-pair-phone-new = Nieuwe code
+dialog-pair-phone-address =
+    { $count ->
+        [one] Als je telefoon deze computer niet toont, typ daar dan dit adres: { $address }
+       *[other] Als je telefoon deze computer niet toont, typ daar dan een van deze adressen: { $address }
+    }

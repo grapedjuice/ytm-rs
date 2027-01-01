@@ -33,6 +33,11 @@ status-export-repeated-page = YouTube Music bu çalma listesinin aynı sayfasın
 status-deleted = “{ $title }” silindi
 status-playlist-loading = Bu oynatma listesi hâlâ yükleniyor. Birazdan tekrar deneyin.
 status-playlist-reload = YouTube Music bu şarkıların çalma listesinin neresinde olduğunu söylemedi. Yeniden yükleyin ve tekrar deneyin.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Bu şarkının kendi ses ayarı unutuldu
+       *[other] { $count } şarkının kendi ses ayarı unutuldu
+    }
 status-queue-changed = O zamandan beri sıra değişti, dolayısıyla bu işlem geri alınamaz
 status-video-unavailable = Bu video gösterilemiyor
 status-upload-deleted = Yüklemelerinizden silindi

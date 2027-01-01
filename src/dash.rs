@@ -185,8 +185,8 @@ fn filled(parts: &[Part], number: u64, time: u64) -> String {
 /// deeper into the stack with every tag inside another, until that ends the app, and its work
 /// on the other two grows far faster than they do. This reads comments, CDATA, processing
 /// instructions and quotes as that does, so nothing hides in one; it needn't find other
-/// mistakes, which that does.
-fn plain(xml: &str) -> Option<()> {
+/// mistakes, which that does. (What DLNA speakers say is held to it too.)
+pub fn plain(xml: &str) -> Option<()> {
     let b = xml.as_bytes();
     let past = |from: usize, end: &str| Some(from + xml.get(from..)?.find(end)? + end.len());
     // Past the end of the tag that's open at `at`, and how many attributes and namespaces are

@@ -62,6 +62,7 @@ widget-hide-from-sidebar = Nascondi dalla barra laterale
 widget-show-in-sidebar = Mostra nella barra laterale
 widget-pin-speed-dial = Fissa in Ascolta di nuovo
 widget-unpin-speed-dial = Sblocca da Ascolta di nuovo
+widget-not-interested = Non mi interessa
 widget-show-in-folder = Mostra nella cartella
 widget-delete-download = Elimina dalla cartella dei download
 palette-pages = Pagine

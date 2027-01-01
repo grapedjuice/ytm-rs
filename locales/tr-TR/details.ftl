@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube düzgün yanıt vermedi
 backend-offline = YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder, Kitaplık › İndirilenler konumundan.
 backend-offline-in-downloads = YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder.
 backend-offline-proxy = Proxy üzerinden YouTube Music'e ulaşılamıyor (Ayarlar › Ağ › Vekil). İndirilen şarkılar çalmaya devam eder.
+backend-offline-dns = HTTPS üzerinden DNS ayarınızla (Ayarlar › Ağ › HTTPS üzerinden DNS) YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder.
 backend-unreachable = YouTube Music'e ulaşılamıyor
 backend-stream-refused = YouTube son zamanlarda bu şarkı için sunduğu tüm akışları reddetti; daha sonra tekrar deneyin
 backend-tool-downloading = { $name } hâlâ indiriliyor; birazdan yeniden deneyin
@@ -26,6 +27,8 @@ backend-tool-failed = { $name } indirilemedi
 backend-proxy-region = YouTube Music, proxy’nizin bağlandığı bölgede kullanılamıyor. Başka bir proxy veya sunucu deneyin (Ayarlar › Ağ)
 backend-region = YouTube Music, bu bağlantının geldiği ülkede kullanılamıyor
 backend-bot-check = Google bu bağlantıdan bot olmadığını kanıtlamasını istiyor, bu yüzden YouTube Music şimdilik uygulamaya yanıt vermeyecek. Daha sonra veya başka bir ağdan yeniden deneyin
+backend-connection-refused = YouTube bu bağlantıyı reddediyor. VPN kullanıyorsanız kapatmayı deneyin.
+backend-connection-refused-signed-out = YouTube bu bağlantıyı reddediyor. VPN kullanıyorsanız kapatmayı deneyin. Oturum açmak da yardımcı olabilir.
 backend-signed-out = YouTube Music bu oturumu kapattı; tekrar giriş yapın
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music HTTP { $status } döndürdü

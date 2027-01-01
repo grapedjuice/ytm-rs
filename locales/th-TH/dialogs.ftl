@@ -4,6 +4,9 @@ dialog-clear-cache-title = ล้างแคช?
 dialog-cache-freed-size = สิ่งนี้ทำให้ { $size } ว่างขึ้น
 dialog-clear-history-title = ล้างประวัติการฟังหรือไม่
 dialog-clear-history-body = การเล่นทุกครั้งที่บันทึกไว้ในคอมพิวเตอร์เครื่องนี้จะถูกลบ สำหรับทุกบัญชี การกระทำนี้ย้อนกลับไม่ได้
+dialog-clear-recognized-title = ล้างเพลงที่ระบุได้หรือไม่?
+dialog-clear-recognized-body = รายชื่อเพลงที่คุณระบุได้จะถูกลบออกจากคอมพิวเตอร์เครื่องนี้ การกระทำนี้ไม่สามารถเลิกทำได้
+dialog-clear-recognized = ล้างเพลงที่ระบุได้
 dialog-cache-frees-space = ซึ่งจะทำให้มีพื้นที่ว่างมากขึ้น
 dialog-delete-playlist-title = ลบเพลย์ลิสต์ใช่ไหม
 dialog-delete-playlist = ลบเพลย์ลิสต์
@@ -125,3 +128,4 @@ dialog-pair-phone-address =
     { $count ->
        *[other] หากโทรศัพท์ของคุณไม่แสดงคอมพิวเตอร์เครื่องนี้ ให้พิมพ์ที่อยู่นี้ลงไป: { $address }
     }
+dialog-pair-phone-firewall = หากโทรศัพท์เชื่อมต่อไม่ได้ ไฟร์วอลล์ของคอมพิวเตอร์เครื่องนี้อาจกำลังบล็อกอยู่ โปรดอนุญาตพอร์ต TCP { $port } จากเครือข่ายของคุณ

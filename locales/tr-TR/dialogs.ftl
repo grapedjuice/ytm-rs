@@ -4,6 +4,9 @@ dialog-clear-cache-title = Önbellek temizlensin mi?
 dialog-cache-freed-size = Bu, { $size }'de yer açar.
 dialog-clear-history-title = Dinleme geçmişi silinsin mi?
 dialog-clear-history-body = Bu bilgisayarda kaydedilen her çalma, tüm hesaplar için silinir. Bu işlem geri alınamaz.
+dialog-clear-recognized-title = Tanınan şarkılar temizlensin mi?
+dialog-clear-recognized-body = Tanıdığınız şarkıların listesi bu bilgisayardan silinir. Bu işlem geri alınamaz.
+dialog-clear-recognized = Tanınan şarkıları temizle
 dialog-cache-frees-space = Bu, alanı boşaltır.
 dialog-delete-playlist-title = Çalma listesi silinsin mi?
 dialog-delete-playlist = Çalma listesini sil
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adresi yazın: { $address }
        *[other] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adreslerden birini yazın: { $address }
     }
+dialog-pair-phone-firewall = Telefonunuz bağlanamıyorsa bu bilgisayarın güvenlik duvarı bağlantıyı engelliyor olabilir. Ağınızdan TCP { $port } bağlantı noktasına izin verin.

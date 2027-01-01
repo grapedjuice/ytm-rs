@@ -16,6 +16,7 @@ recap-this-computer = 此电脑上的所有人
 recap-play-story = 播放故事
 recap-share-card = 分享卡片
 recap-error = 无法读取收听历史记录
+recap-history-updating = 收听历史正在更新，请稍后再试。
 recap-empty = 这段时间还没有播放过歌曲
 recap-empty-all = 还没有播放过歌曲
 recap-empty-desc = 当你在本电脑上听歌时，回顾会自动生成。时长达到或超过 30 秒的歌曲，在收听一半或满 4 分钟后计为一次播放。

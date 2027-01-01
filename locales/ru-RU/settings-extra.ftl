@@ -27,6 +27,11 @@ themes-installed = Установлено
 themes-remove = Удалить
 themes-update-available = Доступно обновление
 themes-import = Импортировать файл темы
+themes-community = Темы от сообщества
+themes-popular = Популярные
+themes-new = Новые
+themes-show-more = Показать ещё
+themes-all-installed = У вас уже установлены все эти темы.
 themes-browse = Все темы
 themes-downloads = { $count ->
     [one] 1 скачивание
@@ -35,6 +40,37 @@ themes-downloads = { $count ->
    *[other] { $count } скачивания
     }
 themes-by-and-downloads = от { $name } · { $downloads }
+themes-by-and-age = от { $name } · { $age }
+themes-age-today = сегодня
+themes-age-yesterday = вчера
+themes-age-days =
+    { $count ->
+        [one] { $count } день назад
+        [few] { $count } дня назад
+        [many] { $count } дней назад
+       *[other] { $count } дня назад
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } неделю назад
+        [few] { $count } недели назад
+        [many] { $count } недель назад
+       *[other] { $count } недели назад
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } месяц назад
+        [few] { $count } месяца назад
+        [many] { $count } месяцев назад
+       *[other] { $count } месяца назад
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } год назад
+        [few] { $count } года назад
+        [many] { $count } лет назад
+       *[other] { $count } года назад
+    }
 themes-link-install = Установить эту тему
 themes-applied = Тема { $name } применена
 themes-installed-toast = Установлено: { $name }

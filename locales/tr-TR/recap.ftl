@@ -16,6 +16,7 @@ recap-this-computer = Bu bilgisayardaki herkes
 recap-play-story = Hikâyeyi oynat
 recap-share-card = Paylaşım kartı
 recap-error = Dinleme geçmişi okunamadı
+recap-history-updating = Dinleme geçmişi güncelleniyor. Birazdan tekrar deneyin.
 recap-empty = Bu dönemde henüz bir şey çalınmadı
 recap-empty-all = Henüz bir şey çalınmadı
 recap-empty-desc = Bu bilgisayarda müzik dinledikçe Özetiniz dolar. 30 saniye veya daha uzun bir şarkı, yarısını ya da 4 dakikasını dinlediğinizde bir çalma sayılır.

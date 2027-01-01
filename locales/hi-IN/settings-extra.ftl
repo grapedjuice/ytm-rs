@@ -27,12 +27,40 @@ themes-installed = इंस्टॉल की गईं
 themes-remove = हटाएँ
 themes-update-available = अपडेट उपलब्ध है
 themes-import = थीम फ़ाइल आयात करें
+themes-community = समुदाय की थीम
+themes-popular = लोकप्रिय
+themes-new = नई
+themes-show-more = और दिखाएँ
+themes-all-installed = ये सभी आपके पास पहले से हैं।
 themes-browse = सभी थीमें देखें
 themes-downloads = { $count ->
     [one] { $count } डाउनलोड
    *[other] { $count } डाउनलोड
     }
 themes-by-and-downloads = { $name } द्वारा · { $downloads }
+themes-by-and-age = { $name } द्वारा · { $age }
+themes-age-today = आज
+themes-age-yesterday = कल
+themes-age-days =
+    { $count ->
+        [one] { $count } दिन पहले
+       *[other] { $count } दिन पहले
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } सप्ताह पहले
+       *[other] { $count } सप्ताह पहले
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } महीना पहले
+       *[other] { $count } महीने पहले
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } साल पहले
+       *[other] { $count } साल पहले
+    }
 themes-link-install = यह थीम इंस्टॉल करें
 themes-applied = थीम { $name } लागू की गई
 themes-installed-toast = { $name } इंस्टॉल की गई

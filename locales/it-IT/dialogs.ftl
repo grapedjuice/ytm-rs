@@ -4,6 +4,9 @@ dialog-clear-cache-title = Svuotare la cache?
 dialog-cache-freed-size = Verranno liberati { $size }.
 dialog-clear-history-title = Cancellare la cronologia di ascolto?
 dialog-clear-history-body = Tutte le riproduzioni annotate su questo computer vengono eliminate, per ogni account. L’operazione non si può annullare.
+dialog-clear-recognized-title = Cancellare i brani riconosciuti?
+dialog-clear-recognized-body = L’elenco dei brani che hai riconosciuto viene eliminato da questo computer. Questa azione non può essere annullata.
+dialog-clear-recognized = Cancella brani riconosciuti
 dialog-cache-frees-space = Questo libererà spazio.
 dialog-delete-playlist-title = Eliminare la playlist?
 dialog-delete-playlist = Elimina playlist
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] Se il telefono non elenca questo computer, digita lì questo indirizzo: { $address }
        *[other] Se il telefono non elenca questo computer, digita lì uno di questi indirizzi: { $address }
     }
+dialog-pair-phone-firewall = Se il telefono non riesce a connettersi, il firewall di questo computer potrebbe bloccarlo. Consenti la porta TCP { $port } dalla tua rete.

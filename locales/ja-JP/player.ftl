@@ -104,6 +104,12 @@ player-sleep-minutes = { $minutes } 分
 player-sleep-song-end = 曲の終了時
 player-search-lyrics = 歌詞を検索…
 player-reset-lyrics = 歌詞の自動取得に戻す
+np-look-theme = カバー
+np-look-record = レコード
+np-look-poster = ポスター
+np-look-words = 歌詞のみ
+np-look-previous = 前の表示スタイル
+np-look-next = 次の表示スタイル
 
 # Sing: turns the singer down so you can sing along
 sing = Sing

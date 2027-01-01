@@ -100,6 +100,12 @@ player-sleep-minutes = { $minutes }분
 player-sleep-song-end = 곡 끝
 player-search-lyrics = 가사 검색…
 player-reset-lyrics = 자동 가사로 되돌리기
+np-look-theme = 커버
+np-look-record = 레코드
+np-look-poster = 포스터
+np-look-words = 가사만
+np-look-previous = 이전 스타일
+np-look-next = 다음 스타일
 # Sing: turns the singer down so you can sing along
 sing = 따라 부르기
 sing-tip = 따라 부르기: 가수 목소리를 낮춥니다

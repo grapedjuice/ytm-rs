@@ -4,6 +4,9 @@ dialog-clear-cache-title = Очистити кеш?
 dialog-cache-freed-size = Буде звільнено { $size }.
 dialog-clear-history-title = Очистити історію прослуховування?
 dialog-clear-history-body = Усі прослуховування, записані на цьому комп’ютері, буде видалено для всіх облікових записів. Цю дію не можна скасувати.
+dialog-clear-recognized-title = Очистити розпізнані пісні?
+dialog-clear-recognized-body = Список розпізнаних вами пісень буде видалено з цього комп’ютера. Цю дію неможливо скасувати.
+dialog-clear-recognized = Очистити розпізнані пісні
 dialog-cache-frees-space = Це звільнить місце.
 dialog-delete-playlist-title = Видалити список відтворення?
 dialog-delete-playlist = Видалити список відтворення
@@ -139,3 +142,4 @@ dialog-pair-phone-address =
         [many] Якщо телефон не показує цей комп’ютер у списку, введіть там одну з цих адрес: { $address }
        *[other] Якщо телефон не показує цей комп’ютер у списку, введіть там одну з цих адрес: { $address }
     }
+dialog-pair-phone-firewall = Якщо телефон не підключається, можливо, підключення блокує брандмауер цього комп’ютера. Дозвольте TCP-порт { $port } у вашій мережі.

@@ -16,6 +16,7 @@ recap-this-computer = Tutti su questo PC
 recap-play-story = Avvia la storia
 recap-share-card = Condividi scheda
 recap-error = Impossibile leggere la cronologia di ascolto
+recap-history-updating = La cronologia di ascolto è in aggiornamento. Riprova tra un momento.
 recap-empty = Ancora nulla di riprodotto in questo periodo
 recap-empty-all = Ancora nulla di riprodotto
 recap-empty-desc = Il tuo Recap si popola man mano che ascolti su questo computer. Un brano di almeno 30 secondi conta come riproduzione dopo averne ascoltato metà, o 4 minuti.

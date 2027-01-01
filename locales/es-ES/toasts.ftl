@@ -26,6 +26,8 @@ cast-refused = no inicia la reproducción (si está en un par estéreo o grupo, 
 cast-unreachable = no pudo conectar con este equipo (puede que un cortafuegos lo esté bloqueando)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Se perdió el altavoz Chromecast
+dlna-refused = no quiere reproducir desde este equipo (si pregunta en su pantalla, permítelo allí)
+dlna-lost = El altavoz DLNA dejó de reproducir
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

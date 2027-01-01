@@ -598,6 +598,33 @@ impl Window {
         }
     }
 
+    // ytm-rs: clip pointer input to a sub-rectangle on Wayland for the mini player pill.
+    #[inline]
+    pub fn set_input_region(&self, rect: Option<(i32, i32, i32, i32)>) -> Result<(), ExternalError> {
+        let surface = self.window.wl_surface();
+        match rect {
+            None => {
+                surface.set_input_region(None);
+                surface.commit();
+                Ok(())
+            }
+            Some((left, top, right, bottom)) => {
+                let scale = self.window_state.lock().unwrap().scale_factor().max(0.1);
+                let x = (left as f64 / scale).floor() as i32;
+                let y = (top as f64 / scale).floor() as i32;
+                let w = ((right as f64 / scale).ceil() as i32 - x).max(0);
+                let h = ((bottom as f64 / scale).ceil() as i32 - y).max(0);
+                let region = Region::new(&*self.compositor).map_err(|_| {
+                    ExternalError::Os(os_error!(OsError::Misc("failed to set input region.")))
+                })?;
+                region.add(x, y, w, h);
+                surface.set_input_region(Some(region.wl_region()));
+                surface.commit();
+                Ok(())
+            }
+        }
+    }
+
     #[inline]
     pub fn set_ime_cursor_area(&self, position: Position, size: Size) {
         let window_state = self.window_state.lock().unwrap();

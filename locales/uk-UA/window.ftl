@@ -64,6 +64,7 @@ widget-hide-from-sidebar = Приховати з бічної панелі
 widget-show-in-sidebar = Показати на бічній панелі
 widget-pin-speed-dial = Закріпити в «Послухати знову»
 widget-unpin-speed-dial = Відкріпити з «Послухати знову»
+widget-not-interested = Не цікавить
 widget-show-in-folder = Показати в папці
 widget-delete-download = Видалити з папки завантажень
 palette-pages = Сторінки

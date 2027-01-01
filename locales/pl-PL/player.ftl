@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Pokaż pozostały czas
 player-time-show-length = { $time }. Pokaż długość utworu
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Treści dla dorosłych
+player-live = NA ŻYWO
 
 # From the interface-wide catalog (#228).
 player-full-screen = Pełny ekran
@@ -66,12 +67,22 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } półtonu
 }
 player-reverb-amount = Pogłos { $percent }%
+player-bass-amount = Bas +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
 player-sound-saved = Zapisano dla tego utworu
 player-remember-song = Zapamiętaj dla tego utworu
 player-playing-playlist = Odtwarzanie z playlisty
 player-playing-album = Odtwarzanie z albumu
 player-playing-artist = Odtwarzanie ze strony wykonawcy
 player-playing-podcast = Odtwarzanie z podcastu
+player-playing-library = Odtwarzanie z biblioteki
+player-playing-search = Odtwarzanie z wyszukiwania
+player-playing-radio = Odtwarzanie z radia
+player-playing-from = Odtwarzanie z
+player-reshuffle = Przetasuj ponownie
 player-shuffle-on = Włącz losowość
 player-shuffle-off = Wyłącz losowość
 player-repeat-off = Wyłącz powtarzanie

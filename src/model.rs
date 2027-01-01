@@ -268,6 +268,9 @@ pub struct Card {
     /// song doesn't have it (an album without a name would show blank wherever it went).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
+    /// An album's own E badge; a song card keeps its badge on the track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub album_explicit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

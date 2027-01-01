@@ -27,7 +27,6 @@ themes-installed = Установлено
 themes-remove = Видалити
 themes-update-available = Доступне оновлення
 themes-import = Імпортувати файл теми
-themes-top = Найкращі теми спільноти
 themes-browse = Усі теми
 themes-downloads = { $count ->
     [one] 1 завантаження

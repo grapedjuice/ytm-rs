@@ -6,6 +6,7 @@ player-time-show-left = { $time }. عرض الوقت المتبقي
 player-time-show-length = { $time }. عرض مدة الأغنية
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }، محتوى صريح
+player-live = مباشر
 
 # From the interface-wide catalog (#228).
 player-full-screen = ملء الشاشة
@@ -68,12 +69,22 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } نصف درجة
 }
 player-reverb-amount = الصدى { $percent }%
+player-bass-amount = الجهير +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = مُسرَّع
 player-sound-saved = محفوظ لهذه الأغنية
 player-remember-song = تذكّر لهذه الأغنية
 player-playing-playlist = التشغيل من قائمة التشغيل
 player-playing-album = التشغيل من الألبوم
 player-playing-artist = التشغيل من الفنّان
 player-playing-podcast = التشغيل من البودكاست
+player-playing-library = التشغيل من المكتبة
+player-playing-search = التشغيل من البحث
+player-playing-radio = التشغيل من الراديو
+player-playing-from = التشغيل من
+player-reshuffle = إعادة الخلط
 player-shuffle-on = التشغيل العشوائي مفعّل
 player-shuffle-off = التشغيل العشوائي متوقف
 player-repeat-off = التكرار متوقف

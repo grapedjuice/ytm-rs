@@ -118,3 +118,13 @@ dialog-move-downloads-to = Yeni klasör
 dialog-move-downloads = Aeri klasörüne taşı
 dialog-move-downloads-keep = Eski klasörü koru
 dialog-move-downloads-moving = Müzikleriniz taşınıyor…
+dialog-pair-phone-title = Telefon eşleştir
+dialog-pair-phone-body = Telefonunuzda Ayarlar › Bilgisayar bölümünü açın ve bu kodu yazın. Kod iki dakika boyunca geçerlidir.
+dialog-pair-phone-left = { $time } kaldı
+dialog-pair-phone-out = Bu kodun süresi doldu.
+dialog-pair-phone-new = Yeni kod
+dialog-pair-phone-address =
+    { $count ->
+        [one] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adresi yazın: { $address }
+       *[other] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adreslerden birini yazın: { $address }
+    }

@@ -117,3 +117,13 @@ dialog-move-downloads-to = नया फ़ोल्डर
 dialog-move-downloads = Aeri में ले जाएँ
 dialog-move-downloads-keep = पुराना फ़ोल्डर रखें
 dialog-move-downloads-moving = आपका संगीत ले जाया जा रहा है…
+dialog-pair-phone-title = फ़ोन पेयर करें
+dialog-pair-phone-body = अपने फ़ोन पर सेटिंग › कंप्यूटर खोलें और यह कोड टाइप करें। यह दो मिनट तक काम करता है।
+dialog-pair-phone-left = { $time } शेष
+dialog-pair-phone-out = इस कोड की समय-सीमा समाप्त हो गई है।
+dialog-pair-phone-new = नया कोड
+dialog-pair-phone-address =
+    { $count ->
+        [one] यदि आपके फ़ोन पर यह कंप्यूटर नहीं दिखता है, तो वहाँ यह पता टाइप करें: { $address }
+       *[other] यदि आपके फ़ोन पर यह कंप्यूटर नहीं दिखता है, तो वहाँ इनमें से कोई एक पता टाइप करें: { $address }
+    }

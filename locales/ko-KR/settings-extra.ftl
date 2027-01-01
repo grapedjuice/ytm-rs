@@ -27,7 +27,6 @@ themes-installed = 설치됨
 themes-remove = 제거
 themes-update-available = 업데이트 가능
 themes-import = 테마 파일 가져오기
-themes-top = 커뮤니티 인기 테마
 themes-browse = 모든 테마 둘러보기
 themes-downloads =
     { $count ->

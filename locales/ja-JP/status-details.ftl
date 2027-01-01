@@ -31,6 +31,7 @@ status-library-saved = ライブラリに保存しました
 status-library-removed = ライブラリから削除しました
 status-speed-dial-pinned = 「もう一度聴く」にピン留めしました
 status-speed-dial-unpinned = 「もう一度聴く」のピン留めを解除しました
+status-not-interested = ホームから削除しました
 status-artist-hidden = { $name } を非表示にしました。設定 › コンテンツとレーティングから元に戻せます。
 status-hidden-from-sidebar = サイドバーから非表示にしました。再表示するには「ライブラリ › プレイリスト」の該当プレイリストのメニューを使用してください。
 status-unsubscribed = 登録を解除しました

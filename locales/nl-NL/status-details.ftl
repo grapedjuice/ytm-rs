@@ -31,6 +31,7 @@ status-library-saved = Opgeslagen in bibliotheek
 status-library-removed = Uit bibliotheek verwijderd
 status-speed-dial-pinned = Vastgemaakt aan Opnieuw luisteren
 status-speed-dial-unpinned = Losgemaakt van Opnieuw luisteren
+status-not-interested = Verwijderd uit Home
 status-artist-hidden = { $name } is verborgen. Zet weer terug in Instellingen › Inhoud en classificaties.
 status-hidden-from-sidebar = Verborgen in de zijbalk. Toon hem opnieuw via het menu in Bibliotheek › Afspeellijsten.
 status-unsubscribed = Abonnement opgezegd

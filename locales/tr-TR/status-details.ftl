@@ -31,6 +31,7 @@ status-library-saved = Kitaplığa kaydedildi
 status-library-removed = Kitaplıktan kaldırıldı
 status-speed-dial-pinned = Tekrar dinle'ye sabitlendi
 status-speed-dial-unpinned = Tekrar dinle sabitlemesi kaldırıldı
+status-not-interested = Ana sayfadan kaldırıldı
 status-artist-hidden = { $name } gizlendi. Ayarlar › İçerik ve derecelendirmeler bölümünden geri getirebilirsiniz.
 status-hidden-from-sidebar = Kenar çubuğundan gizlendi. Kitaplık › Çalma listeleri içindeki menüsünden yeniden gösterin.
 status-unsubscribed = Abonelikten çıkıldı

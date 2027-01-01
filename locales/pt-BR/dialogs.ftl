@@ -4,6 +4,9 @@ dialog-clear-cache-title = Limpar cache?
 dialog-cache-freed-size = Isso libera { $size }.
 dialog-clear-history-title = Limpar histórico de reprodução?
 dialog-clear-history-body = Todas as reproduções anotadas neste computador serão excluídas, de todas as contas. Isso não pode ser desfeito.
+dialog-clear-recognized-title = Limpar músicas reconhecidas?
+dialog-clear-recognized-body = A lista de músicas que você reconheceu será excluída deste computador. Isso não pode ser desfeito.
+dialog-clear-recognized = Limpar músicas reconhecidas
 dialog-cache-frees-space = Isso libera espaço.
 dialog-delete-playlist-title = Excluir playlist?
 dialog-delete-playlist = Excluir playlist
@@ -117,3 +120,13 @@ dialog-move-downloads-to = Pasta nova
 dialog-move-downloads = Mover para Aeri
 dialog-move-downloads-keep = Manter a pasta antiga
 dialog-move-downloads-moving = Movendo suas músicas…
+dialog-pair-phone-title = Parear um celular
+dialog-pair-phone-body = No celular, abra Configurações › Computador e digite este código. Ele vale por dois minutos.
+dialog-pair-phone-left = Restam { $time }
+dialog-pair-phone-out = Este código expirou.
+dialog-pair-phone-new = Novo código
+dialog-pair-phone-address =
+    { $count ->
+        [one] Se o celular não listar este computador, digite este endereço lá: { $address }
+       *[other] Se o celular não listar este computador, digite um destes endereços lá: { $address }
+    }

@@ -27,7 +27,6 @@ themes-installed = インストール済み
 themes-remove = 削除
 themes-update-available = 更新あり
 themes-import = テーマファイルをインポート
-themes-top = コミュニティの人気テーマ
 themes-browse = すべてのテーマを見る
 themes-downloads =
     { $count ->

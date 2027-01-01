@@ -59,10 +59,29 @@ fn command(target: &OsStr, original: Option<&Original>) -> Command {
     cmd
 }
 
+/// Whether nothing outside the app may be opened: in tests, which click through whole menus
+/// and would open real folders, programs and file dialogs on the PC they run on. Asked by
+/// everything that opens one.
+pub fn blocked() -> bool {
+    cfg!(test)
+}
+
+/// For tests: a junction at `link` to the folder `to`, made without a console window showing.
+#[cfg(all(test, windows))]
+pub fn junction(link: &std::path::Path, to: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let made = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(to).creation_flags(CREATE_NO_WINDOW).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
 /// Open a link or a path with the desktop's opener.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn url(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     use std::process::Stdio;
+    if blocked() {
+        return Ok(());
+    }
     let original = Original::from_env(|k| std::env::var_os(k));
     let mut child = command(target.as_ref(), original.as_ref()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     // So it doesn't stay a zombie.

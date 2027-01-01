@@ -73,10 +73,27 @@ settings-pick-up-queue = अन्य डिवाइस से कतार ल
 settings-pick-up-queue-desc = जब यहाँ कुछ न चल रहा हो, तो आपके फ़ोन या कहीं और पर पिछली बार चलाई गई कतार को रोकी हुई अवस्था में लाएँ। Premium आवश्यक है।
 settings-resume-on-open = ऐप खुलने पर प्लेबैक फिर से शुरू करें
 settings-resume-on-open-desc = पिछला गाना वहीं से चलाएँ जहाँ आपने छोड़ा था, तब भी जब ऐप साइन-इन पर ट्रे में शुरू होता है।
+settings-shuffle-mode = शफ़ल मोड
+settings-shuffle-mode-desc = संतुलित मोड कतार में कलाकारों और एल्बमों को समान रूप से फैलाता है। पूर्णतः यादृच्छिक मोड बिना किसी कलाकार अंतराल के साधारण रैंडम शफ़ल का उपयोग करता है।
+settings-shuffle-mode-balanced = संतुलित
+settings-shuffle-mode-random = पूर्णतः यादृच्छिक
 settings-shuffle-unplayed-albums = केवल न चले एल्बम ट्रैक शफ़ल करें
 settings-shuffle-unplayed-albums-desc = जब आप एल्बम के दौरान शफ़ल चालू करते हैं, तो आगे केवल वे ट्रैक शफ़ल होते हैं जो इस कतार में अभी चलना शुरू नहीं हुए।
 settings-smart-shuffle = स्मार्ट शफ़ल
-settings-smart-shuffle-desc = शफ़ल के दौरान, चल रहे गाने जैसे गाने बीच में आते हैं, हर तीन के बाद एक। शफ़ल बंद करने पर वे हट जाते हैं।
+settings-smart-shuffle-desc = स्मार्ट शफल पर स्विच करने की अनुमति दें, जो एक तय अंतराल पर चल रहे गाने जैसे गाने मिलाता है। इसे बंद करने पर सुझाए गए गाने हट जाते हैं और शफल नियंत्रण 2-अवस्था में रहता है।
+settings-shuffle-off = शफ़ल बंद
+settings-shuffle-tip-off = शफ़ल बंद (शफ़ल करने के लिए क्लिक करें)
+settings-shuffle-tip-off-menu = शफ़ल करने के लिए क्लिक करें · विकल्पों के लिए राइट-क्लिक करें
+settings-shuffle-tip-on = शफ़ल चालू (बंद करने के लिए क्लिक करें)
+settings-shuffle-tip-on-smart = शफ़ल चालू (स्मार्ट शफ़ल के लिए क्लिक करें)
+settings-shuffle-tip-smart = स्मार्ट शफ़ल चालू (बंद करने के लिए क्लिक करें)
+settings-smart-shuffle-interval = स्मार्ट शफल अंतराल
+settings-smart-shuffle-interval-desc = सुझाया गया ट्रैक मिलाने से पहले कतार के कितने गाने चलेंगे (डिफ़ॉल्ट: 3)।
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } गाना
+       *[other] { $count } गाने
+    }
 settings-gapless-playback = बिना रुकावट प्लेबैक
 settings-gapless-playback-desc = एक के बाद एक गाने बिना रुके चलाता है, उन एल्बम और लाइव सेट के लिए जो एक-दूसरे से जुड़े हों।
 settings-crossfade-songs = क्रॉसफ़ेड गाने
@@ -94,7 +111,13 @@ settings-skip-silence-desc = जब कोई गाना अपने दू�
 settings-keep-screen-on = संगीत चलते समय स्क्रीन चालू रखें
 settings-keep-screen-on-desc = गाना चलते समय, ऐप सिस्टम से स्क्रीन चालू रखने को कहता है, जैसे संगीत वीडियो के लिए। किसी भी स्थिति में, संगीत कंप्यूटर को स्लीप होने से रोकता है।
 settings-double-click-play = गाने चलाने के लिए डबल-क्लिक
-settings-double-click-play-desc = सूची में गाने पर एक क्लिक उसे चलाए बिना चुनता है; चलाने के लिए डबल-क्लिक करें।
+settings-double-click-play-desc = एक क्लिक चयन मोड में गए बिना गाने की पंक्ति को हाइलाइट करता है; चलाने के लिए डबल-क्लिक करें (या कवर के प्ले आइकन पर क्लिक करें)। Ctrl-क्लिक, Shift-क्लिक या चुनें अब भी पंक्तियाँ चुनते हैं।
+settings-queue-up-next = कतार में जोड़ें अगला बजाता है
+settings-queue-up-next-desc = कतार में जोड़े गए ट्रैक को शेष प्लेलिस्ट और ऑटोप्ले गानों से पहले, आपके जोड़ने के क्रम में रखता है।
+settings-keep-queued-on-play = कुछ और चलाते समय कतार के गाने बनाए रखें
+settings-keep-queued-on-play-desc = आगे चलाएँ या कतार में जोड़ें से जोड़े गए ट्रैक को साफ़ करने के बजाय नई प्लेलिस्ट, एल्बम या गाने से पहले बनाए रखें।
+settings-hide-disconnected-outputs = अनुपलब्ध ऑडियो आउटपुट छिपाएँ
+settings-hide-disconnected-outputs-desc = डिस्कनेक्ट किए गए HDMI और DisplayPort ऑडियो आउटपुट छिपाएँ जिनमें कोई मॉनिटर प्लग नहीं है।
 settings-hide-explicit-songs = स्पष्ट गाने छुपाएं
 settings-hide-explicit-songs-desc = ई के रूप में चिह्नित गानों को सूची से बाहर छोड़ें, खोजें, कतार में रखें और ऑटोप्ले करें। जो पहले से ही खेल रहे हैं वे समाप्त हो गए हैं।
 settings-hidden-artists = छिपाए गए कलाकार
@@ -203,7 +226,7 @@ settings-0-db = 0 डीबी
 ## Speed and effects
 
 settings-playback-speed = गति और प्रभाव
-settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में या रिवर्ब के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। Aeri हर बार शुरू होने पर सामान्य हो जाता है, सिवाय उन गानों के जिन्हें आपने याद रखने को कहा है।
+settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में, रिवर्ब या अधिक बास के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। Aeri हर बार शुरू होने पर सामान्य हो जाता है, सिवाय उन गानों के जिन्हें आपने याद रखने को कहा है।
 settings-speed = गति
 settings-podcast-speed = पॉडकास्ट गति
 settings-podcast-speed-desc = पॉडकास्ट एपिसोड इसके बजाय इस गति पर चलते हैं, और Aeri दोबारा शुरू होने पर भी यह बनी रहती है। एपिसोड चलते समय प्लेयर बार की गति इसे बदलती है।
@@ -217,7 +240,9 @@ settings-reverb-room-size = कमरे का आकार
 settings-reverb-room = कमरा
 settings-reverb-hall = हॉल
 settings-reverb-big-hall = बड़ा हॉल
+settings-bass-desc = इक्वलाइज़र के ऊपर निचली ध्वनियों को बढ़ाता है। इसे केवल आप सुनते हैं: डाउनलोड पर यह लागू नहीं होता।
 settings-playback-speed-jam-note = जब आप जाम में हों तो वापस सामान्य हो जाएं, ताकि हर कोई एक ही गाना सुन सके।
+settings-playback-speed-phone-note = आपका फ़ोन अपनी गति से और इन प्रभावों के बिना बजा रहा है। जब संगीत इस कंप्यूटर पर बजेगा तो ये वापस आ जाएँगे।
 settings-remembered-songs = याद रखे गए गाने
 settings-remembered-eq = तुल्यकारक: { $preset }
 settings-remembered-forget = भुलाएँ
@@ -275,6 +300,8 @@ settings-skip-non-music-parts-desc = SponsorBlock समुदाय द्व�
 
 settings-romanization = लैटिन लिपि में लिखावट
 settings-romanization-desc = जापानी, कोरियाई, चीनी, सिरिलिक और लैटिन अक्षरों में अन्य लिपियाँ। स्रोत के पास होने पर गीत के बोल के साथ समयबद्ध करें।
+settings-skip-romanization = इन भाषाओं का रोमनीकरण न करें
+settings-skip-romanization-desc = जब गाने के बोल का स्रोत इनमें से किसी भाषा की पहचान करे तो मूल लिपि बनाए रखें। अनुवाद फिर भी काम करता है।
 settings-roman-only = केवल लैटिन लिपि में बोल
 settings-roman-only-desc = हर पंक्ति की जगह लैटिन लिखावट दिखाएँ। जहाँ लैटिन लिखावट न हो, मूल रखें।
 settings-translation = अनुवाद
@@ -345,12 +372,16 @@ settings-accent-coloured-controls = उच्चारण-रंगीन नि
 settings-accent-coloured-controls-desc = प्रगति रेखा की तरह उच्चारण रंग में प्ले बटन और वॉल्यूम स्लाइडर।
 settings-always-show-seek-knob = हमेशा सीक नॉब दिखाएं
 settings-always-show-seek-knob-desc = प्रगति रेखा पर घुंडी ऊपर रहती है, न केवल जब आप उस पर इशारा करते हैं, बल्कि उन विषयों में भी जिनमें एक होता है।
+settings-waveform-seek-bar = वेवफ़ॉर्म सीक बार
+settings-waveform-seek-bar-desc = अभी चल रहा है में प्रोग्रेस लाइन के ऊपर, और अन्यत्र लाइन पर पॉइंट करने पर, पूरे गाने में ध्वनि की तीव्रता देखें। गाना डाउनलोड होने के बाद यह दिखाई देता है।
 settings-quality-badge = गाने के नाम के पास गुणवत्ता
 settings-quality-badge-desc = अभी खेल रहा हूँ के हेडर के बजाय गाने के शीर्षक के पास ऑडियो गुणवत्ता बैज दिखाएँ।
 settings-centered-search-bar = केंद्रित खोज बार
 settings-centered-search-bar-desc = खोज बॉक्स को नेविगेशन बटनों के बगल के बजाय शीर्ष बार के बीच में रखें।
 settings-artist-column = गानों की सूची में कलाकार कॉलम
 settings-artist-column-desc = चौड़ी गाना सूचियों में कलाकार को शीर्षक के नीचे के बजाय अपने कॉलम में दिखाएँ।
+settings-playlist-track-numbers = प्लेलिस्ट में ट्रैक संख्याएँ
+settings-playlist-track-numbers-desc = प्लेलिस्ट में हर गाने के कवर के बाईं ओर उसकी क्रम संख्या दिखाएँ।
 settings-hide-covers = कवर आर्ट छिपाएँ
 settings-hide-covers-desc = हर कवर को तटस्थ टाइल के रूप में छोड़ें और कुछ भी लोड न करें, ताकि बैकड्रॉप और एक्सेंट रंग गाने के बजाय थीम से आएँ।
 settings-animated-background = एनिमेटेड पृष्ठभूमि
@@ -365,8 +396,14 @@ settings-brighter = अधिक चमकीला
 settings-darker = अधिक गहरा
 settings-animation-speed = एनीमेशन गति
 settings-animation-speed-desc = पेज, मेनू और पैनल कितनी तेज़ी से चलते और दिखते हैं। बोल गाने के साथ समय पर रहते हैं। 100% थीम की अपनी गति है।
+settings-high-refresh = उच्च रिफ़्रेश दर
+settings-high-refresh-desc = प्लेबैक और एनिमेशन आपकी स्क्रीन की रिफ़्रेश दर जितनी तेज़ी से चलते हैं, जैसे 120 fps। विंडो दिखने पर अधिक बिजली की खपत होती है।
 settings-smooth-scrolling = स्मूथ स्क्रॉलिंग
 settings-smooth-scrolling-desc = माउस व्हील के स्टेप सहजता से स्क्रॉल होते हैं। बंद करने पर प्रत्येक स्टेप तुरंत स्क्रॉल होता है। टचपैड दोनों स्थितियों में एक जैसा स्क्रॉल करता है।
+settings-always-show-scrollbars = हमेशा स्क्रॉलबार दिखाएँ
+settings-always-show-scrollbars-desc = उन थीम में भी स्क्रॉलबार दिखाएँ जो इन्हें छिपाती हैं।
+settings-compact-collection-actions = कॉम्पैक्ट प्लेलिस्ट हेडर क्रियाएँ
+settings-compact-collection-actions-desc = लाइब्रेरी और डाउनलोड के लिए आइकन बटन उपयोग करें, चुनें और रेडियो को ओवरफ़्लो मेनू में ले जाएँ, और खोज बॉक्स व क्रमबद्ध करें को गानों के ऊपर अलग पंक्ति में रखें।
 settings-rubber-band-scrolling = रबर बैंड स्क्रॉलिंग
 settings-rubber-band-scrolling-desc = पेज अपने ऊपर या नीचे से आगे खिंचता है और वापस उछलता है। बंद होने पर वह सिरों पर रुक जाता है।
 settings-flat-background = सपाट पृष्ठभूमि
@@ -374,6 +411,10 @@ settings-flat-background-desc = पृष्ठों और अभी चल �
 settings-flat-background-colour = पृष्ठभूमि का रंग
 settings-frosted-glass = फ्रॉस्टेड ग्लास
 settings-frosted-glass-desc = मेनू और फ़्लोटिंग बार इसका उपयोग करने वाले विषयों में, उनके पीछे क्या है, इसे धुंधला कर देते हैं। बंद, वे थोड़े अधिक ठोस हैं।
+settings-up-next-beside-lyrics = गाने के बोल के बगल में अगला
+settings-up-next-beside-lyrics-desc = अभी चल रहा है में, गाने के बोल और कतार बटन (तथा L और Q) एक साथ चालू रह सकते हैं, और कतार बोल के बगल के कॉलम में दिखती है। इसके लिए चौड़ी विंडो और ऐसी थीम चाहिए जो बोल के बगल में कवर दिखाती हो।
+settings-lyrics-hide-bar = बोल दिखते समय प्लेयर बार छिपाएँ
+settings-lyrics-hide-bar-desc = अभी खेल रहा हूँ में बोल दिखते समय बार हट जाती है। उसे वापस लाने के लिए विंडो के नीचे पॉइंटर ले जाएँ।
 settings-classic-title-bar = क्लासिक शीर्षक पट्टी
 settings-classic-title-bar-desc = ऊपर दाएँ चौकोर विंडो बटन, खाँच में नहीं। अभी खेल रहा हूँ के बटन और खाता बटन उनके बगल में रहते हैं।
 settings-pulse-with-the-music = संगीत के साथ धड़कन
@@ -406,7 +447,6 @@ settings-auto-mini-player-desc = जब आप किसी और ऐप पर
 settings-pill-mini-player = पिल मिनी प्लेयर
 settings-mini-autohide = नियंत्रण अपने आप छिपाएँ
 settings-mini-swipe = कोने तक स्वाइप करें
-settings-mini-swipe-desc = मिनी प्लेयर पर दो उँगलियों का टचपैड स्वाइप वॉल्यूम बदलने के बजाय उसे स्क्रीन के कोने पर भेजता है।
 settings-mini-autohide-desc = बोल वाले मोड में ऊपर की पट्टी और प्लेयर के नियंत्रण हट जाते हैं, सिर्फ़ बोल रहते हैं। मिनी प्लेयर पर इंगित करने से वे लौट आते हैं।
 settings-mini-next-line = अगली बोल पंक्ति दिखाएँ
 settings-mini-next-line-desc = जब दोनों पंक्तियाँ समा जाएँ तो वर्तमान पंक्ति के नीचे अगली पंक्ति हल्के रंग में दिखाएँ।
@@ -454,6 +494,59 @@ settings-app-icon-warp = वार्प
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = इस कंप्यूटर पर एक Stream Deck प्लगइन को प्लेबैक नियंत्रित करने दें।
+settings-stream-deck-playlists = प्लेलिस्ट प्रबंधित करें
+settings-stream-deck-playlists-desc = Stream Deck प्लगइन या अन्य कंट्रोलर को आपकी प्लेलिस्ट की सूची देखने और उनमें गाने जोड़ने की अनुमति दें।
+settings-link-phone = आपके फ़ोन पर Aeri
+settings-link = Aeri Link
+settings-link-desc = इस कंप्यूटर या पेयर किए गए फ़ोन पर बजाएँ, एक से दूसरे को नियंत्रित करें और अपने होम नेटवर्क पर दोनों को सिंक रखें।
+settings-link-pair = फ़ोन पेयर करें
+settings-link-pair-desc = फ़ोन पर टाइप करने के लिए कोड प्राप्त करें। दोनों का एक ही नेटवर्क पर होना आवश्यक है।
+settings-link-show-code = कोड दिखाएँ
+settings-link-paired = { $name } के साथ पेयर किया गया।
+settings-link-here-now = अभी कनेक्ट है
+settings-link-here-moment = अंतिम बार कुछ क्षण पहले यहाँ था
+settings-link-here-minutes =
+    { $count ->
+        [one] अंतिम बार { $count } मिनट पहले यहाँ था
+       *[other] अंतिम बार { $count } मिनट पहले यहाँ था
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] अंतिम बार { $count } घंटा पहले यहाँ था
+       *[other] अंतिम बार { $count } घंटे पहले यहाँ था
+    }
+settings-link-here-days =
+    { $count ->
+        [one] अंतिम बार { $count } दिन पहले यहाँ था
+       *[other] अंतिम बार { $count } दिन पहले यहाँ था
+    }
+settings-link-forget = भूल जाएँ
+settings-link-not-forgotten = { $name } को हमेशा के लिए भुलाया नहीं जा सका, इसलिए अगली बार Aeri शुरू होने पर यह वापस आ जाएगा।
+settings-link-your-phone = आपका फ़ोन
+settings-link-open-there = कनेक्ट करने के लिए उस पर Aeri खोलें
+settings-link-reconnecting = पुनः कनेक्ट हो रहा है…
+settings-link-reconnecting-to = { $name } से पुनः कनेक्ट हो रहा है…
+settings-link-not-moved = संगीत को { $name } पर नहीं ले जाया जा सका
+settings-link-not-back = { $name } से संगीत वापस नहीं लाया जा सका
+settings-link-cant-play = { $name } इस कंप्यूटर की फ़ाइलें नहीं चला सकता
+settings-link-their-song = { $name } पर एक गाना
+settings-link-share-sources = { $name } के साथ मेरे स्रोत साझा करें
+settings-link-share-sources-desc = एन्क्रिप्टेड कनेक्शन के माध्यम से आपके स्रोतों के पते, उनमें मौजूद किसी भी कुंजी सहित, { $name } को भेजता है।
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] इस कंप्यूटर का { $count } स्रोत छोड़ दिया गया है।
+       *[other] इस कंप्यूटर के { $count } स्रोत छोड़ दिए गए हैं।
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] { $name } से { $count } स्रोत जोड़ा गया। यह चालू है, लेकिन डाउनलोड के लिए उपयोग नहीं किया जाता।
+       *[other] { $name } से { $count } स्रोत जोड़े गए। वे चालू हैं, लेकिन डाउनलोड के लिए उपयोग नहीं किए जाते।
+    }
+settings-link-share-plays = अपना सुनने का इतिहास { $name } के साथ साझा करें
+settings-link-share-plays-desc = एन्क्रिप्टेड कनेक्शन पर आपके इतिहास के प्ले { $name } को भेजता है और उसके प्ले लेता है। यह तब तक बंद रहता है जब तक आप इसे यहाँ और { $name } पर चालू न करें, क्योंकि जुड़े हुए इतिहास को अलग करना कठिन होता है।
+settings-link-sync = अभी सिंक करें
+settings-link-sync-desc = यहाँ हुए बदलाव फ़ोन पर भेजें और वहाँ हुए बदलाव अभी मँगाएँ, अपने आप होने का इंतज़ार किए बिना।
+settings-link-sync-done = सिंक होने वाली सभी चीज़ें जाँच ली गईं और फ़ोन को बता दिया गया।
 settings-lastfm-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर स्क्रॉल करें।
 settings-lastfm-allow = अपने ब्राउज़र में खुले Last.fm पेज पर Aeri को अनुमति दें।
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -507,10 +600,12 @@ settings-hidden-home-show = दिखाएँ
 ## Window
 
 settings-window = खिड़की
+settings-window-on-top = विंडो को सबसे ऊपर रखें
+settings-window-on-top-desc = पूरी विंडो अन्य विंडो के ऊपर रहती है। मिनी प्लेयर की अपनी अलग सेटिंग है।
 settings-open-on = शुरुआती पेज
 settings-open-on-desc = वह पेज जिस पर ऐप शुरू होता है। डाउनलोड को छोड़कर, लाइब्रेरी के स्वयं के टैब में आपको साइन इन करना होगा; साइन आउट करने पर, ऐप होम पर खुलता है।
 settings-home = होम
-settings-close-to-tray-desc-linux = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। विंडो दिखाने या छिपाने के लिए आइकन पर क्लिक करें, या दिखाने, छिपाने या छोड़ने के लिए मेनू इस्तेमाल करें। GNOME जैसे कुछ डेस्कटॉप पर क्लिक मेनू खोलता है। सिस्टम के मीडिया नियंत्रण में गाने पर क्लिक करने से विंडो भी वापस आती है, और Ctrl+Q बंद करता है।
+settings-close-to-tray-desc-linux = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। विंडो दिखाने या छिपाने के लिए आइकन पर क्लिक करें, या दिखाने, छिपाने या छोड़ने के लिए मेनू इस्तेमाल करें। GNOME जैसे कुछ डेस्कटॉप पर क्लिक मेनू खोलता है। आइकन पर माउस व्हील घुमाने से वॉल्यूम बदलता है, जहाँ डेस्कटॉप इसे आगे भेजता है। सिस्टम के मीडिया नियंत्रण में गाने पर क्लिक करने से विंडो भी वापस आती है, और Ctrl+Q बंद करता है।
 settings-close-to-tray-desc = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। विंडो दिखाने या छिपाने के लिए आइकन पर क्लिक करें, या छिपाने, दिखाने या छोड़ने के लिए राइट-क्लिक करें।
 settings-close-to-tray = बंद करने पर सिस्टम ट्रे में रखें
 settings-autostart = साइन इन करने पर खोलें
@@ -579,6 +674,12 @@ settings-no-opus = जब गाने का Opus न हो
 settings-no-opus-desc = कुछ गाने सिर्फ़ AAC में मिलते हैं।
 settings-no-opus-aac = AAC में सेव करें
 settings-no-opus-skip = छोड़ दें
+settings-opus-as-ogg = Opus डाउनलोड को .ogg के रूप में सहेजें
+settings-opus-as-ogg-desc = अन्य प्लेयर के साथ बेहतर संगतता के लिए .opus के बजाय .ogg फ़ाइल एक्सटेंशन का उपयोग करें। कोई रूपांतरण नहीं होता; ऑडियो, कवर आर्ट, मेटाडेटा और गाने के बोल बिल्कुल समान रहते हैं।
+settings-opus-as-ogg-prompt = क्या { $count } मौजूदा .opus फ़ाइलों का नाम भी बदलकर .ogg करना है?
+settings-opus-as-ogg-rename = अभी नाम बदलें
+settings-opus-as-ogg-keep = .opus के रूप में रखें
+settings-opus-as-ogg-renamed = { $count } .opus फ़ाइलों का नाम बदलकर .ogg किया गया।
 
 ## Network
 
@@ -630,6 +731,18 @@ settings-proxy-timed-out = प्रॉक्सी ने समय पर उ�
 settings-proxy-sign-in-refused = प्रॉक्सी ने उपयोगकर्ता नाम या पासवर्ड स्वीकार नहीं किया।
 settings-proxy-not-found = उस प्रॉक्सी का पता नहीं मिल सका।
 settings-proxy-restart-desc = नई प्रॉक्सी सेटिंग का उपयोग अगली शुरुआत से किया जाएगा।
+settings-dns = DNS over HTTPS
+settings-dns-desc = सिस्टम DNS के बजाय HTTPS पर सर्वर पते खोजें। प्रॉक्सी सक्रिय होने पर अनदेखा किया जाता है।
+settings-dns-desc-macos = सिस्टम DNS के बजाय HTTPS पर सर्वर पते खोजें। प्रॉक्सी सक्रिय होने पर अनदेखा किया जाता है; macOS पर साइन-इन विंडो अब भी सिस्टम DNS का उपयोग करती हैं।
+settings-dns-system = सिस्टम DNS का उपयोग करें
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = कोई भी RFC 8484 DNS-over-HTTPS सर्वर पता (https://)।
+settings-dns-not-an-address = यह DNS-over-HTTPS URL नहीं है, जैसे https://1.1.1.1/dns-query
+settings-dns-scheme = https:// पता उपयोग करें
+settings-dns-no-host = पते में होस्ट होना आवश्यक है
+settings-dns-restart-desc = नई DNS सेटिंग अगले प्रारंभ से उपयोग की जाएगी।
 
 ## Storage
 
@@ -649,6 +762,7 @@ settings-audio-cache-limit = चलाए गए गानों के लि�
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } में से { $used } इस्तेमाल
 settings-history = सुनने का इतिहास रखें
+settings-history-desc = आपके सुनने के आँकड़ों के लिए यह नोट करता है कि आप क्या और कितना सुनते हैं। यह इसी कंप्यूटर पर रहता है जब तक आप इसे Aeri Link से फ़ोन के साथ साझा न करें। बंद करने पर कुछ नया नोट नहीं होता।
 settings-history-data = सुनने का इतिहास
 settings-clear-history = इतिहास साफ़ करें
 settings-export-history = इतिहास निर्यात करें

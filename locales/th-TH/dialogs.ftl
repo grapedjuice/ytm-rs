@@ -116,3 +116,12 @@ dialog-move-downloads-to = โฟลเดอร์ใหม่
 dialog-move-downloads = ย้ายไปที่ Aeri
 dialog-move-downloads-keep = ใช้โฟลเดอร์เก่าต่อ
 dialog-move-downloads-moving = กำลังย้ายเพลงของคุณ…
+dialog-pair-phone-title = จับคู่โทรศัพท์
+dialog-pair-phone-body = บนโทรศัพท์ของคุณ เปิด การตั้งค่า › คอมพิวเตอร์ แล้วพิมพ์รหัสนี้ รหัสนี้ใช้ได้นานสองนาที
+dialog-pair-phone-left = เหลืออีก { $time }
+dialog-pair-phone-out = รหัสนี้หมดอายุแล้ว
+dialog-pair-phone-new = รหัสใหม่
+dialog-pair-phone-address =
+    { $count ->
+       *[other] หากโทรศัพท์ของคุณไม่แสดงคอมพิวเตอร์เครื่องนี้ ให้พิมพ์ที่อยู่นี้ลงไป: { $address }
+    }

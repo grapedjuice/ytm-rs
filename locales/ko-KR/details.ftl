@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube가 제대로 응답하지 않았습니다.
 backend-offline = YouTube Music에 연결할 수 없습니다. 다운로드한 곡은 보관함 › 다운로드에서 계속 재생됩니다.
 backend-offline-in-downloads = YouTube Music에 연결할 수 없습니다. 다운로드한 곡은 계속 재생됩니다.
 backend-offline-proxy = 프록시를 통해 YouTube Music에 연결할 수 없습니다(설정 › 회로망 › 대리). 다운로드한 곡은 계속 재생됩니다.
+backend-offline-dns = DNS over HTTPS 설정(설정 › 네트워크 › DNS over HTTPS)으로 YouTube Music에 연결할 수 없습니다. 다운로드한 곡은 계속 재생됩니다.
 backend-unreachable = YouTube Music에 연결할 수 없습니다
 backend-stream-refused = YouTube가 최근 이 곡의 스트림을 모두 거부했습니다. 잠시 후 다시 시도하세요
 backend-tool-downloading = { $name }을(를) 아직 다운로드하는 중입니다. 잠시 후 다시 시도하세요

@@ -29,14 +29,14 @@ pub const RATE: u32 = 44_100;
 /// How far ahead of what's playing the stream runs, the first of it going out at once: a
 /// speaker with less buffered stops half a second in to buffer for six (a Nest Audio pair
 /// did with 3 s). It doesn't slow a pause, seek or skip, which start the stream over.
-const BURST: Duration = Duration::from_secs(8);
+pub const BURST: Duration = Duration::from_secs(8);
 /// How long after it's sent the speaker plays a sample: the burst it holds, and the
 /// moment it takes to start.
 pub const LATENCY: Duration = Duration::from_millis(8_400);
 /// Frames written at a time: 100 ms.
-const CHUNK: u64 = RATE as u64 / 10;
+pub const CHUNK: u64 = RATE as u64 / 10;
 /// Waiting on the speaker's answers, and on connecting to it.
-const TIMEOUT: Duration = Duration::from_secs(5);
+pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the speaker may take to fetch the stream once told to: past this, it can't
 /// reach this computer (most likely a firewall).
 const FETCH_WAIT: Duration = Duration::from_secs(8);
@@ -45,7 +45,7 @@ const FETCH_WAIT: Duration = Duration::from_secs(8);
 const STREAM_PORT: u16 = 8770;
 /// How long a restarted stream waits for sound before sending silence. A seek may
 /// still be finishing, and filling the burst with silence would delay its audio.
-const HOLD: Duration = Duration::from_secs(5);
+pub const HOLD: Duration = Duration::from_secs(5);
 /// Cast's channel sends a PING every 5 s and hangs up on a sender that doesn't.
 const HEARTBEAT: Duration = Duration::from_secs(5);
 /// The most a message from the speaker may be: its statuses are a few KB.
@@ -71,6 +71,17 @@ pub struct Speaker {
     addr: SocketAddr,
 }
 
+impl Speaker {
+    pub fn ip(&self) -> IpAddr {
+        self.addr.ip()
+    }
+
+    #[cfg(test)]
+    pub fn fake(id: &str, name: &str, ip: [u8; 4]) -> Self {
+        Self { id: id.into(), name: name.into(), addr: (ip, 8009).into() }
+    }
+}
+
 static SPEAKERS: LazyLock<Mutex<HashMap<String, Speaker>>> = LazyLock::new(Default::default);
 /// Speakers asked whether they'd play, and when: one announcing itself again (its status
 /// in the announcement changes as it plays) isn't asked again straight away.
@@ -82,7 +93,7 @@ static ALLOWED: AtomicBool = AtomicBool::new(false);
 static DAEMON: Mutex<Option<mdns_sd::ServiceDaemon>> = Mutex::new(None);
 
 /// A lock that a thread which panicked holding it doesn't make unusable.
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -639,7 +650,7 @@ impl Session {
 }
 
 /// `source` made 44.1 kHz stereo 16-bit, a frame at a time.
-fn pcm<S: rodio::Source>(source: S) -> impl Iterator<Item = [u8; 4]> {
+pub fn pcm<S: rodio::Source>(source: S) -> impl Iterator<Item = [u8; 4]> {
     let mut source = rodio::source::UniformSourceIterator::new(source, std::num::NonZero::new(2).unwrap(), std::num::NonZero::new(RATE).unwrap());
     std::iter::repeat_with(move || {
         let mut frame = [0u8; 4];
@@ -652,76 +663,92 @@ fn pcm<S: rodio::Source>(source: S) -> impl Iterator<Item = [u8; 4]> {
 }
 
 /// Serves the stream to the speaker, and nothing else on the network: only to its address,
-/// and under a random path. It listens while the speaker plays, and stops with it.
-struct Server {
+/// and under a random path. It listens while the speaker plays, and stops with it. For DLNA
+/// speakers too.
+pub struct Server {
     listener: TcpListener,
     speaker: IpAddr,
-    base: String,
+    /// What its URLs start with.
+    pub base: String,
 }
 
 impl Server {
-    fn start(local: IpAddr, speaker: IpAddr) -> anyhow::Result<Self> {
+    pub fn start(local: IpAddr, speaker: IpAddr) -> anyhow::Result<Self> {
         let listener = TcpListener::bind((local, STREAM_PORT)).or_else(|_| TcpListener::bind((local, 0))).context("serving the stream")?;
+        listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let mut token = [0u8; 12];
         getrandom::fill(&mut token).map_err(|e| anyhow!("{e}"))?;
         let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
-        log::info!("cast: serving the stream on port {port}");
+        log::info!("speakers: serving the stream on port {port}");
         Ok(Self { listener, speaker, base: format!("http://{}/{token}/", SocketAddr::new(local, port)) })
     }
 
-    fn url(&self, n: u64) -> String {
+    pub fn url(&self, n: u64) -> String {
         format!("{}{n}.wav", self.base)
     }
 
     /// Waits for the speaker to ask for stream `n` (until `stop`), and answers with its
     /// header.
     fn accept(&self, n: u64, wait: Duration, stop: &AtomicBool) -> anyhow::Result<TcpStream> {
-        let path = self.url(n).split_once("//").and_then(|(_, rest)| rest.split_once('/')).map(|(_, p)| format!("/{p}")).unwrap_or_default();
-        self.listener.set_nonblocking(true)?;
         let until = Instant::now() + wait;
         while Instant::now() < until {
             if stop.load(Ordering::Relaxed) {
                 bail!("stopped");
             }
-            match self.listener.accept() {
-                // Anyone else is hung up on before a byte is read.
-                Ok((_, from)) if from.ip() != self.speaker => log::info!("cast: turned away {from}, not the speaker ({})", self.speaker),
-                Ok((mut s, from)) => {
-                    s.set_nonblocking(false)?;
-                    s.set_read_timeout(Some(TIMEOUT))?;
-                    s.set_write_timeout(Some(TIMEOUT))?;
-                    let mut head = Vec::new();
-                    let mut buf = [0u8; 1024];
-                    while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 16 * 1024 {
-                        match s.read(&mut buf) {
-                            Ok(0) | Err(_) => break,
-                            Ok(k) => head.extend_from_slice(&buf[..k]),
-                        }
-                    }
-                    let line = String::from_utf8_lossy(&head);
-                    let asked = line.split_whitespace().nth(1).unwrap_or_default();
-                    if asked != path {
-                        log::debug!("cast: {from} asked for something else");
-                        let _ = s.write_all(b"HTTP/1.0 404 Not Found\r\n\r\n");
-                        continue;
-                    }
-                    let mut head = b"HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
-                    head.extend(wav_header());
-                    s.write_all(&head)?;
-                    let _ = s.set_nodelay(true);
-                    return Ok(s);
-                }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
-                Err(e) => return Err(e).context("serving the stream"),
-            }
+            let Some((_, mut s)) = self.request(n)? else {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            };
+            let mut head = b"HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+            head.extend(wav_header());
+            s.write_all(&head)?;
+            let _ = s.set_nodelay(true);
+            return Ok(s);
         }
         Err(Failure::Unreachable.into())
+    }
+
+    /// The speaker asking for stream `n`, if it is now: how ("GET", "HEAD"), and the
+    /// connection to answer on.
+    pub fn request(&self, n: u64) -> anyhow::Result<Option<(String, TcpStream)>> {
+        let (mut s, from) = match self.listener.accept() {
+            Ok(c) => c,
+            // Nobody, or someone gone again already.
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => return Ok(None),
+            Err(e) => return Err(e).context("serving the stream"),
+        };
+        // Anyone else is hung up on before a byte is read.
+        if from.ip() != self.speaker {
+            log::info!("speakers: turned away {from}, not the speaker ({})", self.speaker);
+            return Ok(None);
+        }
+        s.set_nonblocking(false)?;
+        s.set_read_timeout(Some(TIMEOUT))?;
+        s.set_write_timeout(Some(TIMEOUT))?;
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 16 * 1024 {
+            match s.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(k) => head.extend_from_slice(&buf[..k]),
+            }
+        }
+        let line = String::from_utf8_lossy(&head);
+        let mut words = line.split_whitespace();
+        let (how, asked) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        let path = self.url(n).split_once("//").and_then(|(_, rest)| rest.split_once('/')).map(|(_, p)| format!("/{p}")).unwrap_or_default();
+        if asked != path {
+            log::debug!("speakers: {from} asked for something else");
+            let _ = s.write_all(b"HTTP/1.0 404 Not Found\r\n\r\n");
+            return Ok(None);
+        }
+        Ok(Some((how.to_owned(), s)))
     }
 }
 
 /// A WAV header for 44.1 kHz stereo 16-bit of no set length.
-fn wav_header() -> Vec<u8> {
+pub fn wav_header() -> Vec<u8> {
     let mut h = Vec::with_capacity(44);
     h.extend(b"RIFF");
     h.extend(u32::MAX.to_le_bytes());

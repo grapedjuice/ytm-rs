@@ -30,7 +30,8 @@ impl App {
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
-        let dur = (self.audio.status.duration().map_or(0.0, |d| d.as_millis() as f64) / speed) as i64;
+        let live = self.is_live();
+        let dur = if live { 0 } else { (self.audio.status.duration().map_or(0.0, |d| d.as_millis() as f64) / speed) as i64 };
         Some(crate::discord::Presence {
             video_id: t.id.clone(),
             title: t.title.clone(),
@@ -45,6 +46,7 @@ impl App {
             start_ms,
             end_ms: (dur > 0).then_some(start_ms + dur),
             paused: !self.playing() || self.buffering,
+            live,
             jam: self.jam.code().map(crate::jam::share_link),
         })
     }
@@ -253,13 +255,14 @@ impl App {
         let Some(t) = self.heard_song().filter(|_| counts_here(self.playing(), self.buffering, self.phone_plays())) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
+        let Some(due) = scrobble_due(self.is_live(), dur, pos) else { return };
         let now = crate::unix_secs() as i64;
         let play = crate::lastfm::Scrobble {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
             // The song's own title, without the translation YouTube adds ("夜に駆ける (Yoru ni Kakeru)").
             track: crate::lyrics::scrobble_title(&t.title),
             album: t.album.as_ref().map(|a| a.name.clone()),
-            duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
+            duration: Some(dur.as_secs() as u32).filter(|&d| d > 0),
             // When it started, in real time.
             timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,
         };
@@ -275,7 +278,6 @@ impl App {
             video_id: t.id.clone(),
         };
         let http = self.backend.http();
-        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
         if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
             // A play that starts past the mark (last session's song picked up, a long track
             // where it was left) was counted when it got there before.
@@ -302,7 +304,7 @@ impl App {
     /// How long until the playing song has played enough to scrobble, while it hasn't yet:
     /// the hidden window wakes for it then (`sync_scrobbles`).
     pub(super) fn scrobble_wait(&self) -> Option<Duration> {
-        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !counts_here(self.playing(), self.buffering, self.phone_plays()) {
+        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !counts_here(self.playing(), self.buffering, self.phone_plays()) || self.is_live() {
             return None;
         }
         let (generation, done) = self.scrobble?;
@@ -489,9 +491,19 @@ impl App {
         self.tray_wait &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
-            let c = ctx.clone();
+            let (c, audio) = (ctx.clone(), self.audio.clone());
+            let wake = move || c.request_repaint();
+            let show = wake.clone();
+            let turn = move |by: f32| {
+                let vol = audio.volume();
+                let to = (vol + by).clamp(0.0, 1.0);
+                if to != vol {
+                    audio.set_volume(to);
+                    show();
+                }
+            };
             self.tray_error = None;
-            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, move || c.request_repaint()) {
+            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, wake, turn) {
                 Ok(t) => {
                     self.tray = Some(t);
                     self.tray_wait = true;
@@ -573,6 +585,8 @@ impl App {
                 toggle_window(self);
             }
         }
+        #[cfg(target_os = "linux")]
+        crate::tray::VOLUME_STEP.store(self.volume_step, std::sync::atomic::Ordering::Relaxed);
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.
         let playing = self.playing() || self.buffering;
@@ -810,6 +824,17 @@ fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>
     }
 }
 
+/// Whether `pos` of a track of length `dur` can be reported to Last.fm / ListenBrainz,
+/// and whether it has played far enough to scrobble (half its length or 4 minutes, for
+/// songs of at least 30 s). Live streams are skipped outright — no "now playing" and no
+/// scrobble.
+fn scrobble_due(live: bool, dur: Duration, pos: Duration) -> Option<bool> {
+    if live {
+        return None;
+    }
+    Some(dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240)))
+}
+
 /// Whether what plays is this computer's to scrobble. What a phone plays is shown here as if
 /// it were, but the phone tells Last.fm and ListenBrainz of it.
 fn counts_here(playing: bool, buffering: bool, on_phone: bool) -> bool {
@@ -936,5 +961,18 @@ mod tests {
         assert_eq!(to_announce(&available, false, Some("9.0.0"), false), None);
         assert_eq!(to_announce(&available, false, Some("8.0.0"), false).as_deref(), Some("9.0.0"));
         assert_eq!(to_announce(&State::Checking, false, None, false), None);
+    }
+
+    #[test]
+    fn live_streams_never_report_or_scrobble() {
+        let s = Duration::from_secs;
+        assert_eq!(scrobble_due(true, s(0), s(0)), None);
+        assert_eq!(scrobble_due(true, s(600), s(300)), None);
+        assert_eq!(scrobble_due(false, s(0), s(600)), Some(false));
+        assert_eq!(scrobble_due(false, s(29), s(29)), Some(false));
+        assert_eq!(scrobble_due(false, s(180), s(89)), Some(false));
+        assert_eq!(scrobble_due(false, s(180), s(90)), Some(true));
+        assert_eq!(scrobble_due(false, s(600), s(239)), Some(false));
+        assert_eq!(scrobble_due(false, s(600), s(240)), Some(true));
     }
 }

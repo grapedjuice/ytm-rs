@@ -63,6 +63,7 @@ widget-hide-from-sidebar = הסתרה מסרגל הצד
 widget-show-in-sidebar = הצגה בסרגל הצד
 widget-pin-speed-dial = הצמדה אל להאזנה חוזרת
 widget-unpin-speed-dial = ביטול הצמדה מלהאזנה חוזרת
+widget-not-interested = לא מעניין
 widget-show-in-folder = הצגה בתיקייה
 widget-delete-download = מחיקה מתיקיית ההורדות
 palette-pages = דפים

@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube לא הגיב כראוי
 backend-offline = אין חיבור ל-YouTube Music. שירים שהורדו עדיין מתנגנים, דרך ספרייה › הורדות.
 backend-offline-in-downloads = אין חיבור ל-YouTube Music. שירים שהורדו עדיין מתנגנים.
 backend-offline-proxy = אין חיבור ל-YouTube Music דרך הפרוקסי (הגדרות › רשת › פרוקסי). שירים שהורדו עדיין מתנגנים.
+backend-offline-dns = לא ניתן להגיע אל YouTube Music באמצעות הגדרת ה-DNS מעל HTTPS שלך (הגדרות › רשת › DNS מעל HTTPS). שירים שהורדו עדיין מתנגנים.
 backend-unreachable = אין חיבור ל-YouTube Music
 backend-stream-refused = YouTube סירב לאחרונה לכל הזרמה שהייתה לשיר הזה. אפשר לנסות שוב מאוחר יותר
 backend-tool-downloading = { $name } עדיין בהורדה; אפשר לנסות שוב בעוד רגע

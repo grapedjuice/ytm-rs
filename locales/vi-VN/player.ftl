@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Hiện thời gian còn lại
 player-time-show-length = { $time }. Hiện độ dài bài hát
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Nhạy cảm
+player-live = TRỰC TIẾP
 
 # From the interface-wide catalog (#228).
 player-full-screen = Toàn màn hình
@@ -61,12 +62,22 @@ player-volume-level = Tập { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } nửa cung
 player-reverb-amount = Vang { $percent }%
+player-bass-amount = Âm trầm +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Tăng tốc
 player-sound-saved = Đã lưu cho bài hát này
 player-remember-song = Nhớ cho bài hát này
 player-playing-playlist = Đang phát từ danh sách phát
 player-playing-album = Đang phát từ album
 player-playing-artist = Phát từ nghệ sĩ
 player-playing-podcast = Đang phát từ podcast
+player-playing-library = Đang phát từ thư viện
+player-playing-search = Đang phát từ kết quả tìm kiếm
+player-playing-radio = Đang phát từ đài phát
+player-playing-from = Đang phát từ
+player-reshuffle = Trộn lại
 player-shuffle-on = Phát ngẫu nhiên
 player-shuffle-off = Tắt phát ngẫu nhiên
 player-repeat-off = Tắt lặp lại

@@ -27,7 +27,6 @@ themes-installed = Yüklü
 themes-remove = Kaldır
 themes-update-available = Güncelleme var
 themes-import = Tema dosyası içe aktar
-themes-top = Topluluktan öne çıkan temalar
 themes-browse = Tüm temalara göz at
 themes-downloads =
     { $count ->

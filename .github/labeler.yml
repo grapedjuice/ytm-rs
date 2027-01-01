@@ -29,9 +29,10 @@
       - any-glob-to-any-file:
           - "src/{airplay,audio,dash,hls,media}.rs"
           - "src/{airplay,audio,hls,media}/**"
+          - src/h264/**
           - src/sing/**
-          - "src/{awake,chromecast,destination,heatmap,hook,jsc,lookups,m4a,node,opus,quality,sources,sponsorblock,stream,tv,video,waveform,webmusic,ytdlp}.rs"
-          - "src/testdata/{flac-16-44.oga,opus-chirp.webm,opus.webm,ramp-16-44.flac,ramp-24-48.m4a,ramp-24-96.flac,ramp-24-96-dash.mp4,vorbis.ogg,vorbis.webm}"
+          - "src/{awake,chromecast,destination,h264,heatmap,hook,jsc,lookups,m4a,node,opus,quality,sources,sponsorblock,stream,tv,video,waveform,webmusic,ytdlp}.rs"
+          - "src/testdata/{flac-16-44.oga,numbered-h264.mp4,opus-chirp.webm,opus.webm,ramp-16-44.flac,ramp-24-48.m4a,ramp-24-96.flac,ramp-24-96-dash.mp4,vorbis.ogg,vorbis.webm}"
           - "src/ui/{ab_loop,hook_preview,playback,queue,resume,seek_wheel,shuffle,sing,song_sound,volume_wheel}.rs"
           - assets/ejs/**
           - vendor/souvlaki/**
@@ -50,7 +51,7 @@
           - "src/{audio_cache,cache,downloads,history,mp3,playlist_export,recap}.rs"
           - src/downloads/**
           - src/transfer/**
-          - "src/ui/{collections,find,hidden,history_pages,lists,move_downloads,offline_playlists,ratings,recap,recap_cards,recap_share,related,saved,suggested,transfer,undo}.rs"
+          - "src/ui/{collections,find,hidden,history_pages,lists,move_downloads,offline_playlists,ratings,recap,recap_cards,recap_share,recognized,related,saved,suggested,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:

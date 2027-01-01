@@ -27,7 +27,6 @@ themes-installed = Установлено
 themes-remove = Удалить
 themes-update-available = Доступно обновление
 themes-import = Импортировать файл темы
-themes-top = Лучшие темы сообщества
 themes-browse = Все темы
 themes-downloads = { $count ->
     [one] 1 скачивание

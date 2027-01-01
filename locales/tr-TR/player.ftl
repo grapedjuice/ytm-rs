@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Kalan süreyi göster
 player-time-show-length = { $time }. Şarkı süresini göster
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Müstehcen
+player-live = CANLI
 
 # From the interface-wide catalog (#228).
 player-full-screen = Tam ekran
@@ -61,12 +62,22 @@ player-volume-level = Hacim { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } yarım ton
 player-reverb-amount = Yankı { $percent }%
+player-bass-amount = Bas +%{ $percent }
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Hızlandırılmış
 player-sound-saved = Bu şarkı için kaydedildi
 player-remember-song = Bu şarkı için hatırla
 player-playing-playlist = Şarkı listesinden oynatılıyor
 player-playing-album = Albümden çalınıyor
 player-playing-artist = Sanatçıdan çalınıyor
 player-playing-podcast = Podcast'ten oynatılıyor
+player-playing-library = Kitaplıktan çalınıyor
+player-playing-search = Aramadan çalınıyor
+player-playing-radio = Radyodan çalınıyor
+player-playing-from = Çalınan kaynak
+player-reshuffle = Yeniden karıştır
 player-shuffle-on = Karışık çal
 player-shuffle-off = Karışık çalmayı kapat
 player-repeat-off = Tekrarlama kapalı

@@ -64,6 +64,14 @@ impl SeekWheel {
         }
     }
 
+    /// A region (such as the mini player) where the wheel seeks next frame.
+    pub(super) fn hover_rect(&mut self, ui: &egui::Ui, rect: Rect) {
+        self.drawn.push(rect);
+        if ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p)) {
+            self.over = Some(self.over.map_or(rect, |r| r.union(rect)));
+        }
+    }
+
     /// A seek to `at` sent from elsewhere (a click or drag on a bar): shown until playback
     /// gets there, as the wheel's, so the line doesn't go back to where it was meanwhile.
     /// Returns whether it's held. The wheel's own seek is already.

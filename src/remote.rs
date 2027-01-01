@@ -128,6 +128,58 @@ impl Default for Snapshot {
     }
 }
 
+/// Sends one JSON frame back only to the client that sent the command.
+#[derive(Clone)]
+pub struct Reply(tokio::sync::mpsc::UnboundedSender<String>);
+
+impl Reply {
+    pub fn send(&self, text: String) {
+        let _ = self.0.send(text);
+    }
+}
+
+/// An editable playlist returned to a remote client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlaylistItem {
+    pub id: String,
+    pub title: String,
+}
+
+/// Outcome of a remote `add_to_playlist` command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistStatus {
+    Success,
+    AlreadyExists,
+    Error,
+}
+
+/// Wire reply for `{"cmd":"get_playlists"}`.
+pub fn playlists_json(playlists: &[PlaylistItem], error: Option<&str>) -> String {
+    #[derive(Serialize)]
+    struct Reply<'a> {
+        event: &'static str,
+        playlists: &'a [PlaylistItem],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'a str>,
+    }
+    serde_json::to_string(&Reply { event: "playlists", playlists, error }).unwrap_or_else(|_| "{}".into())
+}
+
+/// Wire reply for `{"cmd":"add_to_playlist",...}`.
+pub fn playlist_result_json(status: PlaylistStatus, playlist_id: &str, video_id: &str, error: Option<&str>) -> String {
+    #[derive(Serialize)]
+    struct Reply<'a> {
+        event: &'static str,
+        status: PlaylistStatus,
+        playlist_id: &'a str,
+        video_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'a str>,
+    }
+    serde_json::to_string(&Reply { event: "playlist_result", status, playlist_id, video_id, error }).unwrap_or_else(|_| "{}".into())
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
     Toggle,
@@ -157,11 +209,15 @@ pub enum Cmd {
     /// Move the queue's song at `from` so it ends up at `to`; with `id`, only if that
     /// song is still at `from`.
     Move { from: usize, to: usize, id: Option<String> },
+    /// List the user's editable playlists (pinned first).
+    GetPlaylists,
+    /// Add `video_id` (or the playing song when `None`) to editable playlist `playlist_id`.
+    AddToPlaylist { playlist_id: String, video_id: Option<String> },
 }
 
 pub struct Remote {
-    cmds: Receiver<Cmd>,
-    cmd_tx: Sender<Cmd>,
+    cmds: Receiver<(Cmd, Reply)>,
+    cmd_tx: Sender<(Cmd, Reply)>,
     state: watch::Sender<Snapshot>,
     /// Dropping it (or `stop`) ends the server thread.
     stop: Option<oneshot::Sender<()>>,
@@ -271,7 +327,7 @@ impl Remote {
         c.items.clone()
     }
 
-    pub fn drain(&self) -> Vec<Cmd> {
+    pub fn drain(&self) -> Vec<(Cmd, Reply)> {
         self.cmds.try_iter().collect()
     }
 }
@@ -283,7 +339,7 @@ impl Drop for Remote {
 }
 
 async fn run(
-    cmds: Sender<Cmd>,
+    cmds: Sender<(Cmd, Reply)>,
     state: watch::Receiver<Snapshot>,
     wake: Arc<dyn Fn() + Send + Sync>,
     mut stop: oneshot::Receiver<()>,
@@ -341,7 +397,7 @@ fn reject_browser_origin(request: &Request, response: Response) -> Result<Respon
 async fn accept_loop(
     listener: TcpListener,
     state: watch::Receiver<Snapshot>,
-    cmds: Sender<Cmd>,
+    cmds: Sender<(Cmd, Reply)>,
     wake: Arc<dyn Fn() + Send + Sync>,
     clients: Arc<AtomicUsize>,
 ) {
@@ -383,7 +439,7 @@ impl Drop for Client {
 async fn handle(
     stream: tokio::net::TcpStream,
     mut state: watch::Receiver<Snapshot>,
-    cmds: Sender<Cmd>,
+    cmds: Sender<(Cmd, Reply)>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
     let ws = tokio_tungstenite::accept_hdr_async_with_config(
@@ -393,6 +449,8 @@ async fn handle(
     )
     .await?;
     let (mut write, mut read) = ws.split();
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let reply = Reply(reply_tx);
     let snap = state.borrow_and_update().clone();
     write.send(Message::text(snapshot_json(&snap))).await?;
     loop {
@@ -404,12 +462,15 @@ async fn handle(
                 let snap = state.borrow_and_update().clone();
                 write.send(Message::text(snapshot_json(&snap))).await?;
             }
+            Some(text) = reply_rx.recv() => {
+                write.send(Message::text(text)).await?;
+            }
             msg = read.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         match parse_cmd(&text) {
                             Some(cmd) => {
-                                let _ = cmds.send(cmd);
+                                let _ = cmds.send((cmd, reply.clone()));
                                 wake();
                             }
                             None => log::debug!("remote: ignored {}", preview(&text)),
@@ -440,6 +501,13 @@ fn preview(text: &str) -> String {
 fn video_id(v: &Value) -> Option<String> {
     let id = v.as_str()?;
     (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_owned())
+}
+
+/// An editable YouTube playlist id: `PL` followed by `A-Z a-z 0-9 - _`.
+fn playlist_id(v: &Value) -> Option<String> {
+    let id = v.as_str()?;
+    let rest = id.strip_prefix("PL")?;
+    (!rest.is_empty() && id.len() <= 128 && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_owned())
 }
 
 /// `None` for a frame that isn't a command. The connection stays up.
@@ -509,6 +577,14 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
                 Some(id) => Some(id.as_str()?.to_owned()),
             },
         },
+        "get_playlists" => Cmd::GetPlaylists,
+        "add_to_playlist" => Cmd::AddToPlaylist {
+            playlist_id: playlist_id(v.get("playlist_id")?)?,
+            video_id: match v.get("video_id") {
+                None => None,
+                Some(id) => Some(video_id(id)?),
+            },
+        },
         _ => return None,
     })
 }
@@ -576,9 +652,15 @@ mod tests {
         );
         assert_eq!(parse_cmd(r#"{"cmd":"shuffle"}"#), Some(Cmd::Shuffle));
         assert_eq!(parse_cmd(r#"{"cmd":"repeat"}"#), Some(Cmd::Repeat(None)));
+        assert_eq!(parse_cmd(r#"{"cmd":"repeat","value":"one"}"#), Some(Cmd::Repeat(Some(RepeatMode::One))));
+        assert_eq!(parse_cmd(r#"{"cmd":"get_playlists"}"#), Some(Cmd::GetPlaylists));
         assert_eq!(
-            parse_cmd(r#"{"cmd":"repeat","value":"one"}"#),
-            Some(Cmd::Repeat(Some(RepeatMode::One)))
+            parse_cmd(r#"{"cmd":"add_to_playlist","playlist_id":"PL_example-1","video_id":"dQw4w9WgXcQ"}"#),
+            Some(Cmd::AddToPlaylist { playlist_id: "PL_example-1".into(), video_id: Some("dQw4w9WgXcQ".into()) })
+        );
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"add_to_playlist","playlist_id":"PL_example-1"}"#),
+            Some(Cmd::AddToPlaylist { playlist_id: "PL_example-1".into(), video_id: None })
         );
     }
 
@@ -599,9 +681,43 @@ mod tests {
             r#"{"cmd":"seek"}"#,
             r#"{"cmd":"seek","value":-3}"#,
             r#"{"cmd":"seek","value":1e300}"#,
+            r#"{"cmd":"add_to_playlist"}"#,
+            r#"{"cmd":"add_to_playlist","playlist_id":"LM"}"#,
+            r#"{"cmd":"add_to_playlist","playlist_id":"PL"}"#,
+            r#"{"cmd":"add_to_playlist","playlist_id":"PLbad/id"}"#,
+            r#"{"cmd":"add_to_playlist","playlist_id":"PLok","video_id":"short"}"#,
+            r#"{"cmd":"add_to_playlist","playlist_id":"PLok","video_id":null}"#,
         ] {
             assert_eq!(parse_cmd(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn playlist_replies_use_the_wire_names() {
+        let list: Value = serde_json::from_str(&playlists_json(&[PlaylistItem { id: "PL1".into(), title: "Rock".into() }], None)).unwrap();
+        assert_eq!(list["event"], "playlists");
+        assert_eq!(list["playlists"][0]["id"], "PL1");
+        assert_eq!(list["playlists"][0]["title"], "Rock");
+        assert!(list.get("error").is_none());
+
+        let denied: Value = serde_json::from_str(&playlists_json(&[], Some("playlist access is disabled"))).unwrap();
+        assert_eq!(denied["event"], "playlists");
+        assert_eq!(denied["playlists"], serde_json::json!([]));
+        assert_eq!(denied["error"], "playlist access is disabled");
+
+        let ok: Value = serde_json::from_str(&playlist_result_json(PlaylistStatus::Success, "PL1", "dQw4w9WgXcQ", None)).unwrap();
+        assert_eq!(ok["event"], "playlist_result");
+        assert_eq!(ok["status"], "success");
+        assert_eq!(ok["playlist_id"], "PL1");
+        assert_eq!(ok["video_id"], "dQw4w9WgXcQ");
+        assert!(ok.get("error").is_none());
+
+        let dup: Value = serde_json::from_str(&playlist_result_json(PlaylistStatus::AlreadyExists, "PL1", "dQw4w9WgXcQ", None)).unwrap();
+        assert_eq!(dup["status"], "already_exists");
+
+        let err: Value = serde_json::from_str(&playlist_result_json(PlaylistStatus::Error, "PL1", "dQw4w9WgXcQ", Some("boom"))).unwrap();
+        assert_eq!(err["status"], "error");
+        assert_eq!(err["error"], "boom");
     }
 
     #[test]
@@ -727,11 +843,44 @@ mod tests {
         };
         assert!(text.contains("\"title\":\"Song\""), "{text}");
         ws.send(Message::text(r#"{"cmd":"next"}"#)).await.unwrap();
-        let cmd = tokio::task::spawn_blocking(move || cmd_rx.recv_timeout(Duration::from_secs(2)))
+        let (cmd, _) = tokio::task::spawn_blocking(move || cmd_rx.recv_timeout(Duration::from_secs(2)))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(cmd, Cmd::Next);
+        drop(tx);
+    }
+
+    #[tokio::test]
+    async fn a_reply_goes_only_to_the_client_that_asked() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = watch::channel(Snapshot::default());
+        let (cmd_tx, cmd_rx) = unbounded();
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
+
+        let (mut asking, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+        let (mut bystander, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+        // Initial snapshots.
+        let _ = asking.next().await.unwrap().unwrap();
+        let _ = bystander.next().await.unwrap().unwrap();
+
+        asking.send(Message::text(r#"{"cmd":"get_playlists"}"#)).await.unwrap();
+        let (cmd, reply) = tokio::task::spawn_blocking(move || cmd_rx.recv_timeout(Duration::from_secs(2)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cmd, Cmd::GetPlaylists);
+        reply.send(playlists_json(&[PlaylistItem { id: "PL1".into(), title: "Rock".into() }], None));
+
+        let msg = asking.next().await.unwrap().unwrap();
+        let Message::Text(text) = msg else { panic!("expected text, got {msg:?}") };
+        assert!(text.contains(r#""event":"playlists""#), "{text}");
+        assert!(text.contains(r#""title":"Rock""#), "{text}");
+
+        // Bystander receives nothing.
+        let other = tokio::time::timeout(Duration::from_millis(150), bystander.next()).await;
+        assert!(other.is_err(), "bystander should not receive reply: {other:?}");
         drop(tx);
     }
 }

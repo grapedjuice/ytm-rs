@@ -90,9 +90,7 @@ impl App {
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
-                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
-                    self.set_playing(matches!(ev, MediaControlEvent::Play));
-                }
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => self.phone_from_outside(&ev),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
@@ -121,7 +119,10 @@ impl App {
                 // Seeks go the way the seek bar's do: to the host in a jam, to the start
                 // point of a song not loaded yet, and none without a length to keep them in.
                 ev => {
-                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
+                    if self.is_live() {
+                        continue;
+                    }
+                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).filter(|&d| d > 0).map(|d| Duration::from_secs(d as u64)));
                     if let Some(len) = len
                         && let Some(at) = crate::media::seek_target(&ev, self.audio.status.position(), len)
                     {
@@ -130,8 +131,8 @@ impl App {
                 }
             }
         }
-        for cmd in self.remote.drain() {
-            self.on_remote(cmd);
+        for (cmd, reply) in self.remote.drain() {
+            self.on_remote(cmd, reply);
         }
         self.on_phones();
         // Playing here (not at a jam host's position): where it's left is noted.
@@ -195,7 +196,7 @@ impl App {
         }
     }
 
-    fn on_remote(&mut self, cmd: Cmd) {
+    fn on_remote(&mut self, cmd: Cmd, reply: crate::remote::Reply) {
         match cmd {
             Cmd::Toggle => self.toggle(),
             Cmd::Next => self.next(),
@@ -265,6 +266,52 @@ impl App {
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
                 }
+            }
+            Cmd::GetPlaylists => {
+                let (playlists, error) = if !self.remote_playlists_enabled {
+                    (Vec::new(), Some("playlist access is disabled"))
+                } else if !self.logged_in {
+                    (Vec::new(), Some("not signed in"))
+                } else if self.library.is_none() {
+                    (Vec::new(), Some("playlists not loaded yet"))
+                } else {
+                    let list = self
+                        .playlists_to_add_to("")
+                        .into_iter()
+                        .filter_map(|c| match c.target {
+                            Target::Playlist(id) => Some(crate::remote::PlaylistItem { id, title: c.title }),
+                            _ => None,
+                        })
+                        .collect();
+                    (list, None)
+                };
+                reply.send(crate::remote::playlists_json(&playlists, error));
+            }
+            Cmd::AddToPlaylist { playlist_id, video_id } => {
+                // (A song that only exists on a paired phone has no id.)
+                let resolved_video = video_id.or_else(|| self.playing_track().map(|t| t.id.clone()).filter(|id| !id.is_empty()));
+                let video_for_err = resolved_video.as_deref().unwrap_or("");
+                if !self.remote_playlists_enabled {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("playlist access is disabled")));
+                    return;
+                }
+                if !self.logged_in {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("not signed in")));
+                    return;
+                }
+                let Some(video_id) = resolved_video else {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, "", Some("nothing playing")));
+                    return;
+                };
+                if self.library.is_none() {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, &video_id, Some("playlists not loaded yet")));
+                    return;
+                }
+                if !self.playlists_to_add_to("").iter().any(|c| matches!(&c.target, Target::Playlist(p) if p == &playlist_id)) {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, &video_id, Some("playlist not found")));
+                    return;
+                }
+                self.backend.request(Req::RemoteAddToPlaylist { playlist_id, video_id, reply });
             }
         }
     }
@@ -512,6 +559,13 @@ impl App {
                     self.loading = false;
                 }
             }
+            Resp::KeptSongs(t) => {
+                // The picked rows are by place: not other songs' now.
+                if self.selection.page == Some(Page::Library(LibTab::Cached)) && self.cached.as_ref() != Some(&t) {
+                    self.selection.clear();
+                }
+                self.cached = Some(t);
+            }
             Resp::PlaylistExported { title, path } => {
                 log::info!("exported to {}", path.display());
                 let msg = crate::tr!("status-playlist-exported", title = title.as_str());
@@ -656,11 +710,11 @@ impl App {
                 }
                 Err(e) => log::debug!("waveform {video_id}: {e}"),
             },
-            Resp::LyricsExtras { video_id, source, target, extras, generation } => {
+            Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation } => {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
-                    self.lyrics_extras = Some((video_id, source, target, extras));
+                    self.lyrics_extras = Some(super::LyricsExtras { video_id, source, asked_target, target, extras });
                 }
             }
             Resp::Art { key, art } => {
@@ -687,7 +741,7 @@ impl App {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
                         tracks.retain(|t| !self.hiding.hides(t));
-                        self.queue.mix_in(tracks);
+                        self.queue.mix_in_every(tracks, self.smart_shuffle_every as usize);
                     }
                 }
             }
@@ -755,6 +809,7 @@ impl App {
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
                         app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
+                        app.played_radio = None;
                         app.play_list(tracks, i);
                     }),
                     Ok(LinkTo::Search(q)) => {
@@ -774,6 +829,7 @@ impl App {
                     self.played_title = Some((target.clone(), title));
                     self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
+                    self.played_radio = None;
                     if shuffled {
                         self.play_shuffled(tracks, None);
                     } else {
@@ -960,6 +1016,27 @@ impl App {
                     self.quick_added(add);
                 }
             }
+            Resp::RemoteAddResult { playlist_id, video_id, status, error, reply } => {
+                reply.send(crate::remote::playlist_result_json(status, &playlist_id, &video_id, error.as_deref()));
+                if status == crate::remote::PlaylistStatus::Success {
+                    if let Some(track) = self
+                        .playing_track()
+                        .filter(|t| t.id == video_id)
+                        .or_else(|| self.queue.entries.iter().find(|e| e.track.id == video_id).map(|e| &e.track))
+                        .cloned()
+                    {
+                        self.lists.added(&playlist_id, std::slice::from_ref(&track));
+                        self.sync_card_count(&playlist_id);
+                        if self.kept_asking.contains(&playlist_id) && !self.kept_pending.contains_key(&playlist_id) {
+                            self.kept_followup.entry(playlist_id.clone()).or_default().push(track);
+                        } else {
+                            self.download_kept(&playlist_id, std::slice::from_ref(&track));
+                        }
+                    }
+                    self.lists.edits.confirm_add(&playlist_id, std::slice::from_ref(&video_id));
+                    self.on_playlist_changed(playlist_id, PlaylistChange::Added, false);
+                }
+            }
             Resp::AlreadyInPlaylist { id, tracks, done } => {
                 let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
                 let from_done = done && self.done_adds.answered(&id, &video_ids);
@@ -1022,6 +1099,13 @@ impl App {
                     && track.id == video_id
                 {
                     *uploaded = day;
+                }
+            }
+            Resp::SongPlays { video_id, plays } => {
+                if let Some(Dialog::SongInfo { track, plays: slot, .. }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *slot = plays;
                 }
             }
             Resp::Collaboration(c) => {
@@ -1226,6 +1310,7 @@ impl App {
             };
             self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
             self.selection.anchor = self.selection.anchor.and_then(shift);
+            self.selection.focused = self.selection.focused.and_then(shift);
         }
     }
 
@@ -1256,6 +1341,7 @@ impl App {
             let picked: HashSet<&str> = self.selection.rows.iter().filter_map(|&i| id(i)).collect();
             self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
             self.selection.anchor = self.selection.anchor.and_then(id).and_then(at);
+            self.selection.focused = self.selection.focused.and_then(id).and_then(at);
         }
         self.downloads = Some(new);
     }
@@ -1489,6 +1575,8 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.queue_list = None;
+        self.played_search = None;
+        self.played_radio = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);

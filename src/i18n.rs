@@ -550,6 +550,15 @@ mod tests {
     }
 
     #[test]
+    fn indonesian_counts_use_the_other_form() {
+        for (id, expected) in [("status-plays", "1 pemutaran"), ("status-plays", "5 pemutaran"), ("status-subscribers", "1 pengikut"), ("status-subscribers", "5 pengikut")] {
+            let (count, shown) = if expected.starts_with('1') { (1_u64, "1") } else { (5_u64, "5") };
+            let args = FluentArgs::from_iter([("count", arg(count)), ("shown", arg(shown))]);
+            assert_eq!(lookup("id-ID", id, Some(&args)), expected, "{id} for {count}");
+        }
+    }
+
+    #[test]
     fn decimals_take_the_languages_mark() {
         assert_eq!(decimal_in("de", "1.5"), "1,5");
         assert_eq!(decimal_in("fr", "2.4M"), "2,4M");
@@ -569,11 +578,24 @@ mod tests {
         assert_eq!(upper_in("de", "Schließen"), "SCHLIESSEN");
     }
 
-    /// Recap hands over an hour of the 12-hour clock; Turkish writes the 24-hour one.
+    /// Recap hands over an hour of the 12-hour clock; these languages write the 24-hour one.
     #[test]
-    fn turkish_hours_are_of_the_24_hour_clock() {
-        for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
-            assert_eq!(lookup("tr-TR", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
+    fn hours_are_of_the_24_hour_clock_where_people_write_it() {
+        for lang in ["de-DE", "es-ES", "he-IL", "id-ID", "it-IT", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU", "th-TH", "tr-TR", "uk-UA"] {
+            for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
+                assert_eq!(lookup(lang, id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected, "{lang}");
+            }
+        }
+    }
+
+    /// French writes the 24-hour clock too, and counts zero in the singular.
+    #[test]
+    fn french_hours_and_zero_are_written_the_french_way() {
+        for (id, h, expected) in [("recap-hour-am", 12, "0\u{a0}h"), ("recap-hour-am", 9, "9\u{a0}h"), ("recap-hour-pm", 12, "12\u{a0}h"), ("recap-hour-pm", 1, "13\u{a0}h"), ("recap-hour-pm", 11, "23\u{a0}h")] {
+            assert_eq!(lookup("fr-FR", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
+        }
+        for (n, expected) in [(0, "0 jour"), (1, "1 jour"), (2, "2 jours")] {
+            assert_eq!(lookup("fr-FR", "recap-days", Some(&FluentArgs::from_iter([("n", arg(n))]))), expected);
         }
     }
 

@@ -27,7 +27,6 @@ themes-installed = ติดตั้งแล้ว
 themes-remove = ลบ
 themes-update-available = มีอัปเดตพร้อมใช้งาน
 themes-import = นำเข้าไฟล์ธีม
-themes-top = ธีมยอดนิยมจากชุมชน
 themes-browse = เรียกดูธีมทั้งหมด
 themes-downloads =
     { $count ->

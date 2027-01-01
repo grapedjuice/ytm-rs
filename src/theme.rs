@@ -266,6 +266,9 @@ pub fn ensure_theme_file(path: &std::path::Path, accent: Color32) -> std::io::Re
 /// Open a text file to edit: Notepad on Windows (a .conf file has no program of its own
 /// there), the system's text editor elsewhere.
 pub fn open_in_editor(path: &std::path::Path) {
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     let cmd = std::process::Command::new("notepad").arg(path).spawn();
     #[cfg(target_os = "macos")]
@@ -899,6 +902,17 @@ fn rubber_band() -> bool {
     cfg!(target_os = "macos") && RUBBER_BAND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Settings › Appearance › Always show scrollbars (overrides themes that hide them).
+static ALWAYS_SHOW_SCROLLBARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn always_show_scrollbars() -> bool {
+    ALWAYS_SHOW_SCROLLBARS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_always_show_scrollbars(on: bool) -> bool {
+    ALWAYS_SHOW_SCROLLBARS.swap(on, std::sync::atomic::Ordering::Relaxed) != on
+}
+
 /// Set whether pages pull past their ends on macOS.
 pub fn set_rubber_band(ctx: &egui::Context, on: bool) {
     if RUBBER_BAND.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
@@ -1064,6 +1078,10 @@ pub mod icon {
     pub const CHART: char = '\u{f0000}';
     /// Not in the icon font either: `icon_at` draws Lucide's ban for it.
     pub const BAN: char = '\u{f0001}';
+    /// Not in the icon font: `icon_at` draws Lucide's eye / eye-off / mic-vocal-off for it.
+    pub const EYE: char = '\u{f0002}';
+    pub const EYE_OFF: char = '\u{f0003}';
+    pub const MIC_VOCAL_OFF: char = '\u{f0004}';
     pub const COPY: char = '\u{e09e}';
     pub const LINK: char = '\u{e102}';
     pub const CROWN: char = '\u{e1d6}';
@@ -1876,7 +1894,7 @@ pub fn install_style(ctx: &egui::Context) {
         // back (#190). On macOS it springs back, as the system's scrolling does, while the
         // listener's setting is on (#831).
         s.spacing.scroll.kinetic.rubber_band = rubber_band();
-        if crate::preset::active().app.hide_scrollbars {
+        if crate::preset::active().app.hide_scrollbars && !always_show_scrollbars() {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
             (bar.dormant_background_opacity, bar.active_background_opacity, bar.interact_background_opacity) = (0.0, 0.0, 0.0);

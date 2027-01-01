@@ -2,8 +2,9 @@
   "name": "ytm-rs-jam",
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2026-09-01",
-  "workers_dev": true,
-  // The production deploy also answers at this custom domain. Older app versions still use the workers.dev URL, so that stays on. A fork removes or changes this.
+  "workers_dev": false,
+  "preview_urls": false,
+  // The production deploy answers only at this custom domain. A fork removes or changes this, and sets workers_dev to true if it has no domain.
   "routes": [{ "pattern": "jam.aerimusic.app", "custom_domain": true }],
   "build": {
     "command": "cargo install -q worker-build --version ~0.8 --locked && worker-build --release"

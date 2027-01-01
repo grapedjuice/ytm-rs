@@ -2,6 +2,7 @@
 
 import { colorsOf, cover } from './art.js?v=__V__';
 import { icon, setIcon } from './icons.js?v=__V__';
+import { LyricsView } from './lyrics-view.js?v=__V__';
 import { artistLine } from './protocol.js?v=__V__';
 
 const $ = (id) => document.getElementById(id);
@@ -52,9 +53,11 @@ export class View {
   #drawn = {};
   #seeking = false;
   #session;
+  #lyrics;
 
   constructor(session) {
     this.#session = session;
+    this.#lyrics = new LyricsView(session);
     const seek = $('seek');
     seek.addEventListener('input', () => {
       this.#seeking = true;
@@ -73,6 +76,7 @@ export class View {
     this.#progress();
     this.#if('queue', [s.room.queue, s.room.index, s.canControl, s.room.entries.length], () => this.#queue());
     this.#if('people', [s.members, s.hostId, s.you], () => this.#people());
+    this.#lyrics.draw();
   }
 
   /** Runs `draw` when what it depends on changed. */

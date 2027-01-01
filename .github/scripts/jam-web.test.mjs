@@ -7,6 +7,7 @@ const { hues, palette, cover, luminance } = await load('art');
 const { Follower } = await load('follow');
 const { Host, atCap } = await load('host');
 const { videoId } = await load('links');
+const { lineAt, lyricsNames, parseLrc, pick } = await load('lyrics');
 const { Playhead } = await load('player');
 const { cleanState, cleanTrack, normalizeCode, wireState } = await load('protocol');
 const { Clock, relayAddress } = await load('relay');
@@ -294,4 +295,34 @@ test('a cover is asked for at the size it shows', () => {
   const t = { id: A, thumbs: [{ url: 'https://lh3.googleusercontent.com/x=w60-h60-l90-rj', width: 60 }] };
   assert.equal(cover(t, 120), 'https://lh3.googleusercontent.com/x=w120-h120-l90-rj');
   assert.equal(cover({ id: A, thumbs: [] }, 120), `https://i.ytimg.com/vi/${A}/mqdefault.jpg`);
+});
+
+test('lyrics are looked up by the song, not its video', () => {
+  const names = (title, ...artists) => Object.values(lyricsNames({ title, artists: artists.map((name) => ({ name })) }));
+  assert.deepEqual(names('Hello', 'Adele'), ['Hello', 'Adele']);
+  assert.deepEqual(names('Rick Astley - Never Gonna Give You Up (Official Video) (4K)', 'RickAstleyVEVO'), ['Never Gonna Give You Up', 'Rick Astley']);
+  assert.deepEqual(names('Uptown Funk (feat. Bruno Mars)', 'Mark Ronson', 'Bruno Mars'), ['Uptown Funk', 'Mark Ronson']);
+  assert.deepEqual(names('Levitating (Remix) | Lyric Video', 'Dua Lipa'), ['Levitating (Remix)', 'Dua Lipa']);
+  assert.deepEqual(names('Stay - Official Music Video', 'X'), ['Stay', 'X']);
+  assert.deepEqual(names('Ready - Set', 'Someone'), ['Ready - Set', 'Someone']);
+});
+
+test('LRC lines come in order, repeated ones each time, with long breaks only', () => {
+  const lines = parseLrc('[ar:X]\n[00:30.50]Two\n[00:10.00][01:00.0]<00:10.00>One <00:10.50>more\n[00:12.00]\n[00:31.00]\n[00:33.00]Three\nno time');
+  assert.deepEqual(lines, [
+    { start: 0, text: '' }, { start: 10_000, text: 'One more' }, { start: 12_000, text: '' },
+    { start: 30_500, text: 'Two' }, { start: 33_000, text: 'Three' }, { start: 60_000, text: 'One more' },
+  ]);
+  assert.equal(lineAt(lines, 10_000), 1);
+  assert.equal(lineAt(lines, 9_999), 0);
+  assert.equal(lineAt(lines.slice(1), 0), -1);
+});
+
+test("lyrics are the recording's own: near its length, synced first", () => {
+  const hit = (duration, syncedLyrics, plainLyrics = null, instrumental = false) => ({ duration, syncedLyrics, plainLyrics, instrumental });
+  const hits = [hit(200, null, 'plain'), hit(202, '[00:01.00]far'), hit(201, '[00:01.00]near'), hit(230, '[00:01.00]live'), hit(200, '[00:01.00]no', null, true)];
+  assert.equal(pick(hits, 200_000).lines[0].text, 'near');
+  assert.equal(pick(hits.slice(0, 1), 200_000).synced, false);
+  assert.equal(pick(hits, 250_000), null);
+  assert.equal(pick(null, 200_000), null);
 });

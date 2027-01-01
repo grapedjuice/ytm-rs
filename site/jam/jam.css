@@ -84,6 +84,7 @@ button, .pill { user-select: none; -webkit-user-select: none; -webkit-touch-call
   .pill--primary:hover:not(:disabled), .chip[aria-selected="true"]:hover { background: #fff; }
   .round:hover:not(:disabled) { background: var(--glass); }
   .round--play:hover:not(:disabled) { background: #fff; }
+  .is-synced button.lyric:hover { color: var(--ink); }
   button.song:hover { background: var(--glass); }
 }
 
@@ -128,7 +129,7 @@ button, .pill { user-select: none; -webkit-user-select: none; -webkit-touch-call
 .in-room .top__room { display: flex; }
 .top__code { font-weight: 700; letter-spacing: 0.08em; }
 
-@media (max-width: 359px) { .top__brand span { display: none; } }
+@media (max-width: 359px) { .top__brand span { display: none; } .chip { padding: 0 14px; } }
 
 /* ---------- invite ---------- */
 .invite { width: 100%; max-width: 440px; margin: auto; padding: 24px var(--edge-r) 72px var(--edge-l); }
@@ -214,6 +215,17 @@ button.song { cursor: pointer; transition: background-color 0.15s; }
 .person__you { color: var(--dim); font-weight: 400; }
 .person__role { color: var(--dim); font-size: 13.5px; }
 
+/* Scrolls by itself, and is low enough on a phone to leave the video on the screen. */
+.lyrics { position: relative; height: clamp(200px, 36vh, 460px); overflow-y: auto; overscroll-behavior: contain; margin: 0 -12px; padding: 0 12px; scroll-margin-bottom: 16px; scrollbar-width: none; -webkit-mask: linear-gradient(transparent, #000 48px calc(100% - 48px), transparent); mask: linear-gradient(transparent, #000 48px calc(100% - 48px), transparent); }
+.lyrics::-webkit-scrollbar { display: none; }
+.lyrics.is-synced { padding-block: 90px; }
+.lyrics:not(.is-synced) { padding-block: 32px; }
+.lyric { display: block; width: 100%; margin: 0; padding: 8px 0; border: 0; background: none; color: var(--dim); font: 500 17px/1.4 var(--sans); text-align: left; overflow-wrap: anywhere; }
+.is-synced .lyric { padding: 10px 0; color: var(--faint); font: 700 24px/1.25 var(--sans); letter-spacing: -0.02em; transition: color 0.25s; }
+.is-synced .lyric.is-sung { color: var(--ink); }
+button.lyric { cursor: pointer; }
+.lyrics__source { margin: 28px 0 0; color: var(--dim); font-size: 13.5px; }
+
 .card { margin-top: 16px; padding: 2px 16px; border-radius: 14px; background: rgb(255 255 255 / 0.06); }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; cursor: pointer; }
 .setting + .setting { border-top: 1px solid var(--hair); }
@@ -234,13 +246,15 @@ button.song { cursor: pointer; transition: background-color 0.15s; }
   .in-room { height: 100vh; height: 100dvh; }
   .in-room main { min-height: 0; }
   .room { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr); gap: clamp(32px, 5vw, 72px); max-width: 1480px; padding-bottom: 0; }
-  .now { max-height: 100%; overflow-y: auto; padding-top: 16px; max-width: calc((100dvh - 350px) * 16 / 9); min-width: min(100%, 360px); width: 100%; justify-self: center; padding-bottom: 40px; }
+  .now { max-height: 100%; overflow-y: auto; padding-top: 16px; max-width: calc((100dvh - 350px) * 16 / 9); min-width: min(100%, 360px); width: 100%; justify-self: center; padding-bottom: 24px; scrollbar-width: none; }
   .now__title { font-size: 26px; }
   .panel { display: flex; flex-direction: column; min-height: 0; padding-top: 16px; }
+  .panel__page--lyrics { display: flex; flex-direction: column; align-items: flex-start; }
+  .lyrics { flex: 1; align-self: stretch; height: auto; min-height: 0; }
   .panel__page { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -12px; padding: 4px 12px 40px; scrollbar-width: thin; scrollbar-color: var(--glass-2) transparent; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root, .pill, .round, .toast, .switch::before { transition: none; }
+  :root, .pill, .round, .toast, .is-synced .lyric, .switch::before { transition: none; }
   .pill:active, .round:active { transform: none; }
 }

@@ -44,7 +44,8 @@ Workers Logs can query it.
 
 ## Protocol (v1)
 
-The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is a summary.
+The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync) in the app, and
+`site/jam/js/` (`relay.js`, `follow.js`, `host.js`) in the browser. Here is a summary.
 
 - **Codes** are 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Input is case-insensitive.
   Anything else gets HTTP 400.

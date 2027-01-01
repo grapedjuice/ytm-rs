@@ -223,7 +223,7 @@ function addSongs(session) {
   $('found-next').onclick = () => add(true);
 }
 
-/** The two lists share one panel, as they do in the app. */
+/** The lists and the lyrics share one panel, as they do in the app. */
 function tabs() {
   const all = [...document.querySelectorAll('[role="tab"]')];
   const pick = (tab) => {
@@ -238,7 +238,7 @@ function tabs() {
     tab.addEventListener('click', () => pick(tab));
     tab.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      const to = all[(i + 1) % all.length];
+      const to = all[(i + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length];
       pick(to);
       to.focus();
     });

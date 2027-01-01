@@ -97,6 +97,7 @@
     <div class="panel">
       <div class="tabs" role="tablist" aria-label="Jam">
         <button class="chip" id="tab-queue" role="tab" type="button" aria-selected="true" aria-controls="panel-queue">Up next</button>
+        <button class="chip" id="tab-lyrics" role="tab" type="button" aria-selected="false" aria-controls="panel-lyrics" tabindex="-1">Lyrics</button>
         <button class="chip" id="tab-people" role="tab" type="button" aria-selected="false" aria-controls="panel-people" tabindex="-1">People <span class="chip__count" id="people-count"></span></button>
       </div>
 
@@ -116,6 +117,15 @@
         <p class="panel__note" id="add-off" hidden>The host turned off adding songs.</p>
         <ol class="songs" id="queue"></ol>
         <p class="panel__note" id="queue-empty">No songs after this one yet.</p>
+      </div>
+
+      <div class="panel__page panel__page--lyrics" id="panel-lyrics" role="tabpanel" aria-labelledby="tab-lyrics" hidden>
+        <p class="panel__note" id="lyrics-note" role="status"></p>
+        <button class="pill" id="lyrics-retry" type="button" hidden>Try again</button>
+        <div class="lyrics" id="lyrics" role="group" aria-label="Lyrics" tabindex="0" hidden>
+          <div id="lyrics-lines"></div>
+          <p class="lyrics__source">Lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a></p>
+        </div>
       </div>
 
       <div class="panel__page" id="panel-people" role="tabpanel" aria-labelledby="tab-people" hidden>

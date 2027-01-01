@@ -408,10 +408,13 @@ impl LyricsSet {
     /// Whether lyrics looked up before LRCLib's word-timed ones were a source are worth
     /// looking up again for them: they don't hold LRCLib's, and what shows (`shown` says
     /// which source does) isn't word-timed either, so a fresh look could change what
-    /// shows. Otherwise it wouldn't, and sparing it spares the lyrics service.
+    /// shows. Otherwise it wouldn't, and sparing it spares the lyrics service. What
+    /// shows is judged by its own timing, not its source's: saved Musixmatch lyrics
+    /// can be word-timed, though their source no longer says so, and a rich source's
+    /// can come back line-timed.
     pub fn missing_lrclib_word(&self, shown: Option<Provider>) -> bool {
         self.get(Provider::LrclibWord).is_none()
-            && !shown.is_some_and(|p| matches!(p.sync(), SyncKind::Syllable | SyncKind::Word))
+            && !shown.and_then(|p| self.get(p)).is_some_and(|l| l.sync == Sync::Word)
     }
 
     /// Unison lyrics saved before they carried its credit get one crediting Unison alone,
@@ -2914,15 +2917,14 @@ mod incomplete_tests {
 
     #[test]
     fn old_lyrics_kept_for_replays_are_checked_against_what_shows_now() {
-        use super::{parse_plain, Client, Lyrics, Provider};
+        use super::{parse_plain, Client, Lyrics, Provider, Sync};
         let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-old-{}", std::process::id()));
         let client = Client::new(reqwest::Client::new(), &dir);
         // Looked up before LRCLib's word-timed lyrics were a source: rich ones show,
         // so they were kept, but its line-timed ones are there too.
-        let sources = vec![
-            Lyrics::new(Provider::BLyricsRich, parse_plain("a line"), None, vec![]).unwrap(),
-            Lyrics::new(Provider::LrclibSynced, parse_plain("a line"), None, vec![]).unwrap(),
-        ];
+        let mut rich = Lyrics::new(Provider::BLyricsRich, parse_plain("a line"), None, vec![]).unwrap();
+        rich.sync = Sync::Word;
+        let sources = vec![rich, Lyrics::new(Provider::LrclibSynced, parse_plain("a line"), None, vec![]).unwrap()];
         client.remember("old", false, &LyricsSet::new(sources.clone(), false), true);
         // Rich still shows: kept, and still old, so a download saving them keeps them so.
         let hit = client.recent_hit("old", false, |_, _| Some(Provider::BLyricsRich)).unwrap();
@@ -3833,6 +3835,27 @@ Two");
         // And what's saved reads back as it was written.
         let again: LyricsSet = serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
         assert_eq!(again.sources.len(), 2);
+    }
+
+    #[test]
+    fn missing_lrclib_word_goes_by_the_shown_lyrics_timing() {
+        // Saved Musixmatch lyrics kept their timing when their source stopped saying
+        // it: word-timed ones showing spare the fresh look for LRCLib's, line-timed
+        // ones don't.
+        let lyrics = |provider, sync| Lyrics { lines: vec![], sync, provider, language: None, songwriters: vec![], unison: None };
+        let saved_word = LyricsSet::new(vec![lyrics(Provider::MusixmatchSaved, Sync::Word)], false);
+        assert!(!saved_word.missing_lrclib_word(Some(Provider::MusixmatchSaved)));
+        let saved_line = LyricsSet::new(vec![lyrics(Provider::MusixmatchSaved, Sync::Line)], false);
+        assert!(saved_line.missing_lrclib_word(Some(Provider::MusixmatchSaved)));
+        // A rich source whose lyrics came back line-timed doesn't spare it either:
+        // what shows isn't word-timed, whatever its source usually brings.
+        let rich_line = LyricsSet::new(vec![lyrics(Provider::BLyricsRich, Sync::Line)], false);
+        assert!(rich_line.missing_lrclib_word(Some(Provider::BLyricsRich)));
+        // Already holding LRCLib's word-timed lyrics settles it, whatever shows;
+        // showing nothing doesn't.
+        let held = LyricsSet::new(vec![lyrics(Provider::LrclibSynced, Sync::Line), lyrics(Provider::LrclibWord, Sync::Word)], false);
+        assert!(!held.missing_lrclib_word(Some(Provider::LrclibSynced)));
+        assert!(saved_line.missing_lrclib_word(None));
     }
 
     #[test]

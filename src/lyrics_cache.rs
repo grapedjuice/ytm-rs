@@ -212,7 +212,7 @@ fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lyrics::{Line, Lyrics, Sync};
+    use crate::lyrics::{Line, Lyrics, Sync, SyncKind};
     use std::time::SystemTime;
 
     const FOUND: u64 = 1000;
@@ -310,6 +310,11 @@ mod tests {
         let entry = |id: &str, version: u32, source: Provider| {
             let mut set = set("x");
             set.sources[0].provider = source;
+            set.sources[0].sync = match source.sync() {
+                SyncKind::Syllable | SyncKind::Word => Sync::Word,
+                SyncKind::Line => Sync::Line,
+                SyncKind::Unsynced => Sync::None,
+            };
             Entry { version, saved: 0, video_id: id.to_owned(), netease: false, set }
         };
         let keep = |id: &str, version: u32, source: Provider| {
@@ -337,6 +342,7 @@ mod tests {
         set.sources[0].provider = Provider::LrclibSynced;
         let mut word = set.sources[0].clone();
         word.provider = Provider::LrclibWord;
+        word.sync = Sync::Word;
         set.sources.push(word);
         let held = Entry { version: 2, saved: 0, video_id: "held".to_owned(), netease: false, set };
         assert!(held.current(|_, _| Some(Provider::LrclibSynced)));

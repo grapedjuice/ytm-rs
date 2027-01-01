@@ -6971,11 +6971,16 @@ mod stream_settings_tests {
 #[cfg(test)]
 mod saved_lyrics_tests {
     use super::saved_lyrics_current;
-    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, UnisonCredit};
+    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, SyncKind, UnisonCredit};
     use std::time::Duration;
 
     fn set(provider: Provider, unison: Option<UnisonCredit>) -> LyricsSet {
-        let l = Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison };
+        let sync = match provider.sync() {
+            SyncKind::Syllable | SyncKind::Word => Sync::Word,
+            SyncKind::Line => Sync::Line,
+            SyncKind::Unsynced => Sync::None,
+        };
+        let l = Lyrics { lines: vec![], sync, provider, language: None, songwriters: vec![], unison };
         LyricsSet { sources: vec![l], ..Default::default() }
     }
 
@@ -7010,6 +7015,14 @@ mod saved_lyrics_tests {
         // Already showing word-timed lyrics: kept, to spare the lyrics service.
         let rich = set(Provider::BLyricsRich, None);
         assert!(saved_lyrics_current(&rich, 0, Some(DAY), false, Some(Provider::BLyricsRich)));
+        // Saved Musixmatch lyrics too, when theirs are the word-timed ones showing:
+        // their source no longer says so, but the lyrics themselves do. Line-timed
+        // ones are looked up again.
+        let mut saved_word = set(Provider::MusixmatchSaved, None);
+        saved_word.sources[0].sync = Sync::Word;
+        assert!(saved_lyrics_current(&saved_word, 0, Some(DAY), false, Some(Provider::MusixmatchSaved)));
+        let saved_line = set(Provider::MusixmatchSaved, None);
+        assert!(!saved_lyrics_current(&saved_line, 0, Some(DAY), false, Some(Provider::MusixmatchSaved)));
         // Already holding LRCLib's word-timed lyrics: kept whatever it shows.
         let mut held = set(Provider::LrclibSynced, None);
         held.sources.push(set(Provider::LrclibWord, None).sources.remove(0));

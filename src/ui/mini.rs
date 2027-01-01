@@ -1569,6 +1569,8 @@ impl Mini {
         if all_spaces && self.over_fullscreen && window.isVisible() && window.parentWindow().is_none() {
             let Some(mtm) = objc2::MainThreadMarker::new() else { return };
             let panel = self.over_panel.get_or_insert_with(|| over_panel::OverPanel::new(mtm, window.frame()));
+            // It may have moved while it was hidden.
+            panel.setFrame_display(window.frame(), false);
             panel.setCollectionBehavior(next);
             panel.setLevel(window.level());
             panel.orderFrontRegardless();

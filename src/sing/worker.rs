@@ -157,7 +157,19 @@ impl Mdx {
                 .map_err(e)?,
             #[cfg(target_os = "macos")]
             Ep::CoreMl => b.with_intra_threads(threads).map_err(e)?.with_execution_providers([ort::ep::CoreML::default().build().error_on_failure()]).map_err(e)?,
-            _ => b.with_intra_threads(threads).map_err(e)?.with_inter_threads(1).map_err(e)?.with_intra_op_spinning(false).map_err(e)?,
+            // ONNX Runtime's arena takes over twice the memory the model needs, and keeps it.
+            // Without it, a layer's memory goes back as soon as it's done, for about 5% more time.
+            _ => b
+                .with_intra_threads(threads)
+                .map_err(e)?
+                .with_inter_threads(1)
+                .map_err(e)?
+                .with_intra_op_spinning(false)
+                .map_err(e)?
+                .with_memory_pattern(false)
+                .map_err(e)?
+                .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build().error_on_failure()])
+                .map_err(e)?,
         };
         let s = b.commit_from_file(model_file).map_err(|e| anyhow!("{e}"))?;
         let inp = s.inputs().first().ok_or_else(|| anyhow!("model without inputs"))?.name().to_string();

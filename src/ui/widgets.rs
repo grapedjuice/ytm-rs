@@ -670,7 +670,7 @@ fn has_namesake(links: &[Link], i: usize) -> bool {
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     // A theme's own icon for it. Most have none.
-    if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
+    if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color, None)) {
         return;
     }
     let glyph = if glyph == theme::icon::PLAYLIST { theme::icon::LIST_MUSIC } else { glyph };
@@ -713,7 +713,7 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
 /// icon font only has the outline, and a liked song needs to read at a glance.
 pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32) {
     let inside = (fill > 0.0).then(|| fill_color.gamma_multiply(fill.min(1.0)));
-    if super::vector::paint_filled(ui, "like", center, size * 1.2, outline, inside) {
+    if super::vector::paint_hovered(ui, "like", center, size * 1.2, outline, inside) {
         return;
     }
     if fill > 0.0 {
@@ -827,7 +827,7 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
 
 /// A font icon turned about its middle.
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
-    if super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
+    if super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color, None)) {
         return;
     }
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
@@ -927,7 +927,10 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Optio
         draw(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, fg);
         x += icon_w;
     } else if let Some(g) = glyph {
-        icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
+        let at = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
+        if !super::vector::paint_living(ui, resp.id, resp.hovered(), g, at, 17.0 * 1.1, fg) {
+            icon_at(ui, at, g, 17.0, fg);
+        }
         x += icon_w;
     }
     if labelled {
@@ -2104,7 +2107,9 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
             super::ratings::unlike_hint(ui, &response);
         }
     } else if let Some(glyph) = glyph {
-        icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
+        if !super::vector::paint_living(ui, response.id, response.hovered(), glyph, pos2(icon_x, rect.center().y), 16.0 * 1.1, color) {
+            icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
+        }
     } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
@@ -2447,7 +2452,7 @@ pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
 
 /// Round button glyph: pause bars while `active` is playing, otherwise a play triangle.
 pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: bool) {
-    if playing && super::vector::paint(ui, "pause", center, r * 2.7, color) {
+    if playing && super::vector::paint_hovered(ui, "pause", center, r * 2.7, color, None) {
         return;
     }
     if playing {
@@ -2463,7 +2468,7 @@ pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: 
 /// A play triangle `r` tall each way from `center`, with its centroid (not its box) there,
 /// so in a round button it looks centred rather than leaning left.
 pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
-    if super::vector::paint(ui, "play", center, r * 2.9, color) {
+    if super::vector::paint_hovered(ui, "play", center, r * 2.9, color, None) {
         return;
     }
     let pts = vec![
@@ -2475,7 +2480,7 @@ pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
 }
 
 pub fn pause_bars(ui: &Ui, center: Pos2, r: f32, color: Color32) {
-    if super::vector::paint(ui, "pause", center, r * 2.7, color) {
+    if super::vector::paint_hovered(ui, "pause", center, r * 2.7, color, None) {
         return;
     }
     for dx in [-r * 0.45, r * 0.45] {

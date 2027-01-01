@@ -822,7 +822,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let icon_fg = theme::with_alpha(icon_fg, lerp(idle..=1.0, (h + s).min(1.0)));
         let slid = item.slide * h;
         let icon_y = if under.is_some() { rect.center().y - 9.0 } else { rect.center().y };
-        icon_at(ui, pos2(if under.is_some() { rect.center().x } else { x0 + icon_x + slid }, icon_y), glyph, 19.0, icon_fg);
+        let icon_c = pos2(if under.is_some() { rect.center().x } else { x0 + icon_x + slid }, icon_y);
+        if !super::vector::paint_living(ui, resp.id, resp.hovered() || resp.clicked(), glyph, icon_c, 19.0 * 1.1, icon_fg) {
+            icon_at(ui, icon_c, glyph, 19.0, icon_fg);
+        }
         if let Some(g) = under {
             ui.painter().galley(pos2(rect.center().x, rect.center().y + 14.0) - g.size() / 2.0, g, icon_fg);
         }

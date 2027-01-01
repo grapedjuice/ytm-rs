@@ -1857,6 +1857,65 @@ pub struct VectorIcon {
     /// Drawn as a line this wide with round ends, in the path's units, instead of filled.
     #[serde(default)]
     pub stroke: f32,
+    /// What it does when the pointer comes over it. None: it stays still.
+    #[serde(default)]
+    pub moves: Vec<IconMove>,
+    /// On `like` and `dislike`: pieces fly off it as it's clicked.
+    #[serde(default)]
+    pub burst: bool,
+}
+
+/// One movement of an icon's gesture, once through its values.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconMove {
+    /// Which of its pieces move: the path's `M`s, in order from 0. None: all of them.
+    #[serde(default)]
+    pub pieces: Vec<usize>,
+    /// The point they move around, in a box of 24.
+    #[serde(default = "icon_middle")]
+    pub around: [f32; 2],
+    pub how: MoveKind,
+    /// The values it goes through, evenly spaced.
+    pub keys: Vec<f32>,
+    /// How long it takes, and how long it waits first.
+    pub secs: f32,
+    #[serde(default)]
+    pub delay: f32,
+}
+
+fn icon_middle() -> [f32; 2] {
+    [12.0, 12.0]
+}
+
+/// How an icon's pieces move, and what its values are.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveKind {
+    /// Turns, in degrees.
+    Turn,
+    /// Waves like a flag, in degrees.
+    Wave,
+    /// Moves sideways, in a box of 24.
+    Slide,
+    /// Moves down, in a box of 24.
+    Lift,
+    /// Stretches up and down, as a factor.
+    Tall,
+    /// Grows, as a factor.
+    Grow,
+    /// Fades, as an opacity.
+    Show,
+}
+
+impl MoveKind {
+    /// The value that leaves a piece as it is.
+    pub fn rest(self) -> f32 {
+        match self {
+            Self::Turn | Self::Wave | Self::Slide | Self::Lift => 0.0,
+            Self::Tall | Self::Grow | Self::Show => 1.0,
+        }
+    }
 }
 
 /// The queue's rows, where they differ from every other list's.

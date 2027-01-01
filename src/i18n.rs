@@ -90,6 +90,7 @@ pub const LANGUAGES: &[Language] = &[
     language("ar", "ar"),
     language("he-IL", "he"),
     language("hi-IN", "hi"),
+    language("ml-IN", "ml"),
     language("id-ID", "id"),
     language("vi-VN", "vi"),
     language("th-TH", "th"),

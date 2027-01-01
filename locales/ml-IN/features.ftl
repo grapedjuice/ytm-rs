@@ -1,0 +1,33 @@
+### Additional app features.
+
+comment-more = കൂടുതൽ കമന്റുകൾ കാണിക്കുക
+comment-more-replies = കൂടുതൽ മറുപടികൾ കാണിക്കുക
+comment-sort-failed = കമന്റുകൾ ക്രമീകരിക്കാനായില്ല.
+comment-like-failed = ആ കമന്റ് ലൈക്ക് ചെയ്യാനായില്ല.
+comment-post-failed = നിങ്ങളുടെ കമന്റ് പോസ്റ്റ് ചെയ്യാനായില്ല. എഴുതിയത് ഫീൽഡിൽ തന്നെയുണ്ട്.
+comment-reply-failed = നിങ്ങളുടെ മറുപടി പോസ്റ്റ് ചെയ്യാനായില്ല. എഴുതിയത് ഫീൽഡിൽ തന്നെയുണ്ട്.
+comment-posted = കമന്റ് പോസ്റ്റ് ചെയ്തു.
+comment-reply-posted = മറുപടി പോസ്റ്റ് ചെയ്തു.
+comment-loading = കമന്റുകൾ ലോഡ് ചെയ്യുന്നു…
+comment-loading-replies = മറുപടികൾ ലോഡ് ചെയ്യുന്നു…
+comment-disabled = ഈ പാട്ടിന് കമന്റുകൾ ഓഫാക്കിയിരിക്കുന്നു.
+comment-load-failed = കമന്റുകൾ ലോഡ് ചെയ്യാനായില്ല.
+comment-retry = ഇവ ലോഡ് ചെയ്യാനായില്ല. വീണ്ടും ശ്രമിക്കുക
+comment-posting = നിങ്ങളുടെ കമന്റ് പോസ്റ്റ് ചെയ്യുന്നു…
+comment-posting-reply = നിങ്ങളുടെ മറുപടി പോസ്റ്റ് ചെയ്യുന്നു…
+comment-replies-unavailable = ഈ കമന്റിന് മറുപടി നൽകാൻ YouTube അനുവദിക്കുന്നില്ല.
+comment-unavailable = ഇവിടെ കമന്റ് ചെയ്യാൻ YouTube അനുവദിക്കുന്നില്ല.
+comment-sign-in-like = കമന്റുകൾ ലൈക്ക് ചെയ്യാൻ സൈൻ ഇൻ ചെയ്യുക.
+comment-like-unavailable = ഈ കമന്റ് ലൈക്ക് ചെയ്യാൻ YouTube അനുവദിക്കുന്നില്ല.
+comment-newest = ഏറ്റവും പുതിയവ
+comment-top = മികച്ചവ
+comment-empty = ഇതുവരെ കമന്റുകളില്ല.
+comment-sign-in = കമന്റ് ചെയ്യാൻ സൈൻ ഇൻ ചെയ്യുക
+comment-new = കമന്റ് ചേർക്കുക…
+comment-compose-disabled = ഇവിടെ കമന്റ് ചെയ്യാനാവില്ല
+comment-reply = മറുപടി നൽകുക
+comment-hide-replies = മറുപടികൾ മറയ്ക്കുക
+comment-reply-count = മറുപടികൾ ({ $count })
+comment-new-reply = മറുപടി ചേർക്കുക…
+comment-sign-in-reply = മറുപടി നൽകാൻ സൈൻ ഇൻ ചെയ്യുക
+comment-post = പോസ്റ്റ് ചെയ്യുക

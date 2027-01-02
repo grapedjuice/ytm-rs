@@ -1,10 +1,30 @@
 {
   description = "Aeri, a native YouTube Music client";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    # The newest stable release and nightly. The release workflow moves the
+    # `stable` and `nightly` branches to each new release or nightly. flake.lock
+    # records the commit each branch was at; `nix flake update` moves to the
+    # newest.
+    aeri-stable = {
+      url = "github:grapedjuice/aeri/stable";
+      flake = false;
+    };
+    aeri-nightly = {
+      url = "github:grapedjuice/aeri/nightly";
+      flake = false;
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      aeri-stable,
+      aeri-nightly,
+    }:
     let
       supportedSystems = [
         "x86_64-linux"
@@ -13,26 +33,16 @@
 
       forAllSystems = fn: nixpkgs.lib.genAttrs supportedSystems (system: fn system);
       pkgs = system: nixpkgs.legacyPackages.${system};
-
-      # The newest stable release and nightly. The release workflow sets these
-      # to the commit of each new release and nightly; `nix flake update` (or
-      # the new rev in flake.lock) picks the change up.
-      release = { version = "0.5.2"; rev = "fefcf5bfb673fc21d9ac8fe77799a9d099ecaa76"; };
-      nightly = { version = "0.5.3-nightly.20270101"; rev = "f2cb2d82bc9d008d255721ee92d3b4eb3d9e130d"; };
-
-      # Fetched by rev, so no hash to keep: the commit pins the tree.
-      sourceOf = channel: builtins.fetchGit {
-        url = "https://github.com/grapedjuice/aeri";
-        inherit (channel) rev;
-      };
       packageOf = system: src: (pkgs system).callPackage "${src}/linux/package.nix" { };
     in
     {
       packages = forAllSystems (system: {
-        # Newest stable release.
-        aeri = packageOf system (sourceOf release);
-        # Newest nightly.
-        aeri-nightly = packageOf system (sourceOf nightly);
+        # Newest stable release, built from the stable branch.
+        aeri = packageOf system aeri-stable;
+        # The package's name before the app was renamed: the same as aeri.
+        ytm-rs = self.packages.${system}.aeri;
+        # Newest nightly, built from the nightly branch.
+        aeri-nightly = packageOf system aeri-nightly;
         # This checkout: main, or the commit the flake is at.
         aeri-edge = packageOf system ./.;
         default = self.packages.${system}.aeri;
@@ -45,6 +55,10 @@
         aeri = {
           type = "app";
           program = "${self.packages.${system}.aeri}/bin/ytm-rs";
+        };
+        ytm-rs = {
+          type = "app";
+          program = "${self.packages.${system}.ytm-rs}/bin/ytm-rs";
         };
         aeri-nightly = {
           type = "app";

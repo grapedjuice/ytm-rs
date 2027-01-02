@@ -33,9 +33,9 @@ on:
         type: boolean
         default: false
 
-# The jobs that build only read. The two that publish, `attach` and `nightly`, may write,
-# and run nothing of anyone else's but GitHub's own actions. Actions are pinned to a commit
-# throughout, since a tag can be moved to other code.
+# The jobs that build only read. The three that publish, `attach`, `nightly` and `channels`,
+# may write, and run nothing of anyone else's but GitHub's own actions. Actions are pinned to
+# a commit throughout, since a tag can be moved to other code.
 permissions:
   contents: read
 
@@ -552,13 +552,11 @@ jobs:
             gh release delete "$tag" --yes --cleanup-tag
           done
 
-  # The flake's aeri and aeri-nightly packages build the newest release and
-  # nightly from the release and nightly pins in flake.nix. After a release is
-  # published, point the pin at its commit and push it to main: no pull request
-  # for anyone to merge, and nothing to do by hand. `nix flake update` then
-  # moves a user to the new release. The push starts no workflow runs when it
-  # uses the default GITHUB_TOKEN; set a PAT in the CHANNELS_TOKEN secret when
-  # it must start one.
+  # The flake's aeri and aeri-nightly packages build the newest release and nightly
+  # from the stable and nightly branches: after a release or nightly is published,
+  # move the matching branch to its commit here. There are no pins to update, and
+  # nothing to do by hand. `nix flake update` then moves a user to the new build.
+  # The push uses the default GITHUB_TOKEN, which starts no workflow runs.
   channels:
     needs: [prepare, attach, nightly]
     if: >-
@@ -568,29 +566,26 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: main
-          token: ${{ secrets.CHANNELS_TOKEN || github.token }}
-
-      - name: Update the release pins in flake.nix
+      - name: Move the stable or nightly branch
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
           REV: ${{ github.sha }}
           NIGHTLY: ${{ needs.nightly.result }}
         run: |
-          if [ "$NIGHTLY" = success ]; then channel=nightly; else channel=release; fi
-          sed -i -E "s|^( *)${channel} = .*|\1${channel} = { version = \"${VERSION}\"; rev = \"${REV}\"; };|" flake.nix
-          if git diff --quiet; then
-            echo "$channel is already at $VERSION ($REV)"
-            exit 0
+          if [ "$NIGHTLY" = success ]; then branch=nightly; else branch=stable; fi
+          # Only move stable to a release that is published, not a draft.
+          if [ "$branch" = stable ]; then
+            draft=$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null || true)
+            if [ "$draft" != false ]; then
+              echo "release v$VERSION is not published yet; stable stays where it is"
+              exit 0
+            fi
           fi
-          git diff flake.nix
-          git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m "nix: $channel channel at $VERSION" -- flake.nix
-          for try in 1 2 3; do
-            git push origin HEAD:main && break
-            [ "$try" = 3 ] && exit 1
-            git pull --rebase origin main
-          done
+          if gh api --method PATCH "repos/$GH_REPO/git/refs/heads/$branch" -F sha="$REV" -F force=true >/dev/null 2>&1; then
+            echo "moved $branch to $VERSION ($REV)"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$REV" >/dev/null
+            echo "created $branch at $VERSION ($REV)"
+          fi

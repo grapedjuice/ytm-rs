@@ -833,7 +833,8 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
 
 fn room_entries(state: RoomState, previous: &[Entry]) -> Vec<Entry> {
     let RoomState { queue, entries, by, owner, .. } = state;
-    let rows: Vec<(Track, Option<QueueEntry>)> = if entries.len() == queue.len() {
+    let has_occurrence_ids = entries.len() == queue.len();
+    let rows: Vec<(Track, Option<QueueEntry>)> = if has_occurrence_ids {
         queue.into_iter().zip(entries).collect()
     } else {
         // Older hosts only provided one attribution per song.
@@ -850,7 +851,15 @@ fn room_entries(state: RoomState, previous: &[Entry]) -> Vec<Entry> {
     let mut available: Vec<&Entry> = previous.iter().collect();
     rows.into_iter()
         .map(|(track, jam)| {
-            let id = available.iter().position(|old| same_room_row(old, &track, jam.as_ref())).map(|at| available.remove(at).id);
+            // A host occurrence id names the row; a row without one is matched by track
+            // and attribution, as every row of an older host is.
+            let id = available
+                .iter()
+                .position(|old| match (has_occurrence_ids, jam.as_ref()) {
+                    (true, Some(jam)) => old.jam.as_deref().is_some_and(|old| old.id == jam.id),
+                    _ => same_room_row(old, &track, jam.as_ref()),
+                })
+                .map(|at| available.remove(at).id);
             match id {
                 Some(id) => Entry::with_id(id, track, jam),
                 None => Entry::new(track, jam),
@@ -1263,6 +1272,9 @@ fn room(app: &mut App, ui: &mut Ui) {
 
 #[cfg(test)]
 mod order_tests {
+    use std::collections::{HashMap, HashSet};
+
+    use super::super::queue::EntryId;
     use super::{Entry, GuestCap, QueueEntry, RoomState, Tick, Track, by_listener, host_state, owned_count, room_entries};
 
     #[test]
@@ -1326,6 +1338,218 @@ mod order_tests {
         let paused = RoomState { playing: false, ..playing };
         let updated = room_entries(paused, &guest);
         assert_eq!(updated.iter().map(|entry| entry.id).collect::<Vec<_>>(), ids);
+    }
+
+    fn jam_row(track: &Track, id: &str, owner: &str, by: Option<&str>) -> Entry {
+        Entry::new(
+            track.clone(),
+            Some(QueueEntry { id: id.to_owned(), owner: owner.to_owned(), by: by.map(str::to_owned) }),
+        )
+    }
+
+    fn snapshot(rows: &[Entry], playing: bool) -> RoomState {
+        let tick = Tick { vid: String::new(), pos: 0, playing };
+        let wire = serde_json::to_vec(&host_state(rows, 0, &tick, GuestCap::default(), false)).unwrap();
+        serde_json::from_slice(&wire).unwrap()
+    }
+
+    fn reconcile(previous: &[Entry], rows: &[Entry]) -> Vec<Entry> {
+        room_entries(snapshot(rows, true), previous)
+    }
+
+    #[derive(Default)]
+    struct History {
+        /// The guest identity of every host occurrence UUID that has appeared.
+        by_uuid: HashMap<String, EntryId>,
+        /// The guest identities of the host rows without an occurrence UUID, per track,
+        /// in the previous snapshot.
+        by_track: HashMap<String, HashSet<EntryId>>,
+        /// Every guest identity these snapshots have assigned.
+        seen: HashSet<EntryId>,
+    }
+
+    impl History {
+        fn record(&mut self, host: &[Entry], guest: &[Entry], context: &str) {
+            assert_eq!(guest.len(), host.len(), "{context}");
+            let mut current = HashSet::new();
+            let mut unowned: HashMap<String, HashSet<EntryId>> = HashMap::new();
+            for (host_row, guest_row) in host.iter().zip(guest) {
+                assert_eq!(guest_row.track.id, host_row.track.id, "{context}");
+                assert!(current.insert(guest_row.id), "{context}: two guest rows share one identity");
+                match (&host_row.jam, &guest_row.jam) {
+                    (Some(host_jam), Some(guest_jam)) => {
+                        assert_eq!(guest_jam.id, host_jam.id, "{context}: a row belongs to another occurrence");
+                        assert_eq!(guest_jam.owner, host_jam.owner, "{context}");
+                        assert_eq!(guest_jam.by, host_jam.by, "{context}");
+                        match self.by_uuid.get(host_jam.id.as_str()).copied() {
+                            Some(id) => assert_eq!(guest_row.id, id, "{context}: {} lost its identity", host_jam.id),
+                            None => {
+                                assert!(
+                                    !self.seen.contains(&guest_row.id),
+                                    "{context}: {} took an earlier row's identity",
+                                    host_jam.id
+                                );
+                                self.by_uuid.insert(host_jam.id.clone(), guest_row.id);
+                            }
+                        }
+                    }
+                    (None, None) => {
+                        unowned.entry(host_row.track.id.clone()).or_default().insert(guest_row.id);
+                    }
+                    _ => panic!("{context}: a row's occurrence id changed between host snapshots"),
+                }
+            }
+
+            for (track, now) in &unowned {
+                let old = self.by_track.get(track).cloned().unwrap_or_default();
+                for &id in now {
+                    assert!(
+                        old.contains(&id) || !self.seen.contains(&id),
+                        "{context}: a row of {track} took an earlier row's identity"
+                    );
+                }
+                if now.len() >= old.len() {
+                    assert!(
+                        old.iter().all(|id| now.contains(id)),
+                        "{context}: a row of {track} lost its identity"
+                    );
+                } else {
+                    assert!(
+                        now.iter().all(|id| old.contains(id)),
+                        "{context}: a row of {track} took a new identity while the track shrank"
+                    );
+                }
+            }
+            self.by_track = unowned;
+            self.seen.extend(current);
+        }
+    }
+
+    #[test]
+    fn guest_rows_keep_each_host_occurrences_identity_across_refreshes() {
+        let song = Track { id: "same-song".into(), ..Default::default() };
+        let other = Track { id: "other-song".into(), ..Default::default() };
+        let plain = Track { id: "host-song".into(), ..Default::default() };
+        let mut history = History::default();
+
+        let mut host = vec![
+            jam_row(&song, "u1", "a", Some("Alice")),
+            jam_row(&song, "u2", "a", Some("Alice")),
+            jam_row(&other, "u3", "b", Some("Bob")),
+            Entry::from(song.clone()),
+            Entry::from(plain.clone()),
+            Entry::from(plain.clone()),
+        ];
+        let mut guest = reconcile(&[], &host);
+        history.record(&host, &guest, "initial");
+
+        // A room update that changes only playback leaves every identity in place.
+        guest = room_entries(snapshot(&host, false), &guest);
+        history.record(&host, &guest, "pause");
+
+        // Removing the first of two same-song, same-attribution occurrences keeps the survivor's identity.
+        host.remove(0);
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "remove the first duplicate");
+
+        // A new occurrence of the same song and attribution is new, even beside the survivor.
+        host.insert(1, jam_row(&song, "u4", "a", Some("Alice")));
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "insert a duplicate");
+
+        // Swapping the two same-song, same-attribution occurrences moves their identities with them.
+        host.swap(0, 1);
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "swap the duplicates");
+
+        // Changing the attribution of an occurrence does not change which occurrence it is.
+        host[0] = jam_row(&song, "u4", "someone-else", Some("Bob"));
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "change an attribution");
+
+        // A permutation with attributed and unattributed rows moves nothing but their positions.
+        host = vec![
+            host[5].clone(),
+            host[1].clone(),
+            host[0].clone(),
+            host[3].clone(),
+            host[4].clone(),
+            host[2].clone(),
+        ];
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "permute");
+
+        // Removing one of two indistinguishable unattributed rows leaves the other's identity set intact.
+        host.remove(0);
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "remove an unattributed duplicate");
+
+        // An added unattributed row gets a fresh identity, not the removed row's.
+        host.push(Entry::from(plain));
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "insert an unattributed duplicate");
+
+        host.clear();
+        guest = reconcile(&guest, &host);
+        history.record(&host, &guest, "empty");
+    }
+
+    #[test]
+    fn legacy_snapshots_reconcile_by_track_and_attribution_without_sharing_an_identity() {
+        let song = Track { id: "same-song".into(), ..Default::default() };
+        let other = Track { id: "other-song".into(), ..Default::default() };
+        let plain = Track { id: "host-song".into(), ..Default::default() };
+        let rows = vec![
+            jam_row(&song, "u1", "a", Some("Alice")),
+            jam_row(&song, "u2", "a", Some("Alice")),
+            jam_row(&other, "u3", "a", Some("Alice")),
+            Entry::from(plain),
+        ];
+        let legacy = |rows: &[Entry]| {
+            let mut state = snapshot(rows, true);
+            state.entries.clear();
+            let wire = serde_json::to_vec(&state).unwrap();
+            serde_json::from_slice::<RoomState>(&wire).unwrap()
+        };
+
+        let initial = room_entries(legacy(&rows), &[]);
+        assert_eq!(
+            initial.iter().map(|entry| entry.track.id.as_str()).collect::<Vec<_>>(),
+            ["same-song", "same-song", "other-song", "host-song"]
+        );
+        let identities = initial.iter().map(|entry| entry.id).collect::<HashSet<_>>();
+        assert_eq!(identities.len(), rows.len(), "every row gets a distinct identity");
+        let song_identities = initial[..2].iter().map(|entry| entry.id).collect::<HashSet<_>>();
+        assert_eq!(song_identities.len(), 2, "indistinguishable rows still have distinct identities");
+        assert!(initial[3].jam.is_none(), "an unattributed row stays unattributed");
+
+        let reordered = vec![rows[3].clone(), rows[2].clone(), rows[1].clone(), rows[0].clone()];
+        let refreshed = room_entries(legacy(&reordered), &initial);
+        assert_eq!(
+            refreshed.iter().map(|entry| entry.track.id.as_str()).collect::<Vec<_>>(),
+            ["host-song", "other-song", "same-song", "same-song"]
+        );
+        assert_eq!(refreshed[0].id, initial[3].id, "an unattributed row keeps its identity");
+        assert!(refreshed[0].jam.is_none(), "an unattributed row stays unattributed");
+        assert_eq!(
+            refreshed[1].id, initial[2].id,
+            "a row with its own track keeps its identity even when another track has the same attribution"
+        );
+        assert_eq!(
+            refreshed[2..].iter().map(|entry| entry.id).collect::<HashSet<_>>(),
+            song_identities,
+            "the two same-song rows keep both identities, one each"
+        );
+
+        let survivor = room_entries(legacy(&rows[..1]), &refreshed);
+        assert_eq!(survivor.len(), 1);
+        assert!(song_identities.contains(&survivor[0].id), "the survivor keeps one of the two identities");
+        let other_survivor = room_entries(legacy(&rows[1..2]), &refreshed);
+        assert_eq!(other_survivor.len(), 1);
+        assert!(
+            song_identities.contains(&other_survivor[0].id),
+            "the other occurrence keeps one of the two identities"
+        );
     }
 
     /// The owners in By listener's order.

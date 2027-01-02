@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::lyrics::{LyricsSet, lacks};
 use crate::model::Track;
 
 /// How long a song is heard, its lyrics nowhere on screen, before they're asked for
@@ -215,9 +216,84 @@ impl LyricEdits {
     }
 }
 
+/// Whether an `answer` for `video_id`'s lyrics is left out for the ones `held`: it was asked
+/// for before a service was switched on (one that isn't in `off`), and theirs, asked for
+/// after, came first. Lyrics that are empty or that a source failed to add to don't keep it
+/// out, and with either of them `custom`, `LyricEdits` alone says which stays.
+pub fn outdated(answer: &LyricsSet, video_id: &str, held: Option<&(String, LyricsSet)>, custom: bool, off: u8) -> bool {
+    let whole = |l: &LyricsSet| !l.sources.is_empty() && !l.incomplete && !lacks(l.not_asked, off);
+    !custom && lacks(answer.not_asked, off) && held.is_some_and(|(id, l)| id == video_id && whole(l))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lyrics::{Lyrics, Provider, Sync, service};
+
+    /// Lyrics from `provider`, looked up without the services in `not_asked`.
+    fn lyrics(provider: Provider, not_asked: u8) -> LyricsSet {
+        let l = Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison: None };
+        LyricsSet { not_asked, ..LyricsSet::new(vec![l], false) }
+    }
+
+    /// LRCLib was switched on between these two, and NetEase is off.
+    fn before_and_after() -> (LyricsSet, LyricsSet) {
+        (lyrics(Provider::UnisonSynced, service::LRCLIB | service::NETEASE), lyrics(Provider::LrclibSynced, service::NETEASE))
+    }
+
+    /// What's held for "a" after these answers for it came in turn.
+    fn held_after(answers: [&LyricsSet; 2], off: u8) -> Provider {
+        let mut held = None;
+        for answer in answers {
+            if !outdated(answer, "a", held.as_ref(), false, off) {
+                held = Some(("a".to_owned(), answer.clone()));
+            }
+        }
+        held.unwrap().1.sources[0].provider
+    }
+
+    #[test]
+    fn an_older_answer_that_comes_last_leaves_the_newer_one() {
+        let (older, newer) = before_and_after();
+        assert_eq!(held_after([&older, &newer], service::NETEASE), Provider::LrclibSynced);
+        assert_eq!(held_after([&newer, &older], service::NETEASE), Provider::LrclibSynced);
+        // LRCLib is off again: neither lacks anything, so the last one stands.
+        assert_eq!(held_after([&newer, &older], service::NETEASE | service::LRCLIB), Provider::UnisonSynced);
+    }
+
+    #[test]
+    fn an_older_answer_is_taken_over_lyrics_that_are_empty_or_miss_a_source() {
+        let (older, newer) = before_and_after();
+        let empty = LyricsSet { sources: vec![], ..newer.clone() };
+        let partial = LyricsSet { incomplete: true, ..newer };
+        // Or that lack a service themselves, as the first answer of all.
+        for held in [Some(empty), Some(partial), Some(older.clone()), None] {
+            let held = held.map(|l| ("a".to_owned(), l));
+            assert!(!outdated(&older, "a", held.as_ref(), false, service::NETEASE), "{held:?}");
+        }
+    }
+
+    #[test]
+    fn another_songs_lyrics_do_not_keep_an_answer_out() {
+        let (older, newer) = before_and_after();
+        let held = Some(("b".to_owned(), newer));
+        assert!(!outdated(&older, "a", held.as_ref(), false, service::NETEASE));
+        assert!(outdated(&older, "b", held.as_ref(), false, service::NETEASE));
+    }
+
+    /// No service was asked for custom lyrics, or (saved before that was noted) only NetEase
+    /// wasn't: neither keeps them out, nor the lyrics that come back after a reset.
+    #[test]
+    fn custom_lyrics_go_by_their_edits_alone() {
+        let (older, newer) = before_and_after();
+        for not_asked in [!0, service::NETEASE] {
+            let own = lyrics(Provider::LocalSynced, not_asked);
+            for (answer, held) in [(&own, &newer), (&older, &own)] {
+                let held = Some(("a".to_owned(), held.clone()));
+                assert!(!outdated(answer, "a", held.as_ref(), true, service::NETEASE));
+            }
+        }
+    }
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), ..Default::default() }

@@ -1560,8 +1560,12 @@ impl App {
         }
         tempo.put_in(&self.audio.status.speed_arc());
         if self.sound_waits() {
+            if std::mem::take(&mut self.eq_output_due) {
+                self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, 0);
+            }
             return;
         }
+        self.eq_output_due = false;
         // Crossfaded into, they come in along with the song.
         let over = self.song_sound.crossfading_into.take().map_or(0, |generation| self.audio.status.fades_in(generation));
         // Told again even when they're the same: skipped to in the middle of a crossfade, its

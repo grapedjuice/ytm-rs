@@ -20,6 +20,7 @@ pub use crate::stream::TrackDecoder;
 mod at_rate;
 pub mod bass;
 pub mod eq;
+pub mod eq_profiles;
 mod improve;
 pub mod limiter;
 pub mod reverb;
@@ -157,6 +158,12 @@ fn now_ms() -> u64 {
 }
 
 #[derive(Default)]
+struct EqProfileSettings {
+    profiles: eq_profiles::Profiles,
+    song: Option<eq_profiles::Profile>,
+}
+
+#[derive(Default)]
 pub struct AudioStatus {
     pub position_ms: AtomicU64,
     /// When `position_ms` was sampled (ms since EPOCH), for smooth extrapolation.
@@ -225,6 +232,11 @@ pub struct AudioStatus {
     cast_clock: AtomicBool,
     /// How the network speakers picked are doing, for "Play on" to show.
     remote: std::sync::Mutex<RemoteState>,
+    /// Settings the output thread uses before it starts sending samples to a new device.
+    eq_profiles: std::sync::Mutex<EqProfileSettings>,
+    /// The stable identity of the endpoint actually receiving the mix, not the output
+    /// selector's "System default" sentinel. Read and written outside the audio callback.
+    active_output: Arc<std::sync::Mutex<Option<String>>>,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
     crossfade_style: AtomicU32,
@@ -277,6 +289,26 @@ pub struct AudioStatus {
 }
 
 impl AudioStatus {
+    fn apply_output_eq(&self, id: Option<&str>) {
+        let settings = self.eq_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let profile = settings.song.unwrap_or_else(|| settings.profiles.resolve(id));
+        self.eq.set_profile(profile.on, &profile.gains);
+    }
+
+    /// The endpoint currently receiving audio, if its identity could be resolved.
+    pub fn active_output(&self) -> Option<String> {
+        self.active_output.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn output_changed(&self, told: &mut Option<String>) -> bool {
+        let output_now = self.active_output();
+        if output_now == *told {
+            return false;
+        }
+        *told = output_now;
+        true
+    }
+
     /// A song at the mixer's rate, including one prepared ahead for gapless playback.
     pub(crate) fn tempo<S: rodio::Source>(&self, decoder: S, speed: Arc<tempo::Speed>, at: Duration, pos: Arc<AtomicU64>) -> tempo::Tempo<S> {
         let rate = self.mixer_rate.get().copied().unwrap_or_else(|| decoder.sample_rate());
@@ -1028,6 +1060,12 @@ impl AudioHandle {
         self.status.eq.set_over(on, gains, no_clip, over);
     }
 
+    /// Keeps the output thread's first samples in step with the UI's current profiles.
+    pub fn set_eq_profiles(&self, profiles: &eq_profiles::Profiles, song: Option<eq_profiles::Profile>) {
+        *self.status.eq_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            EqProfileSettings { profiles: profiles.clone(), song };
+    }
+
     /// Takes effect at once, gliding there.
     pub fn set_stereo(&self, s: stereo::Settings) {
         self.status.stereo.set(s);
@@ -1549,6 +1587,7 @@ struct Output {
     /// The device in use (cpal's id, or the speakers' `Destination::key`), to notice the
     /// default changing.
     device: Option<String>,
+    active_output: Arc<std::sync::Mutex<Option<String>>>,
     /// Where the user picked; Windows' default stands in while it's not there.
     destination: Destination,
     /// Set by the device's error callback.
@@ -1588,6 +1627,7 @@ impl Output {
             notice: None,
             speaker_level: None,
             device: None,
+            active_output: status.active_output.clone(),
             destination,
             lost,
             checked: Instant::now(),
@@ -1611,6 +1651,10 @@ impl Output {
         self.sink = None;
         self.remote = None;
         self.connecting = None;
+    }
+
+    fn clear_active_output(&self) {
+        *self.active_output.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Whether the speakers in use pause themselves: see `destination::Stream::pauses`.
@@ -1693,6 +1737,7 @@ impl Output {
         };
         let bridge = Bridge::new(source, self.slot.clone(), status, kind.rate(), true);
         let volume = session.volume();
+        status.apply_output_eq(self.device.as_deref());
         match session.play(bridge, has_track, self.reporter(tx)) {
             Ok(stream) => {
                 self.speaker_level = volume;
@@ -1701,6 +1746,7 @@ impl Output {
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
+                *self.active_output.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.device.clone();
                 true
             }
             // The bridge, dropped, gave the mixer back.
@@ -1757,9 +1803,11 @@ impl Output {
         status.remote_gone();
         let report = self.reporter(tx);
         let Some(device) = target(card(&self.destination)) else {
+            self.clear_active_output();
             return false;
         };
         let id = device_id(&device);
+        let profile_id = eq_profile_id(&device);
         // One that plays on is only logged, and not each time: a buffer can come late many
         // times a second.
         let mut glitch: Option<(Instant, u32)> = None;
@@ -1806,14 +1854,19 @@ impl Output {
                 // A picked device failing isn't the default's (but the default standing in
                 // for a picked device that's gone is).
                 forget_stand_in(id.as_deref().filter(|&i| card(&self.destination) != Some(i)));
+                self.clear_active_output();
                 return false;
             }
         };
-        let Some(source) = self.take_source() else { return false };
+        let Some(source) = self.take_source() else {
+            self.clear_active_output();
+            return false;
+        };
         let mut sink = sink;
         sink.log_on_drop(false);
         // A mono device would keep only the left of what it's given: balanced right, nothing.
         let stereo = sink.config().channel_count().get() >= 2;
+        status.apply_output_eq(profile_id.as_deref());
         sink.mixer().add(Bridge::new(source, self.slot.clone(), status, sink.config().sample_rate(), stereo));
         // The position counts samples handed to the device; it plays them a buffer later
         // (rodio asks for ~50 ms), plus the shared-mode device period (~10 ms) and the
@@ -1830,6 +1883,7 @@ impl Output {
         log::info!("audio: output device {:?} at {} Hz, {} channels, {}", id, rate, config.channel_count(), config.sample_format());
         self.sink = Some(sink);
         self.device = id;
+        *self.active_output.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = profile_id;
         true
     }
 
@@ -2132,6 +2186,13 @@ pub struct OutputDevice {
     pub name: String,
 }
 
+/// A connected output, identified for its saved equalizer profile.
+#[derive(Clone, PartialEq)]
+pub struct EqProfileDevice {
+    pub id: String,
+    pub name: String,
+}
+
 /// The connected output devices, by the names Windows' sound settings show. `picked`, the
 /// one picked in settings, is listed even where it'd be left out (see `offered`).
 pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
@@ -2156,6 +2217,59 @@ pub fn output_devices_filtered(picked: Option<&str>, hide_disconnected: bool) ->
         })
         .collect();
     offered(all, picked)
+}
+
+/// Connected outputs with a stable profile identity. Where a backend has no ID, a
+/// backend-qualified normalized name is used only when it is unambiguous.
+pub fn eq_profile_devices(picked: Option<&str>, hide_disconnected: bool) -> anyhow::Result<Vec<EqProfileDevice>> {
+    let host = rodio::cpal::default_host();
+    let all = host
+        .output_devices()
+        .map_err(|e| anyhow::anyhow!("couldn't enumerate output devices: {e}"))?;
+    let all: Vec<_> = all.collect();
+    let visible_ids: std::collections::HashSet<_> = output_devices_filtered(picked, hide_disconnected)
+        .into_iter()
+        .map(|device| device.id)
+        .collect();
+    let host_name = host.id().name().to_lowercase();
+    let names: Vec<_> = all.iter().map(output_name).collect();
+    let mut out: Vec<_> = all.iter().enumerate().filter_map(|(i, d)| {
+        let name = names[i].as_ref()?;
+        let id = match device_id(d) {
+            Some(id) if visible_ids.contains(&id) => id,
+            Some(_) => return None,
+            None => fallback_eq_profile_id(&host_name, name, &names)?,
+        };
+        Some(EqProfileDevice { id, name: name.clone() })
+    }).collect();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+    Ok(out)
+}
+
+fn normalized_device_name(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn output_name(device: &rodio::cpal::Device) -> Option<String> {
+    device.description().ok().map(|desc| desc.extended().next().unwrap_or(desc.name()).to_owned())
+}
+
+fn fallback_eq_profile_id(host: &str, name: &str, all_names: &[Option<String>]) -> Option<String> {
+    let normalized = normalized_device_name(name);
+    let count = all_names.iter().flatten().filter(|n| normalized_device_name(n) == normalized).count();
+    (count == 1).then(|| format!("fallback:{host}:{normalized}"))
+}
+
+/// Stable identity for the device a stream actually opened.
+fn eq_profile_id(device: &rodio::cpal::Device) -> Option<String> {
+    if let Some(id) = device_id(device) {
+        return Some(id);
+    }
+    let host = rodio::cpal::default_host();
+    let host_name = host.id().name().to_lowercase();
+    let name = output_name(device)?;
+    let all_names: Vec<_> = host.output_devices().ok()?.filter_map(|d| output_name(&d)).map(Some).collect();
+    fallback_eq_profile_id(&host_name, &name, &all_names)
 }
 
 #[derive(Default)]
@@ -2566,7 +2680,13 @@ fn run(
     let mut play_on = false;
     // The song and position last counted toward `listened_us`.
     let mut listened_at: Option<(u64, Duration)> = None;
+    let mut told_output = None;
     loop {
+        // The app picks the output's equalizer profile, and with its window hidden only
+        // looks when woken.
+        if status.output_changed(&mut told_output) {
+            wake();
+        }
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
         // waking to let go of the device.
         let timeout = match idle_since {
@@ -3281,6 +3401,7 @@ fn run(
             dev_lost = None;
             log::info!("audio: dev hook: output device lost");
             output.close();
+            output.clear_active_output();
             output.device = Some("dev-hook-gone".into());
             output.lost.store(true, Ordering::Relaxed);
             let _ = tx.send(AudioCmd::DeviceLost);
@@ -3362,6 +3483,8 @@ fn run(
             idle_since = None;
         } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= IDLE_CLOSE && output.is_open() {
             log::info!("audio: nothing playing, letting go of the output device");
+            // The output stays known: forgetting it would put the global equalizer in, and
+            // the first moment of the next play would be heard with that.
             output.close();
             output.device = None;
             status.remote_gone();
@@ -3537,6 +3660,31 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_output_applies_its_profile_before_its_samples_start() {
+        let (audio, _rx) = AudioHandle::unplayed();
+        let fallback = eq_profiles::Profile { on: false, gains: [0.0; 10] };
+        let device = eq_profiles::Profile { on: true, gains: [5.0; 10] };
+        let mut profiles = eq_profiles::Profiles { fallback, ..Default::default() };
+        profiles.set_device_named("headphones".into(), device, Some("Headphones"));
+        audio.set_eq_profiles(&profiles, None);
+
+        audio.status.apply_output_eq(Some("headphones"));
+
+        assert_eq!(audio.status.eq.requested(), (true, device.gains, false));
+    }
+
+    #[test]
+    fn an_output_switch_wakes_the_app_even_when_it_is_not_rendering() {
+        let status = AudioStatus::default();
+        let mut told = None;
+        assert!(!status.output_changed(&mut told));
+        *status.active_output.lock().unwrap() = Some("headphones".into());
+        assert!(status.output_changed(&mut told));
+        assert_eq!(told.as_deref(), Some("headphones"));
+        assert!(!status.output_changed(&mut told));
+    }
 
     #[test]
     fn only_playing_on_counts_as_listened() {
@@ -3757,6 +3905,17 @@ mod tests {
             assert_eq!(device_id(&d), Some(id.to_string()));
             assert!(id.to_string().starts_with("wasapi:"));
         }
+    }
+
+    #[test]
+    fn a_name_fallback_is_backend_scoped_normalized_and_unambiguous() {
+        let only = [Some("Studio   Headphones".to_owned())];
+        assert_eq!(
+            fallback_eq_profile_id("wasapi", " Studio Headphones ", &only).as_deref(),
+            Some("fallback:wasapi:studio headphones"),
+        );
+        let duplicate = [Some("Studio Headphones".to_owned()), Some(" studio   headphones ".to_owned())];
+        assert_eq!(fallback_eq_profile_id("wasapi", "Studio Headphones", &duplicate), None);
     }
 
     #[test]
@@ -4421,7 +4580,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Let go of while paused: nothing pulls the mixer.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, active_output: Arc::new(std::sync::Mutex::new(None)), destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.5);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.0; 96_000]));
@@ -4439,7 +4598,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Playing, through a device that stopped pulling before it reported itself gone.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, active_output: Arc::new(std::sync::Mutex::new(None)), destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.25);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.5; 96_000]));

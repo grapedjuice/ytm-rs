@@ -1205,6 +1205,21 @@ pub struct App {
     eq_on: bool,
     eq_gains: crate::audio::eq::Gains,
     eq_no_clip: bool,
+    eq_profiles: crate::audio::eq_profiles::Profiles,
+    /// The profiles as the song playing came in, for "Remember for this song".
+    eq_came_in: crate::audio::eq_profiles::Profiles,
+    /// Active-profile edits made during this song are captured by Remember, then rolled back.
+    eq_song_changed_devices: std::collections::BTreeSet<String>,
+    eq_song_changed_global: bool,
+    eq_output_due: bool,
+    /// The profile chosen to edit ("" is the global one); None follows what is heard.
+    eq_profile_pick: Option<String>,
+    eq_profile_devices: Vec<crate::audio::EqProfileDevice>,
+    eq_profile_devices_checked: Option<std::time::Instant>,
+    eq_profile_devices_result: Arc<std::sync::Mutex<Option<Result<Vec<crate::audio::EqProfileDevice>, String>>>>,
+    eq_profile_devices_pending: bool,
+    /// The endpoint the audio engine actually opened, or a stable remote destination key.
+    active_eq_device: Option<String>,
     /// Crossfeed, mono and balance.
     stereo: crate::audio::stereo::Settings,
     /// Playback speed: whether it's on (saved, and it puts a button in the player bar),
@@ -1728,6 +1743,11 @@ impl App {
         let recap = recap::Recap::new(backend.data_dir());
         let recognized = recognized::Recognized::load(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
+        let eq_fallback = crate::audio::eq_profiles::Profile {
+            on: get("eq").is_some_and(|v| v == "1"),
+            gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
+        };
+        let eq_profiles = crate::audio::eq_profiles::Profiles::load(get("eq_device_profiles").as_deref(), eq_fallback);
         let mut app = Self {
             song_sound: song_sound::SongSound::load(backend.data_dir(), get("podcast_speed").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(crate::audio::tempo::MIN_SPEED, crate::audio::tempo::MAX_SPEED)),
             backend,
@@ -2107,9 +2127,20 @@ impl App {
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             crossfade_style: get("crossfade_style").as_deref().map(crate::audio::CrossfadeStyle::from_key).unwrap_or_default(),
-            eq_on: get("eq").is_some_and(|v| v == "1"),
-            eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
+            eq_on: eq_fallback.on,
+            eq_gains: eq_fallback.gains,
             eq_no_clip: get("eq_no_clip").is_none_or(|v| v == "1"),
+            eq_came_in: eq_profiles.clone(),
+            eq_song_changed_devices: Default::default(),
+            eq_song_changed_global: false,
+            eq_output_due: false,
+            eq_profiles,
+            eq_profile_pick: None,
+            eq_profile_devices: Vec::new(),
+            eq_profile_devices_checked: None,
+            eq_profile_devices_result: Arc::new(std::sync::Mutex::new(None)),
+            eq_profile_devices_pending: false,
+            active_eq_device: None,
             stereo: crate::audio::stereo::Settings {
                 crossfeed: get("crossfeed").map(|v| crate::audio::stereo::Crossfeed::from_key(&v)).unwrap_or_default(),
                 mono: get("mono").is_some_and(|v| v == "1"),
@@ -2346,6 +2377,7 @@ impl App {
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
+        app.audio.set_eq_profiles(&app.eq_profiles, None);
         app.audio.set_stereo(app.stereo);
         // The entry starts the copy that wrote it: point it at this one, in case it moved.
         if app.autostart != crate::autostart::Start::Off
@@ -3248,6 +3280,7 @@ impl eframe::App for App {
         self.sync_phones(ctx);
         self.save_phones(ctx, frame);
         self.sync_speaker_search(ctx);
+        self.sync_active_eq_profile();
         self.sync_song_sound();
         self.sync_tempo();
         self.sync_discord(ctx);
@@ -4136,10 +4169,11 @@ impl App {
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
-        // Not a remembered song's, when one is playing.
+        storage.set_string("eq_device_profiles", self.eq_profiles.save_devices());
+        // The global equalizer, not a song's or an output's.
         let usual = self.usual_sound();
-        storage.set_string("eq", b(usual.eq.on));
-        storage.set_string("eq_gains", usual.eq.gains.map(|g| g.to_string()).join(","));
+        storage.set_string("eq", b(self.eq_profiles.fallback.on));
+        storage.set_string("eq_gains", self.eq_profiles.fallback.gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));
         storage.set_string("crossfeed", self.stereo.crossfeed.key().to_owned());
         storage.set_string("mono", b(self.stereo.mono));

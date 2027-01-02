@@ -399,6 +399,11 @@ mod tests {
     }
 
     #[test]
+    fn device_equalizer_profiles_stay_with_the_computer() {
+        assert!(!KEYS.contains(&"eq_device_profiles"));
+    }
+
+    #[test]
     fn a_file_too_big_is_never_read_whole() {
         let path = std::env::temp_dir().join(format!("ytm-settings-big-{}.json", std::process::id()));
         std::fs::write(&path, " ".repeat(MAX_BYTES as usize + 10)).unwrap();

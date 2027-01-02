@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -40,14 +40,55 @@ const LYRICS_PROXY_STREAM: &str = "https://lyrics.aerimusic.app/v2/lyrics";
 const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 const NETEASE: &str = "https://music.163.com";
-static NETEASE_ENABLED: AtomicBool = AtomicBool::new(false);
 
-pub fn set_netease_enabled(enabled: bool) {
-    NETEASE_ENABLED.store(enabled, Ordering::Relaxed);
+/// What a lookup asks, a bit each: one request (NetEase's are a few) for all of its sources.
+pub mod service {
+    /// Better Lyrics, BiniLyrics, QQ Music and KuGou, which come together.
+    pub const STREAM: u8 = 1;
+    pub const UNISON: u8 = 1 << 1;
+    pub const LRCLIB: u8 = 1 << 2;
+    /// The original of a speed edit, looked up at LRCLib.
+    pub const ORIGINAL: u8 = 1 << 3;
+    pub const NETEASE: u8 = 1 << 4;
+    /// YouTube Music's own lyrics.
+    pub const YOUTUBE: u8 = 1 << 5;
+    pub const ALL: [(u8, &str); 6] =
+        [(STREAM, "Better Lyrics"), (UNISON, "Unison"), (LRCLIB, "LRCLib"), (ORIGINAL, "a speed edit's original"), (NETEASE, "NetEase"), (YOUTUBE, "YouTube Music")];
 }
 
-pub fn netease_enabled() -> bool {
-    NETEASE_ENABLED.load(Ordering::Relaxed)
+/// The services switched off in Settings: NetEase until the listener's choice is known.
+static SWITCHED_OFF: AtomicU8 = AtomicU8::new(service::NETEASE);
+
+pub fn set_switched_off(off: u8) {
+    SWITCHED_OFF.store(off, Ordering::Relaxed);
+}
+
+pub fn switched_off() -> u8 {
+    SWITCHED_OFF.load(Ordering::Relaxed)
+}
+
+/// The services with every source of theirs switched off in `order`.
+pub fn off_in(order: &[(Provider, bool)]) -> u8 {
+    let off = service::ALL.iter().map(|(s, _)| *s).filter(|s| !order.iter().any(|(p, on)| *on && p.service() == *s)).sum();
+    // LRCLib is who'd be asked for the original.
+    if off & service::LRCLIB != 0 { off | service::ORIGINAL } else { off }
+}
+
+/// Whether a service that's on now was left out before: `not_asked` are the ones left out
+/// then, `off` the ones switched off now.
+pub fn lacks(not_asked: u8, off: u8) -> bool {
+    not_asked & !off != 0
+}
+
+/// The services in `off`, for the log.
+fn names(off: u8) -> String {
+    let names: Vec<_> = service::ALL.iter().filter(|(s, _)| off & s != 0).map(|(_, name)| *name).collect();
+    if names.is_empty() { "none".to_owned() } else { names.join(", ") }
+}
+
+/// What `ask` answers, or `nothing` without asking while `service` is switched `off`.
+async fn unless_off<T>(off: u8, service: u8, nothing: T, ask: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    if off & service != 0 { Ok(nothing) } else { ask.await }
 }
 
 /// One source of lyrics, in the extension's default priority order (its
@@ -185,9 +226,28 @@ impl Provider {
         matches!(self, Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain)
     }
 
-    /// NetEase is only asked while one of these is on; they start off.
+    /// These start off.
     pub fn is_netease(self) -> bool {
         matches!(self, Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain)
+    }
+
+    /// The service it comes from, only asked while one of its sources is on. 0 for what's
+    /// never asked for.
+    fn service(self) -> u8 {
+        match self {
+            Provider::BLyricsRich
+            | Provider::BLyricsSynced
+            | Provider::BinimumRich
+            | Provider::BinimumSynced
+            | Provider::PortatoRich
+            | Provider::LegatoSynced => service::STREAM,
+            Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain => service::UNISON,
+            Provider::LrclibWord | Provider::LrclibSynced | Provider::LrclibPlain => service::LRCLIB,
+            Provider::OriginalRetimed => service::ORIGINAL,
+            Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => service::NETEASE,
+            Provider::YoutubeSynced | Provider::YoutubePlain => service::YOUTUBE,
+            Provider::MusixmatchSaved | Provider::LocalSynced | Provider::LocalPlain => 0,
+        }
     }
 
     pub fn sync(self) -> SyncKind {
@@ -320,6 +380,9 @@ pub struct LyricsSet {
     /// more: a download's lyrics saved from it are looked up again, not believed for weeks.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+    /// The services (`service`) that weren't asked, as they were switched off: with one of
+    /// them on again, the song is looked up again.
+    pub not_asked: u8,
     /// Portato's copy is `garbled`. Worked out as the set is made or read, so ones saved
     /// before have it too.
     #[serde(skip)]
@@ -333,11 +396,15 @@ struct SavedSet {
     sources: Vec<Lyrics>,
     #[serde(default)]
     incomplete: bool,
+    /// Not there in lyrics saved when only NetEase was skipped while it's off.
+    not_asked: Option<u8>,
 }
 
 impl From<SavedSet> for LyricsSet {
     fn from(saved: SavedSet) -> Self {
-        Self::new(saved.sources, saved.incomplete)
+        let netease = saved.sources.iter().any(|l| l.provider.is_netease());
+        let not_asked = saved.not_asked.unwrap_or(if netease { 0 } else { service::NETEASE });
+        Self { not_asked, ..Self::new(saved.sources, saved.incomplete) }
     }
 }
 
@@ -398,7 +465,7 @@ fn words(l: &Lyrics) -> HashMap<String, usize> {
 impl LyricsSet {
     pub fn new(sources: Vec<Lyrics>, incomplete: bool) -> Self {
         let garbled = garbled(&sources);
-        Self { sources, incomplete, garbled }
+        Self { sources, incomplete, not_asked: 0, garbled }
     }
 
     pub fn get(&self, p: Provider) -> Option<&Lyrics> {
@@ -635,7 +702,7 @@ pub struct Client {
     /// this run.
     key_refused: AtomicBool,
     /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    recent: std::sync::Mutex<std::collections::VecDeque<(String, LyricsSet)>>,
     /// What's kept between runs, behind `recent`.
     disk: std::sync::Arc<crate::lyrics_cache::DiskCache>,
 }
@@ -691,29 +758,37 @@ impl Client {
     }
 
     /// Every source's lyrics for a song: the Better Lyrics stream, Unison, LRCLib and
-    /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together.
-    pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<LyricsSet> {
-        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
+    /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together. The services in `off`
+    /// (`switched_off`) aren't asked.
+    pub async fn fetch(&self, q: &Query<'_>, off: u8, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<LyricsSet> {
+        let netease_on = off & service::NETEASE == 0;
+        if let Some((_, l)) = self.recent.lock().unwrap().iter().find(|(id, l)| id == q.video_id && !lacks(l.not_asked, off)) {
             return Ok(l.clone());
         }
         let kept = tokio::task::spawn_blocking({
             let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
-            move || disk.load(&id, netease_on, crate::unix_secs())
+            move || {
+                let kept = |netease| disk.load(&id, netease, crate::unix_secs()).filter(|l| !lacks(l.not_asked, off));
+                // With NetEase off, what was kept while it was on does too.
+                (!netease_on).then(|| kept(false)).flatten().or_else(|| kept(true))
+            }
         })
         .await
         .ok()
         .flatten();
         if let Some(set) = kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            self.remember(q.video_id, netease_on, &set);
+            self.remember(q.video_id, &set);
             return Ok(set);
         }
-        log::info!("lyrics cache: miss for {}", q.video_id);
-        let netease = async {
-            if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
-        };
-        let (stream, unison, youtube, netease, lrclib) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, self.fetch_lrclib(q));
+        log::info!("lyrics cache: miss for {}; switched off, so not asked: {}", q.video_id, names(off));
+        let (stream, unison, youtube, netease, lrclib) = tokio::join!(
+            unless_off(off, service::STREAM, (vec![], true), self.fetch_stream(q)),
+            unless_off(off, service::UNISON, vec![], self.fetch_unison(q)),
+            unless_off(off, service::YOUTUBE, (vec![], true), youtube),
+            unless_off(off, service::NETEASE, vec![], self.fetch_netease(q)),
+            unless_off(off, service::LRCLIB, vec![], self.fetch_lrclib(q)),
+        );
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
@@ -764,30 +839,34 @@ impl Client {
                 log::info!("lrclib: {e:#}");
             }
         }
+        let mut not_asked = off;
         if let Some((title, edit, duration)) = original_lookup(q, &sources) {
-            match self.search_lrclib(&title, q.main_artist, None).await {
+            match unless_off(off, service::ORIGINAL, vec![], self.search_lrclib(&title, q.main_artist, None)).await {
                 Ok(hits) => sources.extend(from_lrclib_original(&hits, &title, q.main_artist, edit, duration)),
                 Err(e) => {
                     all_ok = false;
                     log::info!("lrclib original: {e:#}");
                 }
             }
+        } else {
+            // It has no original to look for, so none is missing.
+            not_asked &= !service::ORIGINAL;
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
-        let set = LyricsSet::new(sources, !all_ok);
+        let set = LyricsSet { not_asked, ..LyricsSet::new(sources, !all_ok) };
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
-        self.remember(q.video_id, netease_on, &set);
+        self.remember(q.video_id, &set);
         Ok(set)
     }
 
     /// Keeps a song's lyrics for replays, unless there are none or a source failed: like
     /// what's kept on disk, a partial answer is looked up again on the next play.
-    fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
+    fn remember(&self, video_id: &str, set: &LyricsSet) {
         if set.sources.is_empty() || set.incomplete {
             return;
         }
@@ -795,11 +874,11 @@ impl Client {
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((video_id.to_owned(), netease_on, set.clone()));
+        recent.push_back((video_id.to_owned(), set.clone()));
     }
 
     pub fn invalidate_recent(&self, video_id: &str) {
-        self.recent.lock().unwrap().retain(|(id, _, _)| id != video_id);
+        self.recent.lock().unwrap().retain(|(id, _)| id != video_id);
     }
 
     pub fn load_custom(&self, video_id: &str) -> Option<LyricsSet> {
@@ -819,8 +898,8 @@ impl Client {
     }
 
     /// Manually search lyrics providers using user-supplied metadata without reading or
-    /// writing the automatic `recent` or disk TTL cache.
-    pub async fn search_manual(&self, video_id: &str, title: &str, artist: &str, album: Option<&str>, duration: Option<u32>) -> anyhow::Result<LyricsSet> {
+    /// writing the automatic `recent` or disk TTL cache. Those in `off` aren't asked.
+    pub async fn search_manual(&self, video_id: &str, title: &str, artist: &str, album: Option<&str>, duration: Option<u32>, off: u8) -> anyhow::Result<LyricsSet> {
         let title = title.trim();
         let artist = artist.trim();
         let album = album.map(str::trim).filter(|a| !a.is_empty());
@@ -836,10 +915,7 @@ impl Client {
             bare_song: title,
             main_artist: artist,
         };
-        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        let netease = async {
-            if netease_on { self.fetch_netease(&q).await } else { Ok(vec![]) }
-        };
+        log::info!("manual search: switched off, so not asked: {}", names(off));
         let lrclib = async {
             if q.bare_song.is_empty() {
                 return anyhow::Ok(vec![]);
@@ -847,7 +923,12 @@ impl Client {
             let hits = self.search_lrclib(q.bare_song, q.main_artist, q.album).await?;
             anyhow::Ok(from_lrclib_manual(&hits, q.bare_song, q.duration))
         };
-        let (stream, unison, lrclib, netease) = tokio::join!(self.fetch_stream(&q), self.fetch_unison(&q), lrclib, netease);
+        let (stream, unison, lrclib, netease) = tokio::join!(
+            unless_off(off, service::STREAM, (vec![], true), self.fetch_stream(&q)),
+            unless_off(off, service::UNISON, vec![], self.fetch_unison(&q)),
+            unless_off(off, service::LRCLIB, vec![], lrclib),
+            unless_off(off, service::NETEASE, vec![], self.fetch_netease(&q)),
+        );
         let mut sources = Vec::new();
         let mut failures = Vec::new();
         match stream {
@@ -2853,8 +2934,8 @@ mod incomplete_tests {
         let partial = LyricsSet { incomplete: true, ..Default::default() };
         let json = serde_json::to_string(&partial).unwrap();
         assert!(serde_json::from_str::<LyricsSet>(&json).unwrap().incomplete);
-        // A complete one is saved as before, and lyrics saved before the flag read as complete.
-        assert_eq!(serde_json::to_string(&LyricsSet::default()).unwrap(), r#"{"sources":[]}"#);
+        // A complete one doesn't, and lyrics saved before the flag read as complete.
+        assert_eq!(serde_json::to_string(&LyricsSet::default()).unwrap(), r#"{"sources":[],"not_asked":0}"#);
         assert!(!serde_json::from_str::<LyricsSet>(r#"{"sources":[]}"#).unwrap().incomplete);
     }
 
@@ -2864,12 +2945,12 @@ mod incomplete_tests {
         let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-{}", std::process::id()));
         let client = Client::new(reqwest::Client::new(), &dir);
         let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
-        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
-        client.remember("partial", false, &LyricsSet::new(sources.clone(), true));
+        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _)| k == id);
+        client.remember("partial", &LyricsSet::new(sources.clone(), true));
         assert!(!kept("partial"), "a source failed: the next play looks again");
-        client.remember("none", false, &LyricsSet::default());
+        client.remember("none", &LyricsSet::default());
         assert!(!kept("none"));
-        client.remember("whole", false, &LyricsSet::new(sources, false));
+        client.remember("whole", &LyricsSet::new(sources, false));
         assert!(kept("whole"));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -3499,6 +3580,192 @@ mod tests {
         assert_eq!(alone_asked.lock().unwrap().len(), 1);
         assert!(usual_asked.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The listener's order with every source on but these.
+    fn without(off: &[Provider]) -> Vec<(Provider, bool)> {
+        Provider::ALL.iter().map(|p| (*p, !off.contains(p))).collect()
+    }
+
+    fn of_service(service: u8) -> Vec<Provider> {
+        Provider::ALL.into_iter().filter(|p| p.service() == service).collect()
+    }
+
+    const EVERY: u8 = service::STREAM | service::UNISON | service::LRCLIB | service::ORIGINAL | service::NETEASE | service::YOUTUBE;
+
+    #[test]
+    fn a_service_is_off_once_all_its_sources_are() {
+        assert_eq!(off_in(&without(&[])), 0);
+        assert_eq!(off_in(&without(&Provider::ALL)), EVERY);
+        for (service, name) in service::ALL {
+            let all = of_service(service);
+            let off = if service == service::LRCLIB { service | service::ORIGINAL } else { service };
+            assert_eq!(off_in(&without(&all)), off, "{name}");
+            // One still on: it's asked as before.
+            for on in &all {
+                let rest: Vec<_> = all.iter().copied().filter(|p| p != on).collect();
+                assert_eq!(off_in(&without(&rest)), 0, "{name}, {on:?} on");
+            }
+        }
+        let names: std::collections::BTreeSet<_> = of_service(service::STREAM).into_iter().map(Provider::name).collect();
+        assert_eq!(names.into_iter().collect::<Vec<_>>(), ["Better Lyrics", "BiniLyrics", "KuGou (Legato)", "QQ Music (Portato)"]);
+    }
+
+    /// What Settings goes by to look the playing song up again.
+    #[test]
+    fn only_a_service_switched_on_asks_again() {
+        use service::{LRCLIB, NETEASE, ORIGINAL, UNISON};
+        assert!(lacks(NETEASE, 0) && lacks(UNISON | NETEASE, NETEASE) && lacks(UNISON, LRCLIB));
+        assert!(!lacks(0, EVERY) && !lacks(NETEASE, NETEASE) && !lacks(NETEASE, NETEASE | UNISON));
+        // The original's own source, with no LRCLib to ask for it.
+        let lrclib = of_service(LRCLIB);
+        let both = [&lrclib[..], &[Provider::OriginalRetimed]].concat();
+        assert!(!lacks(off_in(&without(&both)), off_in(&without(&lrclib))));
+        assert!(lacks(ORIGINAL, off_in(&without(&[]))));
+    }
+
+    /// A client that reaches nothing: every request ends at a server on this machine, which
+    /// stands in for the network's proxy and notes who it was for.
+    async fn noting_client(name: &str) -> (Client, PathBuf, impl Fn() -> Vec<String>) {
+        let (proxy, asked) = serve("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let through = || reqwest::Client::builder().proxy(reqwest::Proxy::all(&proxy).unwrap()).build().unwrap();
+        let (client, dir) = keyed_client(name, through());
+        client.no_redirects.set(through()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // The hosts asked since the last time.
+        let hosts = move || {
+            let mut hosts: Vec<_> = asked.lock().unwrap().drain(..).map(|head| head.strip_prefix("connect ").and_then(|h| h.split(':').next()).unwrap_or(&head).to_owned()).collect();
+            hosts.sort();
+            hosts
+        };
+        (client, dir, hosts)
+    }
+
+    const HOSTS: [(u8, &str); 4] = [
+        (service::STREAM, "lyrics.aerimusic.app"),
+        (service::UNISON, "unison.betterlyrics.org"),
+        (service::LRCLIB, "lrclib.net"),
+        (service::NETEASE, "music.163.com"),
+    ];
+
+    fn asking<'a>(video_id: &'a str, song: &'a str) -> Query<'a> {
+        Query { video_id, song, artist: "Artist", album: None, duration: Some(200), bare_song: song, main_artist: "Artist" }
+    }
+
+    #[tokio::test]
+    async fn a_service_switched_off_gets_no_request() {
+        for (service, host) in HOSTS {
+            let others: Vec<_> = HOSTS.iter().filter(|(s, _)| *s != service).map(|(_, h)| *h).collect();
+            let sorted = |mut hosts: Vec<&str>| {
+                hosts.sort();
+                hosts.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            };
+            let off = off_in(&without(&of_service(service)));
+            for (off, want) in [(off, sorted(others)), (0, sorted(HOSTS.iter().map(|(_, h)| *h).collect())), (EVERY & !service, vec![host.to_owned()]), (EVERY, vec![])] {
+                let (client, dir, hosts) = noting_client("switched-off").await;
+                // YouTube Music's own come from elsewhere, so they only note being asked for.
+                let youtube = std::cell::Cell::new(false);
+                let none = async {
+                    youtube.set(true);
+                    Ok((vec![], true))
+                };
+                let set = client.fetch(&asking("v", "Song"), off, none).await.unwrap();
+                assert_eq!(hosts(), want, "{host}, {off:b}");
+                assert_eq!(youtube.get(), off & service::YOUTUBE == 0, "{off:b}");
+                // A service that wasn't asked didn't fail.
+                assert_eq!(set.incomplete, !want.is_empty(), "{host}, {off:b}");
+                // The listener's own search goes by the same.
+                let (client, _, hosts) = noting_client("switched-off").await;
+                let found = client.search_manual("v", "Song", "Artist", None, Some(200), off).await;
+                assert_eq!(hosts(), want, "{host}, {off:b}");
+                // (Better Lyrics not answering was never an error there.)
+                assert_eq!(found.is_err(), want.iter().any(|h| h != HOSTS[0].1), "{host}, {off:b}");
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_speed_edits_original_is_only_looked_up_while_it_and_lrclib_are_on() {
+        let lrclib = of_service(service::LRCLIB);
+        for (off, lookups) in [(&[][..], 2), (&[Provider::OriginalRetimed][..], 1), (&lrclib[..], 0), (&lrclib[1..], 2)] {
+            let (client, dir, hosts) = noting_client("original").await;
+            client.fetch(&asking("v", "Song (Sped Up)"), off_in(&without(off)), async { Ok((vec![], true)) }).await.unwrap();
+            assert_eq!(hosts().iter().filter(|h| *h == "lrclib.net").count(), lookups, "{off:?}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Lyrics looked up without a service hold while it's off, both the last songs' and the
+    /// ones on disk, and are looked up again once it's on.
+    #[tokio::test]
+    async fn a_service_switched_on_again_is_asked_for_songs_kept_without_it() {
+        let (client, dir, hosts) = noting_client("on-again").await;
+        // All but YouTube Music, whose lyrics are the ones kept.
+        let (q, off) = (asking("v", "Song"), EVERY & !service::YOUTUBE);
+        let lrclib_on = off & !service::LRCLIB & !service::ORIGINAL;
+        let found = || async { Ok((vec![Lyrics::new(Provider::YoutubePlain, parse_plain("la"), None, vec![]).unwrap()], true)) };
+        let set = client.fetch(&q, off, found()).await.unwrap();
+        // No speed edit, so the original isn't missing.
+        assert_eq!((set.not_asked, set.incomplete), (off & !service::ORIGINAL, false));
+        let kept = || client.disk.load("v", false, crate::unix_secs());
+        for _ in 0..500 {
+            if kept().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(kept().unwrap().not_asked, off & !service::ORIGINAL);
+        for from_disk in [false, true] {
+            if from_disk {
+                client.invalidate_recent("v");
+            }
+            let again = client.fetch(&q, off, async { panic!("looked up again") }).await.unwrap();
+            assert_eq!(again.sources.len(), 1);
+        }
+        assert!(hosts().is_empty());
+        // From either.
+        for from_disk in [false, true] {
+            if from_disk {
+                client.invalidate_recent("v");
+            }
+            client.fetch(&q, lrclib_on, found()).await.unwrap();
+            assert_eq!(hosts(), ["lrclib.net"]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn switching_a_service_off_looks_nothing_up() {
+        let (client, dir, hosts) = noting_client("off-later").await;
+        let lyrics = |p| Lyrics::new(p, parse_plain("la"), None, vec![]).unwrap();
+        let whole = LyricsSet::new(vec![lyrics(Provider::LrclibPlain), lyrics(Provider::NeteasePlain)], false);
+        // Kept with everything on, NetEase too.
+        client.disk.store("v", true, &whole, crate::unix_secs());
+        for from_disk in [true, false] {
+            for (off, name) in service::ALL.into_iter().chain([(0, "none"), (EVERY, "all")]) {
+                if from_disk {
+                    client.invalidate_recent("v");
+                }
+                let set = client.fetch(&asking("v", "Song"), off, async { panic!("looked up again") }).await.unwrap();
+                assert_eq!(set.sources.len(), 2, "{name}");
+            }
+        }
+        assert!(hosts().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lyrics_saved_before_they_noted_who_was_not_asked_still_read() {
+        let read = |provider: &str| {
+            let saved = format!(r#"{{"sources":[{{"lines":[],"sync":"Line","provider":"{provider}","language":null,"songwriters":[]}}]}}"#);
+            serde_json::from_str::<LyricsSet>(&saved).unwrap()
+        };
+        // Everyone was asked then, and NetEase while it was on.
+        assert_eq!((read("LrclibSynced").not_asked, read("LrclibSynced").sources.len()), (service::NETEASE, 1));
+        assert_eq!(read("NeteaseSynced").not_asked, 0);
+        let set = LyricsSet { not_asked: service::UNISON, ..read("LrclibSynced") };
+        assert_eq!(serde_json::from_str::<LyricsSet>(&serde_json::to_string(&set).unwrap()).unwrap().not_asked, service::UNISON);
     }
 
     #[test]

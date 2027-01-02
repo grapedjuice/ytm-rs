@@ -2088,14 +2088,15 @@ impl Backend {
                     Resp::Lyrics { lyrics, video_id, custom, edit }
                 }
                 Req::ManualLyricsSearch { video_id, title, artist, album, duration, generation } => {
-                    let results = self.lyrics.search_manual(&video_id, &title, &artist, album.as_deref(), duration).await.map_err(|e| {
+                    let results = self.lyrics.search_manual(&video_id, &title, &artist, album.as_deref(), duration, lyrics::switched_off()).await.map_err(|e| {
                         log::warn!("manual lyrics search for {video_id}: {e:#}");
                         crate::tr!("dialog-lyrics-search-failed").to_owned()
                     });
                     Resp::ManualLyricsSearch { video_id, generation, results }
                 }
                 Req::SaveCustomLyrics { video_id, lyrics, edit } => {
-                    let set = LyricsSet::new(vec![lyrics], false);
+                    // No service was asked for these: reset, a download's are looked up again.
+                    let set = LyricsSet { not_asked: !0, ..LyricsSet::new(vec![lyrics], false) };
                     let (store, id, keep) = (self.lyrics.clone(), video_id.clone(), set.clone());
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         // Held to the end, so a reset or save after it waits its turn.
@@ -3194,7 +3195,7 @@ impl Backend {
             });
         }
         let saved = match saved {
-            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => {
+            Some(saved) if saved_lyrics_current(&saved, age, lyrics::switched_off()) => {
                 // The file's lyrics tag follows a source order changed since (no lookup).
                 let id = t.id.clone();
                 tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
@@ -3268,7 +3269,7 @@ impl Backend {
             bare_song: &bare_song,
             main_artist: &main_artist,
         };
-        let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id, query.duration.unwrap_or(0) as i32 * 1000)).await.unwrap_or_else(|e| {
+        let mut set = self.lyrics.fetch(&query, lyrics::switched_off(), ytm::lyrics(&self.api, &t.id, query.duration.unwrap_or(0) as i32 * 1000)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
             LyricsSet { incomplete: true, ..Default::default() }
         });
@@ -6907,14 +6908,14 @@ fn cover_urls(thumbs: &[model::Thumb]) -> Vec<String> {
 }
 
 /// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
-/// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
-/// in while that source is on (it may just have been switched on). Lyrics saved while a
-/// source failed to answer are looked up again, to fill in what it missed.
-fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
+/// the lyrics cache believes an answer, every Unison source with its credit, and with no
+/// service left out that isn't `off` now (it may just have been switched on). Lyrics saved
+/// while a source failed to answer are looked up again, to fill in what it missed.
+fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, off: u8) -> bool {
     age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
         && !saved.incomplete
         && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
-        && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
+        && !lyrics::lacks(saved.not_asked, off)
 }
 
 #[cfg(test)]
@@ -6984,7 +6985,7 @@ mod stream_settings_tests {
 #[cfg(test)]
 mod saved_lyrics_tests {
     use super::saved_lyrics_current;
-    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, UnisonCredit};
+    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, UnisonCredit, service};
     use std::time::Duration;
 
     fn set(provider: Provider, unison: Option<UnisonCredit>) -> LyricsSet {
@@ -6997,28 +6998,37 @@ mod saved_lyrics_tests {
     #[test]
     fn fresh_saved_lyrics_skip_the_fresh_look() {
         let saved = set(Provider::LrclibSynced, None);
-        assert!(saved_lyrics_current(&saved, Some(DAY), false));
-        assert!(saved_lyrics_current(&saved, Some(27 * DAY), false));
+        assert!(saved_lyrics_current(&saved, Some(DAY), service::NETEASE));
+        assert!(saved_lyrics_current(&saved, Some(27 * DAY), service::NETEASE));
     }
 
     #[test]
     fn old_missing_or_uncredited_lyrics_are_looked_up_again() {
         let saved = set(Provider::LrclibSynced, None);
         // Older than the cache's 28 days, or of no known age.
-        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), false));
-        assert!(!saved_lyrics_current(&saved, None, false));
-        // NetEase on, and nothing of it saved: it may have just been switched on.
-        assert!(!saved_lyrics_current(&saved, Some(DAY), true));
+        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), service::NETEASE));
+        assert!(!saved_lyrics_current(&saved, None, service::NETEASE));
         // Unison's lyrics without its credit wait for the fresh look to name the submitter.
         let unison = Provider::UnisonSynced;
-        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), service::NETEASE));
+    }
+
+    #[test]
+    fn lyrics_saved_without_a_service_are_looked_up_again_once_it_is_on() {
+        for (service, name) in service::ALL {
+            let saved = LyricsSet { not_asked: service, ..set(Provider::YoutubePlain, None) };
+            assert!(saved_lyrics_current(&saved, Some(DAY), service), "{name}");
+            assert!(!saved_lyrics_current(&saved, Some(DAY), 0), "{name}");
+            // Switched off since: what's saved does.
+            assert!(saved_lyrics_current(&set(Provider::YoutubePlain, None), Some(DAY), service), "{name}");
+        }
     }
 
     #[test]
     fn lyrics_saved_while_a_source_failed_are_looked_up_again() {
         // Still saved (and shown offline), but a fresh look fills in what the source missed.
         let partial = LyricsSet { incomplete: true, ..set(Provider::LrclibSynced, None) };
-        assert!(!saved_lyrics_current(&partial, Some(DAY), false));
+        assert!(!saved_lyrics_current(&partial, Some(DAY), service::NETEASE));
     }
 }
 

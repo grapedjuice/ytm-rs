@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::lyrics::{LyricsSet, Provider, lacks};
 use crate::model::Track;
 
 /// How long a song is heard, its lyrics nowhere on screen, before they're asked for
@@ -215,9 +216,90 @@ impl LyricEdits {
     }
 }
 
+/// The lyrics to show as `answer` comes for `video_id`'s, with `held` shown until now. When a
+/// service that isn't `off` was switched on between their lookups, one of the two lacks it:
+/// the other's are shown, whichever came first, with the sources only the first one has (a
+/// service can fail the second time). Otherwise, or with either of them `custom`, `answer`.
+pub fn joined(answer: LyricsSet, video_id: &str, held: Option<(String, LyricsSet)>, custom: bool, off: u8) -> LyricsSet {
+    let Some((_, held)) = held.filter(|(id, _)| !custom && id == video_id) else { return answer };
+    let (mut whole, lacking) = match (lacks(answer.not_asked, off), lacks(held.not_asked, off)) {
+        (false, true) => (answer, held),
+        (true, false) => (held, answer),
+        _ => return answer,
+    };
+    let more: Vec<_> = lacking.sources.into_iter().filter(|l| whole.get(l.provider).is_none()).collect();
+    whole.sources.extend(more);
+    whole.sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider).unwrap_or(usize::MAX));
+    LyricsSet { not_asked: whole.not_asked, ..LyricsSet::new(whole.sources, whole.incomplete) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lyrics::{Lyrics, Sync, service};
+
+    use Provider::{LocalSynced, LrclibSynced, UnisonPlain, UnisonSynced};
+
+    /// Lyrics of these sources, each with a mark to tell its copy by.
+    fn lyrics(sources: &[(Provider, &str)], not_asked: u8) -> LyricsSet {
+        let of = |(provider, mark): &(Provider, &str)| Lyrics { lines: vec![], sync: Sync::Line, provider: *provider, language: Some((*mark).to_owned()), songwriters: vec![], unison: None };
+        LyricsSet { not_asked, ..LyricsSet::new(sources.iter().map(of).collect(), false) }
+    }
+
+    /// From before LRCLib was switched on. NetEase is off.
+    fn older() -> LyricsSet {
+        lyrics(&[(UnisonSynced, "older"), (UnisonPlain, "older")], service::LRCLIB | service::NETEASE)
+    }
+
+    /// What `answer` for "a" leaves with `held` there: the sources, who wasn't asked, and
+    /// whether it's incomplete.
+    fn left(answer: LyricsSet, held: Option<(&str, LyricsSet)>, custom: bool, off: u8) -> (Vec<(Provider, String)>, u8, bool) {
+        let set = joined(answer, "a", held.map(|(id, l)| (id.to_owned(), l)), custom, off);
+        (set.sources.into_iter().map(|l| (l.provider, l.language.unwrap())).collect(), set.not_asked, set.incomplete)
+    }
+
+    #[test]
+    fn answers_from_before_and_after_a_service_is_on_are_put_together_in_either_order() {
+        type Marked<'a> = &'a [(Provider, &'a str)];
+        let cases: [(Marked, Marked); 3] = [
+            // The newer copy of a source both have, and what only the older one has.
+            (&[(UnisonSynced, "newer"), (LrclibSynced, "newer")], &[(UnisonSynced, "newer"), (LrclibSynced, "newer"), (UnisonPlain, "older")]),
+            // Unison failed or had none the second time.
+            (&[(LrclibSynced, "newer")], &[(UnisonSynced, "older"), (LrclibSynced, "newer"), (UnisonPlain, "older")]),
+            (&[], &[(UnisonSynced, "older"), (UnisonPlain, "older")]),
+        ];
+        for (newer, want) in cases {
+            for incomplete in [false, true] {
+                let newer = LyricsSet { incomplete, ..lyrics(newer, service::NETEASE) };
+                let want = (want.iter().map(|(p, mark)| (*p, (*mark).to_owned())).collect(), service::NETEASE, incomplete);
+                assert_eq!(left(newer.clone(), Some(("a", older())), false, service::NETEASE), want);
+                assert_eq!(left(older(), Some(("a", newer)), false, service::NETEASE), want);
+            }
+        }
+    }
+
+    /// The answer alone, as before: for another song, with custom lyrics on either side (which
+    /// no service was asked for, or only NetEase wasn't, saved before that was noted), and when
+    /// both or neither lack a service that's on.
+    #[test]
+    fn any_other_answer_replaces_what_is_held() {
+        let newer = || lyrics(&[(LrclibSynced, "newer")], service::NETEASE);
+        let own = |not_asked| lyrics(&[(LocalSynced, "own")], not_asked);
+        let (on, off_again) = (service::NETEASE, service::NETEASE | service::LRCLIB);
+        for (answer, held, custom, off) in [
+            (older(), ("b", newer()), false, on),
+            (newer(), ("b", older()), false, on),
+            (own(!0), ("a", newer()), true, on),
+            (own(service::NETEASE), ("a", older()), true, on),
+            (newer(), ("a", own(!0)), true, on),
+            (older(), ("a", own(service::NETEASE)), true, on),
+            (older(), ("a", newer()), false, off_again),
+            (older(), ("a", lyrics(&[(LrclibSynced, "other")], service::UNISON)), false, 0),
+        ] {
+            let alone = left(answer.clone(), None, custom, off);
+            assert_eq!(left(answer, Some(held), custom, off), alone);
+        }
+    }
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), ..Default::default() }

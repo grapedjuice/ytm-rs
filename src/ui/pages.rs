@@ -4607,7 +4607,6 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         let n = app.lyric_prefs.order.len();
         let mut swap: Option<(usize, usize)> = None;
         let mut changed = false;
-        let mut netease_enabled = false;
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -4622,7 +4621,6 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             if toggle.changed() {
                 entry.1 = enabled;
                 changed = true;
-                netease_enabled |= p.is_netease() && enabled;
             }
             row.add_space(10.0);
             let kind = super::nowplaying::sync_label(p.sync());
@@ -4643,10 +4641,12 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         }
         // Downloaded files' lyrics follow the new order the next time each song plays.
         if changed {
+            let before = crate::lyrics::switched_off();
             app.lyric_prefs.share();
-        }
-        if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
-            app.ask_lyrics_now(track);
+            // A service is on again: the playing song's lyrics came without it.
+            if crate::lyrics::lacks(before, crate::lyrics::switched_off()) && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
+                app.ask_lyrics_now(track);
+            }
         }
         ui.add_space(6.0);
     });

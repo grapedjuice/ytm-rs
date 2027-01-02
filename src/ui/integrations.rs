@@ -126,13 +126,14 @@ impl App {
 
     /// The window's title, which the taskbar and Alt+Tab show: the current song, or the
     /// app's name with none. Named like a browser's picture in picture while the mini
-    /// player is the video: Wayland lets no app put itself above others, but a KDE window
-    /// rule for that title (and the app, ytm-rs) can.
+    /// player is the video, and suffixed with "Mini player" in audio mode, so Wayland
+    /// window rules (KDE, tiling WMs like niri) can float it or keep it on top.
     pub(super) fn sync_title(&mut self, ctx: &egui::Context) {
         let want = if self.mini.active() && super::mini::video_active() {
             crate::tr!("player-pip").to_owned()
         } else {
-            window_title(self.current().map(|t| (t.title.as_str(), t.artist_line())))
+            let mini = self.mini.active().then(|| crate::tr!("settings-mini-player"));
+            window_title(self.current().map(|t| (t.title.as_str(), t.artist_line())), mini)
         };
         if want != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(want.clone()));
@@ -819,12 +820,17 @@ impl App {
     }
 }
 
-/// "Title – Artist" for a song, the app's name without one.
-fn window_title(song: Option<(&str, String)>) -> String {
-    match song {
+/// "Title – Artist" for a song, the app's name without one; suffixed with the mini
+/// player label when open in audio mode.
+fn window_title(song: Option<(&str, String)>, mini: Option<&str>) -> String {
+    let base = match song {
         Some((title, artist)) if !artist.is_empty() => format!("{title} – {artist}"),
         Some((title, _)) if !title.is_empty() => title.to_owned(),
         _ => "Aeri".to_owned(),
+    };
+    match mini {
+        Some(label) if !label.is_empty() => format!("{base} – {label}"),
+        _ => base,
     }
 }
 
@@ -988,10 +994,15 @@ mod tests {
 
     #[test]
     fn window_title_is_the_song() {
-        assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned()))), "Get Lucky – Daft Punk");
-        assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
-        assert_eq!(window_title(Some(("", String::new()))), "Aeri");
-        assert_eq!(window_title(None), "Aeri");
+        assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned())), None), "Get Lucky – Daft Punk");
+        assert_eq!(window_title(Some(("Get Lucky", String::new())), None), "Get Lucky");
+        assert_eq!(window_title(Some(("", String::new())), None), "Aeri");
+        assert_eq!(window_title(None, None), "Aeri");
+        assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned())), Some("Mini player")), "Get Lucky – Daft Punk – Mini player");
+        assert_eq!(window_title(Some(("Get Lucky", String::new())), Some("Mini player")), "Get Lucky – Mini player");
+        assert_eq!(window_title(Some(("", String::new())), Some("Mini player")), "Aeri – Mini player");
+        assert_eq!(window_title(None, Some("Mini player")), "Aeri – Mini player");
+        assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned())), Some("")), "Get Lucky – Daft Punk");
     }
 
     /// The vendored winit's side of it, on a real window. Win+M minimizes it with no word of

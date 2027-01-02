@@ -100,6 +100,11 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
             Cmd::Recognize => super::recognize::toggle(app),
             Cmd::ToggleWindow => app.toggle_window(ctx),
             Cmd::SwitchDevice => app.toggle_pinned_device(),
+            // A press seeks 5 seconds, as the in-window arrows do. The seek goes through
+            // the same path, so a jam guest without control, a played-out queue or a drag
+            // on the seek bar leaves it alone.
+            Cmd::SeekForward => app.seek_by_key(ctx, false, false),
+            Cmd::SeekBack => app.seek_by_key(ctx, true, false),
             Cmd::OpenSettings => {}
         }
     }

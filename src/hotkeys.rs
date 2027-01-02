@@ -25,11 +25,13 @@ pub enum Cmd {
     Recognize,
     ToggleWindow,
     SwitchDevice,
+    SeekForward,
+    SeekBack,
     OpenSettings,
 }
 
 impl Cmd {
-    pub const GLOBAL: [Cmd; 8] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::ToggleWindow, Self::SwitchDevice];
+    pub const GLOBAL: [Cmd; 10] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::ToggleWindow, Self::SwitchDevice, Self::SeekForward, Self::SeekBack];
 
     fn all() -> impl Iterator<Item = Cmd> {
         Self::GLOBAL.into_iter().chain([Self::OpenSettings])
@@ -45,6 +47,8 @@ impl Cmd {
             Self::Recognize => crate::tr!("recognize-song"),
             Self::ToggleWindow => crate::tr!("settings-shortcut-toggle-window"),
             Self::SwitchDevice => crate::tr!("settings-shortcut-device"),
+            Self::SeekForward => crate::tr!("settings-shortcut-seek-forward"),
+            Self::SeekBack => crate::tr!("settings-shortcut-seek-back"),
             Self::OpenSettings => crate::tr!("settings-shortcut-open-settings"),
         }
     }
@@ -62,6 +66,8 @@ pub struct Bindings {
     recognize: String,
     toggle_window: String,
     switch_device: String,
+    seek_forward: String,
+    seek_back: String,
     open_settings: String,
     /// Off: none of them is registered, and each keeps its combination.
     pub enabled: bool,
@@ -103,6 +109,8 @@ impl Bindings {
             recognize: String::new(),
             toggle_window: String::new(),
             switch_device: String::new(),
+            seek_forward: String::new(),
+            seek_back: String::new(),
             // The Mac app menu already has Settings… on ⌘,.
             open_settings: if mac { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
@@ -121,6 +129,8 @@ impl Bindings {
             Cmd::Recognize => &self.recognize,
             Cmd::ToggleWindow => &self.toggle_window,
             Cmd::SwitchDevice => &self.switch_device,
+            Cmd::SeekForward => &self.seek_forward,
+            Cmd::SeekBack => &self.seek_back,
             Cmd::OpenSettings => &self.open_settings,
         }
     }
@@ -135,6 +145,8 @@ impl Bindings {
             Cmd::Recognize => &mut self.recognize,
             Cmd::ToggleWindow => &mut self.toggle_window,
             Cmd::SwitchDevice => &mut self.switch_device,
+            Cmd::SeekForward => &mut self.seek_forward,
+            Cmd::SeekBack => &mut self.seek_back,
             Cmd::OpenSettings => &mut self.open_settings,
         };
         *slot = combo;
@@ -401,8 +413,8 @@ mod tests {
     #[test]
     fn every_default_is_a_distinct_valid_combination() {
         let d = Bindings::default();
-        // Recognize song and showing or hiding the window start unset.
-        for cmd in [Cmd::Recognize, Cmd::ToggleWindow] {
+        // Recognize song, showing or hiding the window and seeking start unset.
+        for cmd in [Cmd::Recognize, Cmd::ToggleWindow, Cmd::SeekForward, Cmd::SeekBack] {
             assert_eq!(d.get(cmd), "");
             assert!(keycaps(d.get(cmd)).is_empty());
         }

@@ -127,7 +127,9 @@ impl App {
     /// The window's title, which the taskbar and Alt+Tab show: the current song, or the
     /// app's name with none. Named like a browser's picture in picture while the mini
     /// player is the video, and suffixed with "Mini player" in audio mode, so Wayland
-    /// window rules (KDE, tiling WMs like niri) can float it or keep it on top.
+    /// window rules (such as KDE rules) can match it for continuous properties. Note
+    /// that rules checked only when a window first opens (such as niri's
+    /// `open-floating`) won't re-run when the existing window switches to mini mode.
     pub(super) fn sync_title(&mut self, ctx: &egui::Context) {
         let want = if self.mini.active() && super::mini::video_active() {
             crate::tr!("player-pip").to_owned()

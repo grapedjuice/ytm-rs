@@ -72,7 +72,7 @@ status-download-quoted-title = “{ $title }”
 discord-view-artist = Sanatçıyı görüntüle
 discord-view-album = Albümü görüntüle
 status-kept-downloaded = İndirilmiş tut: bu çalma listesine eklenen şarkılar da indirilir
-status-not-kept-downloaded = Otomatik indirme kapatıldı. Daha önce indirilen şarkılar korunacak.
+status-not-kept-downloaded = Bu liste için “İndirilmiş tut” kapatıldı. Daha önce indirilen şarkılar korunacak.
 status-kept-cleaned-up = { $count ->
     [one] Tutulan bir çalma listesinden çıkan 1 şarkı silindi
    *[other] Tutulan çalma listelerinden çıkan { $count } şarkı silindi

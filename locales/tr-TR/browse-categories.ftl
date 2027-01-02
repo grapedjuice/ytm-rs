@@ -3,7 +3,7 @@
 mood-group-moments = Ruh halleri ve anlar
 mood-group-genres = Türler
 mood-autumn = Sonbahar
-mood-chill = Sakin ol
+mood-chill = Sakin
 mood-commute = İşe giderken
 mood-energize = Enerjik
 mood-feel-good = İyi hisset
@@ -17,7 +17,7 @@ mood-sleep = Uyku
 mood-summer = Yaz
 mood-winter = Kış
 mood-workout = Egzersiz
-genre-african = Afrikalı
+genre-african = Afrika
 genre-arabic = Arapça
 genre-blues = Blues
 genre-bollywood = Bollywood ve Hint

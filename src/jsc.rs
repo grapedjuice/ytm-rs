@@ -131,7 +131,7 @@ impl Solver {
         remove_other_versions(&all);
         let dir = all.join(EJS);
         // Only what writes that never finished left behind.
-        crate::cache::trim(&dir, ".sts", u64::MAX, |_, _| false);
+        crate::cache::trim(&dir, ".sts", u64::MAX, |_| true, |_, _| false);
         Self { dir, worker: Mutex::new(None), web: Slot::default(), tv: Slot::default(), turns: Turns::default() }
     }
 

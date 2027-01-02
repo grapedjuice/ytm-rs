@@ -111,7 +111,7 @@ mod tests {
 
     fn song(lines: Vec<Line>) -> LyricsSet {
         let l = Lyrics { lines, sync: Sync::Line, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
-        LyricsSet { sources: vec![l], incomplete: false }
+        LyricsSet::new(vec![l], false)
     }
 
     #[test]

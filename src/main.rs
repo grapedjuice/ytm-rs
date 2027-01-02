@@ -30,6 +30,7 @@ mod covers;
 mod deeplink;
 mod destination;
 mod discord;
+mod dlna;
 mod dns;
 mod elsewhere;
 #[cfg(target_os = "macos")]
@@ -98,9 +99,9 @@ use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::unbounded;
 
-/// Window size on first launch, and the smallest it may be (points).
+/// Window size on first launch, and the smallest it may be (points): half of a screen 1280 wide.
 pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
-pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
+pub const MIN_SIZE: [f32; 2] = [640.0, 480.0];
 
 fn main() -> eframe::Result {
     // glibc gives each thread that allocates its own heap (up to 8 per core), and what a
@@ -333,6 +334,9 @@ fn main() -> eframe::Result {
                 }
                 ui::set_titlebar_hwnd(h, gl_vendor.as_deref());
                 ui::set_mini_hwnd(h);
+                if !background {
+                    ui::open_on_own_monitor(cc.storage, ctx.zoom_factor());
+                }
                 backdrop::prepare(h);
                 // eframe sets only the small icon; the taskbar button wants the big one.
                 appicon::set_window_icon(appicon::get(appicon::load(backend.data_dir())));
@@ -340,6 +344,24 @@ fn main() -> eframe::Result {
             #[cfg(target_os = "linux")]
             if let Some(window) = cc.winit_window().map(Arc::downgrade) {
                 fullscreen::set_linux_shape(move |rect| window.upgrade().is_some_and(|w| w.set_input_region(rect).is_ok()));
+            }
+            #[cfg(not(windows))]
+            if let Some(window) = cc.winit_window().map(Arc::downgrade) {
+                fullscreen::set_monitors(move || {
+                    window
+                        .upgrade()
+                        .map(|w| {
+                            w.available_monitors()
+                                .map(|m| {
+                                    let p = m.position();
+                                    let s = m.size();
+                                    let rect = egui::Rect::from_min_size(egui::pos2(p.x as f32, p.y as f32), egui::vec2(s.width as f32, s.height as f32));
+                                    (rect, m.scale_factor() as f32)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                });
             }
             #[cfg(target_os = "macos")]
             if let Ok(h) = raw_window_handle::HasWindowHandle::window_handle(cc)

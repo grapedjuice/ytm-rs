@@ -50,6 +50,10 @@ const INIT_MAX: usize = 256 * 1024;
 /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
 /// a freshly resolved URL for the same video resumes the download.
 pub(crate) const MAX_REFRESHES: u32 = 2;
+/// The same for a visionOS file, whose fresh URL is made with a new visitor ID where there's
+/// one to be had: YouTube refuses the file to about one ID in three, so two would leave one
+/// listener in thirty without it.
+pub(crate) const VISIONOS_REFRESHES: u32 = 4;
 /// A prefetch only fetches this much (~10 s of audio at 256 kbps, two HLS segments)
 /// until playback actually opens it: enough to start at once, without holding a whole
 /// extra song in memory.
@@ -613,7 +617,8 @@ impl Shared {
         self.inner.lock().unwrap().error.clone()
     }
 
-    /// The download failed on HTTP 403s that fresh URLs didn't get past.
+    /// The download failed on an HTTP 403, whether or not fresh URLs were refused too.
+    #[cfg(test)]
     pub fn refused(&self) -> bool {
         self.inner.lock().unwrap().refused
     }
@@ -987,7 +992,13 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
     let own = matches!(&media, Media::Source { .. } | Media::Fragments { .. });
     let retries = if own { SOURCE_RETRIES } else { RETRIES };
     let gives_way = shared.gives_way.load(std::sync::atomic::Ordering::Acquire);
-    let most = if gives_way { 1 } else { MAX_REFRESHES };
+    let most = if gives_way {
+        1
+    } else if shared.visionos_file() {
+        VISIONOS_REFRESHES
+    } else {
+        MAX_REFRESHES
+    };
     let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments, most });
     let mut set = tokio::task::JoinSet::new();
     for _ in 0..WORKERS {
@@ -1342,8 +1353,8 @@ impl std::error::Error for SimulatedRefusal {}
 static FAIL_FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
 /// Dev hook: YTM_STREAM_REFUSE=<block> answers every file stream's ranges from that
-/// block on with HTTP 403, fresh URLs too, as YouTube does past 1 MiB (in block 4) where
-/// it wants a PO token for the visionOS player's URLs. HLS segments get through.
+/// block on with HTTP 403, fresh URLs too, as YouTube does past 1 MiB (in block 4) for the
+/// visionOS player's URLs with some visitor IDs. HLS segments get through.
 static REFUSE_FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
 pub fn init_dev_hooks() {
@@ -2835,20 +2846,28 @@ mod tests {
             }
         });
         let told = Arc::new(AtomicUsize::new(0));
-        let shared = super::Shared::new(1, 0, None, false, false);
-        shared.on_refused({
-            let told = told.clone();
-            move |for_good| {
-                assert!(for_good);
-                told.fetch_add(1, Ordering::Relaxed);
-            }
-        });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(refresh.clone()));
-        tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
-        assert!(shared.refused() && shared.refusal_told());
-        assert_eq!(refreshes.load(Ordering::Relaxed), super::MAX_REFRESHES as usize);
-        assert_eq!(told.load(Ordering::Relaxed), 1);
+        // A visionOS file gets more fresh URLs than others: each may come with a new visitor ID.
+        for (visionos, most) in [(true, super::VISIONOS_REFRESHES), (false, super::MAX_REFRESHES)] {
+            refreshes.store(0, Ordering::Relaxed);
+            told.store(0, Ordering::Relaxed);
+            let shared = super::Shared::new(1, 0, None, false, false);
+            if visionos {
+                shared.mark_visionos_file();
+            }
+            shared.on_refused({
+                let told = told.clone();
+                move |for_good| {
+                    assert!(for_good);
+                    told.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(refresh.clone()));
+            tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
+            assert!(shared.refused() && shared.refusal_told());
+            assert_eq!(refreshes.load(Ordering::Relaxed), most as usize);
+            assert_eq!(told.load(Ordering::Relaxed), 1);
+        }
 
         // A refresh that fails says nothing of the source: refused, but not on record.
         let failing: super::Refresh = Arc::new(|| Box::pin(async { Err(anyhow::anyhow!("resolver timed out")) }));

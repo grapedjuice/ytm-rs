@@ -4,6 +4,9 @@ dialog-clear-cache-title = Limpar cache?
 dialog-cache-freed-size = Isso libera { $size }.
 dialog-clear-history-title = Limpar histórico de reprodução?
 dialog-clear-history-body = Todas as reproduções anotadas neste computador serão excluídas, de todas as contas. Isso não pode ser desfeito.
+dialog-clear-recognized-title = Limpar músicas reconhecidas?
+dialog-clear-recognized-body = A lista de músicas que você reconheceu será excluída deste computador. Isso não pode ser desfeito.
+dialog-clear-recognized = Limpar músicas reconhecidas
 dialog-cache-frees-space = Isso libera espaço.
 dialog-delete-playlist-title = Excluir playlist?
 dialog-delete-playlist = Excluir playlist
@@ -127,3 +130,4 @@ dialog-pair-phone-address =
         [one] Se o celular não listar este computador, digite este endereço lá: { $address }
        *[other] Se o celular não listar este computador, digite um destes endereços lá: { $address }
     }
+dialog-pair-phone-firewall = Se o seu celular não conseguir conectar, o firewall deste computador pode estar bloqueando. Libere a porta TCP { $port } na sua rede.

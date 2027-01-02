@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 const CLIENT_ID: &str = "1521756469433991299";
 
 /// That application's name, unless the listener gives another.
-pub const APP_NAME: &str = "Youtube Music";
+pub const APP_NAME: &str = "Aeri";
 
 /// The app's icon, from its website: the example song's artwork in Settings' preview.
 pub const ICON: &str = "https://aerimusic.app/icon-192.png";

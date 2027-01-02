@@ -92,7 +92,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         // Canceled while listening: our song again, if still paused as we left it (or the
         // pause isn't through yet: this comes after it).
         if app.recognizing.paused.take().is_some_and(|p| app.current_id() == Some(p.id.as_str()) && (!p.settled || !app.playing())) {
-            app.audio.send(AudioCmd::Resume);
+            play_on(app);
         }
         app.recognizing.answered = None;
         app.recognizing.acted = None;
@@ -133,6 +133,16 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Our song again, paused for listening: opened anew if its stream broke off meanwhile (a
+/// seek that failed), which leaves nothing in the player to resume. In a jam the host decides.
+fn play_on(app: &mut App) {
+    if app.resume_at.is_some() && !app.jam.guest() && !app.phone_plays() {
+        app.toggle();
+    } else {
+        app.audio.send(AudioCmd::Resume);
+    }
+}
+
 /// What it found plays, if it paused ours (and no jam started meanwhile); else ours plays
 /// again. A guess doesn't play: without a sure match, the card shows what Shazam named, with
 /// a search for it, and no song to play. The search for what Shazam named opens too.
@@ -158,7 +168,7 @@ fn answer(app: &mut App, phase: Phase, now: f64) {
     };
     match found {
         Some(t) if ours => app.actions.push(Action::Play(vec![*t], 0)),
-        _ if ours => app.audio.send(AudioCmd::Resume),
+        _ if ours => play_on(app),
         _ => {}
     }
 }

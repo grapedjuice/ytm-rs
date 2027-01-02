@@ -4,6 +4,9 @@ dialog-clear-cache-title = Cache leeren?
 dialog-cache-freed-size = Dadurch werden { $size } frei.
 dialog-clear-history-title = Hörverlauf löschen?
 dialog-clear-history-body = Jede auf diesem Computer vermerkte Wiedergabe wird gelöscht, für alle Konten. Das lässt sich nicht rückgängig machen.
+dialog-clear-recognized-title = Erkannte Titel löschen?
+dialog-clear-recognized-body = Die Liste der von dir erkannten Titel wird von diesem Computer gelöscht. Dies kann nicht rückgängig gemacht werden.
+dialog-clear-recognized = Erkannte Titel löschen
 dialog-cache-frees-space = Dadurch wird Speicherplatz frei.
 dialog-delete-playlist-title = Playlist löschen?
 dialog-delete-playlist = Playlist löschen
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] Wenn dein Handy diesen Computer nicht auflistet, gib dort diese Adresse ein: { $address }
        *[other] Wenn dein Handy diesen Computer nicht auflistet, gib dort eine dieser Adressen ein: { $address }
     }
+dialog-pair-phone-firewall = Wenn sich dein Telefon nicht verbinden kann, blockiert möglicherweise die Firewall dieses Computers die Verbindung. Erlaube TCP-Port { $port } aus deinem Netzwerk.

@@ -370,10 +370,29 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
     if !explicit {
         return text_at_elided(ui, pos, title, font, color, width);
     }
+    let px = font.size;
+    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - explicit_badge_width(ui, px));
+    (r.union(explicit_badge_after(ui, r, px, color)), elided)
+}
+
+/// The explicit badge's side in physical pixels, and the gap before it in points, beside a
+/// title `font_px` tall.
+fn explicit_badge_size(ui: &Ui, font_px: f32) -> (f32, f32) {
     let ppp = ui.ctx().pixels_per_point();
-    let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
-    let gap = (side * 0.4).round() / ppp;
-    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
+    let side = (font_px * 0.8 * ppp).round().max(9.0);
+    (side, (side * 0.4).round() / ppp)
+}
+
+/// What the explicit badge takes of a title's width, with its gap.
+fn explicit_badge_width(ui: &Ui, font_px: f32) -> f32 {
+    let (side, gap) = explicit_badge_size(ui, font_px);
+    side / ui.ctx().pixels_per_point() + gap
+}
+
+/// Paints the explicit badge after `r`, a title's last line, and returns where it went.
+fn explicit_badge_after(ui: &Ui, r: Rect, font_px: f32, color: Color32) -> Rect {
+    let ppp = ui.ctx().pixels_per_point();
+    let (side, gap) = explicit_badge_size(ui, font_px);
     let snap = |v: f32| (v * ppp).round() / ppp;
     let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
     // Drawn from a mask made once per size: one texel a screen pixel, so it stays sharp.
@@ -395,7 +414,98 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
         t
     });
     ui.painter().image(tex.id(), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), color);
-    (r.union(b), elided)
+    b
+}
+
+/// An album's E goes on the subtitle, leaving its title's width alone. Returns the
+/// space to leave before the text.
+pub fn album_badge_before(ui: &Ui, pos: Pos2, explicit: bool, font: &egui::FontId, color: Color32) -> f32 {
+    if !explicit { return 0.0; }
+    let (_, gap) = explicit_badge_size(ui, font.size);
+    let line = ui.fonts_mut(|f| f.row_height(font));
+    let before = Rect::from_center_size(pos2(pos.x - gap, pos.y + line / 2.0), Vec2::ZERO);
+    explicit_badge_after(ui, before, font.size, color);
+    explicit_badge_width(ui, font.size)
+}
+
+/// A title too long for one line of `width`, wrapped onto at most `rows` with each line
+/// aligned to `align`. `None` when it fits on one, or there's no room for more:
+/// [`title_at`] has it then.
+pub fn title_wrapped(ui: &Ui, title: &str, explicit: bool, font: egui::FontId, width: f32, rows: usize, align: egui::Align) -> Option<std::sync::Arc<egui::Galley>> {
+    let width = width - if explicit { explicit_badge_width(ui, font.size) } else { 0.0 };
+    if rows < 2 || !is_elided(&galley(ui, title, font.clone(), Color32::PLACEHOLDER, width), title) {
+        return None;
+    }
+    let g = galley_wrapped(ui, title, font, Color32::PLACEHOLDER, width, rows);
+    if align == egui::Align::Min {
+        return Some(g);
+    }
+    let mut job = (*g.job).clone();
+    job.halign = align;
+    Some(ui.fonts_mut(|f| f.layout_job(job)))
+}
+
+/// Paints [`title_wrapped`]'s lines at `pos` (the edge or the middle they're aligned to),
+/// with the explicit badge after the last. Returns the last line's bounds, badge included.
+pub fn title_wrapped_at(ui: &Ui, pos: Pos2, g: &std::sync::Arc<egui::Galley>, title: &str, explicit: bool, font_px: f32, color: Color32) -> Rect {
+    ui.painter().galley(pos, g.clone(), color);
+    if color.a() >= 16 && is_elided(g, title) {
+        tip_full_text(ui, g.rect.translate(pos.to_vec2()), title);
+    }
+    let last = g.rows.last().map_or(Rect::from_min_size(pos, Vec2::ZERO), |r| r.rect().translate(pos.to_vec2()));
+    if explicit { last.union(explicit_badge_after(ui, last, font_px, color)) } else { last }
+}
+
+/// Points between a scrolling title's end and its next start.
+const MARQUEE_GAP: f32 = 40.0;
+/// Seconds a title holds still once pointed at, so its start can be read first.
+const MARQUEE_PAUSE: f32 = 0.35;
+/// Points a second a title scrolls at when the theme doesn't time it.
+const MARQUEE_SPEED: f32 = 36.0;
+
+/// When the pointer came onto a title, kept from frame to frame: `was`, unless the title
+/// isn't pointed at now (`on` is `None`) or is another song's.
+pub fn marquee_since(was: Option<(egui::Id, f64)>, on: Option<egui::Id>, now: f64) -> Option<(egui::Id, f64)> {
+    let on = on?;
+    Some(was.filter(|w| w.0 == on).unwrap_or((on, now)))
+}
+
+/// How far a title `text_w` wide has scrolled `secs` after it was pointed at, in `room`:
+/// where in its round it is, and how far it has come in all. A round takes `round_secs`
+/// when the theme sets it. `None` when the title fits.
+pub fn marquee_shift(secs: f32, round_secs: Option<f32>, text_w: f32, room: f32) -> Option<(f32, f32)> {
+    if text_w <= room {
+        return None;
+    }
+    let cycle = text_w + MARQUEE_GAP;
+    let speed = round_secs.map_or(MARQUEE_SPEED, |s| cycle / s.max(1.0));
+    let gone = (secs - MARQUEE_PAUSE).max(0.0) * speed;
+    Some((gone % cycle, gone))
+}
+
+/// A title too long for `width`, scrolled `secs` after it was pointed at. It scrolls in
+/// the room [`title_at_elided`] gives the title cut short, with the explicit badge held
+/// still after it, so what comes after the title doesn't move. Returns those bounds, or
+/// `None`, with nothing painted, when the title fits or reads right to left.
+#[allow(clippy::too_many_arguments)]
+pub fn title_scrolled_at(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32, secs: f32, round_secs: Option<f32>) -> Option<Rect> {
+    if crate::bidi::has_rtl(title) {
+        return None;
+    }
+    let px = font.size;
+    let room = width - if explicit { explicit_badge_width(ui, px) } else { 0.0 };
+    let full = galley(ui, title, font.clone(), color, f32::INFINITY);
+    let (shift, gone) = marquee_shift(secs, round_secs, full.size().x, room)?;
+    let clip = Rect::from_min_size(pos, galley(ui, title, font, color, room).size());
+    let first = ui.painter().add(egui::Shape::Noop);
+    let p = ui.painter().with_clip_rect(clip);
+    p.galley(pos - vec2(shift, 0.0), full.clone(), color);
+    p.galley(pos + vec2(full.size().x + MARQUEE_GAP - shift, 0.0), full, color);
+    // The start fades in as it leaves, and stays faded after a round, when it comes back
+    // in at that edge; the glyphs are dimmed, so it works over a see-through bar as well.
+    let zone = (clip.width() / 4.0).min(24.0);
+    EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: [gone.min(zone), zone], band: 2.0 }.apply(ui.ctx(), ui.layer_id(), first);
+    Some(if explicit { clip.union(explicit_badge_after(ui, clip, px, color)) } else { clip })
 }
 
 /// A song's title, followed by the "E" YouTube Music marks explicit songs with: a square
@@ -445,6 +555,11 @@ fn badge_mask(side: usize) -> egui::ColorImage {
 /// What a screen reader calls a song: its title, and whether it's explicit.
 pub fn song_name(title: &str, explicit: bool) -> std::borrow::Cow<'_, str> {
     if explicit { crate::tr!("player-song-explicit", title = title).into() } else { title.into() }
+}
+
+/// What a screen reader calls a card: its title, and an album's explicit badge.
+pub fn card_name(c: &Card) -> std::borrow::Cow<'_, str> {
+    if c.album_explicit { crate::tr!("ui-album-explicit", title = c.title.as_str()).into() } else { c.title.as_str().into() }
 }
 
 /// Single-line text whose artist names are links: underlined on hover, and a click
@@ -840,6 +955,16 @@ pub fn chip_width(ui: &Ui, label: &str) -> f32 {
 /// Beside a chip's label, both sides together.
 const CHIP_PAD: f32 = 28.0;
 
+/// How round a chip's corners are.
+pub fn chip_radius() -> f32 {
+    let look = crate::preset::active();
+    // In a segmented row the inner corners are small, the row's ends round by the gap's side.
+    match look.app.chip_look.segmented {
+        Some([_, inner, _]) => inner,
+        None => look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0)),
+    }
+}
+
 /// A chip at least `width` wide, its label in the middle: a row of them sharing a width.
 pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let chips = &crate::preset::active().app.chip_look;
@@ -852,7 +977,6 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     use crate::preset::ChipStyle;
     let look = crate::preset::active();
     let style = look.app.chip;
-    let radius = look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
@@ -879,8 +1003,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let press = crate::preset::active().app.controls.press_chips;
     let rect = if press < 1.0 && resp.is_pointer_button_down_on() { Rect::from_center_size(rect.center(), rect.size() * press) } else { rect };
     let rect = rect.translate(vec2(0.0, -chips.hover_lift * h));
-    // In a segmented row the inner corners are small, the row's ends round by the gap's side.
-    let radius = chips.segmented.map_or(radius, |[_, inner, _]| inner);
+    let radius = chip_radius();
     ui.painter().rect_filled(rect, radius, fill);
     if chips.border > 0.0 {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(chips.border)), egui::StrokeKind::Inside);
@@ -922,7 +1045,7 @@ pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// The size to fetch an image at for `px` pixels: rounded up to a few fixed steps, so
 /// resizing the window doesn't fetch a new size every frame and small covers (rows,
 /// sidebar, player bar) share one download.
-fn fetch_px(px: u32) -> u32 {
+pub(super) fn fetch_px(px: u32) -> u32 {
     const STEPS: [u32; 9] = [60, 120, 180, 240, 360, 544, 720, 960, 1200];
     STEPS.into_iter().find(|&s| s >= px).unwrap_or(1200)
 }
@@ -1247,6 +1370,7 @@ fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f3
 
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
+        super::prefetch::cover(ui, rect, thumbs, px, wide);
         return true;
     }
     let px = fetch_px(px);
@@ -1315,8 +1439,9 @@ pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
 
 /// [`paint_cover_fill`] for a song: the cover in its file when its own can't be fetched,
 /// like [`paint_song_cover`].
-pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) {
-    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint);
+/// Whether its picture is there, or it has none to wait for.
+pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) -> bool {
+    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint)
 }
 
 /// Like [`paint_song_cover_fill`], with rounded corners.
@@ -1324,7 +1449,7 @@ pub fn paint_song_cover_fill_rounded(ui: &Ui, rect: Rect, radius: f32, t: &Track
     cover_fill(ui, rect, radius, &t.thumbs, Some(t), tint);
 }
 
-fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
+fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) -> bool {
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
     let thumb = pick_thumb(thumbs, px);
@@ -1333,7 +1458,9 @@ fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&
         egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).corner_radius(radius).tint(tint).paint_at(ui, rect);
     } else if let (Some(t), Some(url)) = (thumb, url) {
         paint_remote(ui, &url, rect, radius, fill_uv(t.square_uv(), rect.size()), tint);
+        return !matches!(egui::Image::new(url).load_for_size(ui.ctx(), rect.size()), Ok(egui::load::TexturePoll::Pending { .. }));
     }
+    true
 }
 
 /// The middle of the cover at `url` filling `rect`, whatever its shape, fetched `px` wide:
@@ -1433,9 +1560,12 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let height = img_h + card_caption_height(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
+        // The size the picture is then drawn at, or it would be fetched twice.
+        let across = if wide { width.max(img_h) } else { width };
+        super::prefetch::cover(ui, rect, &c.thumbs, (across * ui.ctx().pixels_per_point()) as u32, wide);
         return;
     }
-    let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, &card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
@@ -1531,7 +1661,11 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if mark_w > 0.0 {
         download_mark(ui, rect.left(), sub_y + CARD_SUBTITLE_CENTER, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
+    let font = theme::regular(13.0);
+    let color = theme::with_alpha(theme::text_dim(), cl.subtitle_alpha);
+    let pos = pos2(rect.left() + mark_w, sub_y);
+    let badge_w = album_badge_before(ui, pos, c.album_explicit, &font, color);
+    linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, width - 36.0 - mark_w - badge_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + CARD_SUBTITLE_CENTER), Vec2::splat(CARD_MENU_SIZE));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
@@ -1873,6 +2007,13 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// [`menu_choice`] with a tooltip under it.
+pub fn menu_choice_hint(ui: &mut Ui, label: &str, on: bool, hint: &str) -> bool {
+    let (resp, picked) = menu_row_at(ui, on.then_some(icon::CHECK), label, false, None, false);
+    resp.on_hover_text(hint);
+    picked
+}
+
 /// A menu row with only its label: no icon, and no arrow in its place.
 pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
     menu_row(ui, None, label, false, None)
@@ -2059,8 +2200,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             acts.push(act);
         }
     }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle
+    // (an upload's and an episode's don't), or that a search sent signed out found while
+    // signed in, whose toggle is looked up once it's saved.
     if let Some(saved) = super::saved::song(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
@@ -2339,7 +2481,19 @@ pub fn equalizer(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) 
         let frame = ctx.cumulative_frame_nr();
         ctx.data_mut(|d| d.insert_temp(equalizer_id(), frame));
     }
-    let px = ctx.pixels_per_point();
+    equalizer_bars(ui, rect, time, on, color);
+}
+
+/// [`equalizer`] that leaves the frame pacing alone, for bars that only move along with
+/// something else that does.
+pub fn equalizer_along(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) {
+    let on = theme::anim_bool(ui.ctx(), ui.scope_id().with("eq"), playing, 0.35);
+    equalizer_bars(ui, rect, time, on, color);
+}
+
+/// The bars themselves, `on` from 0 (at rest) to 1 (moving).
+fn equalizer_bars(ui: &Ui, rect: Rect, time: f64, on: f32, color: Color32) {
+    let px = ui.ctx().pixels_per_point();
     let snap = |v: f32| (v * px).round() / px;
     let bar_w = snap((rect.width() * 0.22).max(2.0));
     let gap = snap(bar_w * 0.75);
@@ -2666,7 +2820,7 @@ const TEN_HOURS: u32 = 36_000;
 
 /// A song row's duration column: room for "59:59" and "9:59:59", and a little more for a
 /// length of ten hours or more ("10:00:00"), which would run into the like button.
-fn time_col_w(secs: u32) -> f32 {
+pub(super) fn time_col_w(secs: u32) -> f32 {
     if secs >= TEN_HOURS { 64.0 } else { 52.0 }
 }
 
@@ -2676,18 +2830,37 @@ fn row_duration_width(dur_w: f32, queue_remove: bool) -> f32 {
     if queue_remove { dur_w.max(time_col_w(0)) } else { dur_w }
 }
 
-/// A list's `RowOpts::dur_w`: room for its longest duration, the same on every row so its
-/// columns line up, and none when no song has one, so titles aren't cut off by an empty gap
-/// after the like button (#1092).
-pub fn list_dur_w<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
+fn live_pill_col_w(ui: &Ui, kind: crate::model::LiveKind) -> f32 {
+    (live_pill_size(ui, kind, theme::bold(10.0)).x + 12.0).ceil()
+}
+
+fn list_dur_w_with<'a>(tracks: impl IntoIterator<Item = &'a Track>, badge_w: impl Fn(crate::model::LiveKind) -> f32) -> f32 {
     let mut w = 0.0_f32;
-    for d in tracks.into_iter().filter_map(|t| t.duration) {
-        w = w.max(time_col_w(d));
-        if d >= TEN_HOURS {
-            break;
+    let (mut saw_live, mut saw_station) = (false, false);
+    for t in tracks {
+        if let Some(d) = t.duration {
+            w = w.max(time_col_w(d));
+        }
+        match t.live {
+            Some(crate::model::LiveKind::Live) => saw_live = true,
+            Some(crate::model::LiveKind::Station) => saw_station = true,
+            None => {}
         }
     }
+    if saw_live {
+        w = w.max(badge_w(crate::model::LiveKind::Live));
+    }
+    if saw_station {
+        w = w.max(badge_w(crate::model::LiveKind::Station));
+    }
     w
+}
+
+/// A list's `RowOpts::dur_w`: room for its longest duration or live badge label, the same on
+/// every row so its columns line up, and none when no song has one, so titles aren't cut off
+/// by an empty gap after the like button (#1092).
+pub fn list_dur_w<'a>(ui: &Ui, tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
+    list_dur_w_with(tracks, |kind| live_pill_col_w(ui, kind))
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
@@ -2708,6 +2881,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
     try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
+        if o.number.is_none() {
+            super::prefetch::cover(ui, rect, &t.thumbs, (rl.thumb_px * ui.ctx().pixels_per_point()) as u32, false);
+        }
         return base;
     }
     // While dragging, only the drop place should show. Not from the press: the row's drag
@@ -2717,7 +2893,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
+    let mut dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
+    if let Some(kind) = t.live {
+        dur_w = dur_w.max(live_pill_col_w(ui, kind));
+    }
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -3002,7 +3181,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             }
         }
         None => {
-            if let Some(d) = t.duration {
+            if let Some(kind) = t.live {
+                live_pill_at(ui, pos2(right, cy), Align2::RIGHT_CENTER, kind, theme::bold(10.0));
+            } else if let Some(d) = t.duration {
                 digits_at(ui, pos2(right, cy), &super::fmt_time(d), theme::regular(13.0), dim);
             }
         }
@@ -3103,24 +3284,48 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     rect
 }
 
-/// Size of the `● LIVE` indicator drawn by [`live_badge_at`].
-pub fn live_badge_size(ui: &Ui, font: egui::FontId) -> Vec2 {
+fn live_label(kind: crate::model::LiveKind) -> &'static str {
+    match kind {
+        crate::model::LiveKind::Live => tr!("player-live"),
+        crate::model::LiveKind::Station => tr!("player-station"),
+    }
+}
+
+/// Size of the `● LIVE` / `● STATION` indicator drawn by [`live_badge_at`].
+pub fn live_badge_size(ui: &Ui, kind: crate::model::LiveKind, font: egui::FontId) -> Vec2 {
     let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
     let gap = (font.size * 0.38).clamp(4.0, 6.0);
-    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, Color32::PLACEHOLDER);
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::PLACEHOLDER);
     vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0))
 }
 
-/// A compact `● LIVE` indicator anchored at `pos` with `align`.
-pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, font: egui::FontId, color: Color32) -> Rect {
+/// A compact `● LIVE` or `● STATION` indicator anchored at `pos` with `align`.
+pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, kind: crate::model::LiveKind, font: egui::FontId, color: Color32) -> Rect {
     let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
     let gap = (font.size * 0.38).clamp(4.0, 6.0);
-    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, color);
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, color);
     let size = vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0));
     let rect = align.anchor_size(pos, size);
     let dot = pos2(rect.left() + dot_r, rect.center().y);
     ui.painter().circle_filled(dot, dot_r, theme::RED);
     ui.painter().galley(pos2(rect.left() + dot_r * 2.0 + gap, rect.center().y - g.size().y / 2.0), g, color);
+    rect
+}
+
+const LIVE_PILL_PAD: Vec2 = vec2(5.0, 2.0);
+
+/// Size of the red `LIVE` or `STATION` box badge drawn by [`live_pill_at`].
+pub fn live_pill_size(ui: &Ui, kind: crate::model::LiveKind, font: egui::FontId) -> Vec2 {
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::PLACEHOLDER);
+    g.size() + LIVE_PILL_PAD * 2.0
+}
+
+/// A red `LIVE` or `STATION` box badge for search rows, cards, and queue entries.
+pub fn live_pill_at(ui: &Ui, pos: Pos2, align: Align2, kind: crate::model::LiveKind, font: egui::FontId) -> Rect {
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::WHITE);
+    let rect = align.anchor_size(pos, g.size() + LIVE_PILL_PAD * 2.0);
+    ui.painter().rect_filled(rect, 3.0, theme::RED);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
     rect
 }
 
@@ -3546,7 +3751,7 @@ fn scroll_strip<R>(
         let fade = EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: layout.fade(clip.left() - start), band: 4.0 };
         let first = ui.painter().add(egui::Shape::Noop);
         ui.ctx().data_mut(|d| d.insert_temp(shelf_fade_id(), fade));
-        let inner = add(ui);
+        let inner = super::prefetch::shelf(&ui.ctx().clone(), sid.with("prefetch"), current, || add(ui));
         ui.ctx().data_mut(|d| d.remove::<EdgeFade>(shelf_fade_id()));
         fade.apply(ui.ctx(), ui.layer_id(), first);
         inner
@@ -4431,6 +4636,28 @@ mod time_tests {
         out.textures_delta.clear();
     }
 
+    /// The sidebar's bars move only while something else has the frame rate up: telling the
+    /// pacing about themselves, they'd keep it there.
+    #[test]
+    fn bars_that_move_along_dont_ask_for_the_frame_rate() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::Vec2::splat(16.0));
+        for paced in [false, true] {
+            for _ in 0..2 {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    if paced {
+                        super::equalizer(ui, rect, 0.0, true, egui::Color32::WHITE);
+                    } else {
+                        super::equalizer_along(ui, rect, 0.0, true, egui::Color32::WHITE);
+                    }
+                })
+                .textures_delta
+                .clear();
+            }
+            assert_eq!(super::equalizer_shown(&ctx), paced);
+        }
+    }
+
     #[test]
     fn a_song_row_has_room_for_hours() {
         // Every bundled font: the duration, right-aligned, stays clear of the like button.
@@ -4476,6 +4703,90 @@ mod time_tests {
             assert!(super::is_elided(&wrap_cut, long));
             let wrap_fit = super::galley_wrapped(ui, "Short text", font, egui::Color32::WHITE, 200.0, 2);
             assert!(!super::is_elided(&wrap_fit, "Short text"));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A long title keeps all its words over a few lines, inside the width it was given
+    /// whichever way it's aligned; one that fits, or has one line only, is left to `title_at`.
+    #[test]
+    fn a_long_title_wraps_only_when_it_has_to_and_can() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(28.0);
+            let long = "Chopin: 12 Etudes, Op. 10: No. 1 in C Major";
+            let wrap = |title: &str, explicit, rows, align| super::title_wrapped(ui, title, explicit, font.clone(), 306.0, rows, align);
+            assert!(wrap("Short", false, 3, egui::Align::Min).is_none());
+            assert!(wrap(long, false, 1, egui::Align::Min).is_none());
+            for (align, from, to) in [(egui::Align::Min, 0.0, 306.0), (egui::Align::Center, -153.0, 153.0), (egui::Align::Max, -306.0, 0.0)] {
+                let g = wrap(long, false, 3, align).unwrap();
+                assert!(g.rows.len() > 1 && !super::is_elided(&g, long));
+                for r in &g.rows {
+                    assert!(r.rect().left() >= from - 1.0 && r.rect().right() <= to + 1.0, "{align:?}: {:?}", r.rect());
+                }
+            }
+            // The explicit badge has room after whichever line is last.
+            let g = wrap(long, true, 3, egui::Align::Min).unwrap();
+            let last = super::title_wrapped_at(ui, egui::Pos2::ZERO, &g, long, true, 28.0, egui::Color32::WHITE);
+            assert!(last.right() <= 307.0 && last.bottom() <= g.size().y + 1.0);
+            // Still cut, with an ellipsis, past the lines there are.
+            assert!(super::is_elided(&wrap(&long.repeat(4), false, 2, egui::Align::Min).unwrap(), long));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A long title holds still a moment, then scrolls and comes round again a gap after its
+    /// end; one that fits doesn't move.
+    #[test]
+    fn a_long_title_scrolls_after_a_pause_and_wraps_round() {
+        use super::{MARQUEE_GAP, MARQUEE_PAUSE, MARQUEE_SPEED, marquee_shift};
+        assert_eq!(marquee_shift(5.0, None, 200.0, 200.0), None);
+        assert_eq!(marquee_shift(0.0, None, 300.0, 200.0), Some((0.0, 0.0)));
+        assert_eq!(marquee_shift(MARQUEE_PAUSE, None, 300.0, 200.0), Some((0.0, 0.0)));
+        let (shift, gone) = marquee_shift(MARQUEE_PAUSE + 1.0, None, 300.0, 200.0).unwrap();
+        assert!((shift - MARQUEE_SPEED).abs() < 1e-3 && (gone - MARQUEE_SPEED).abs() < 1e-3);
+        // Past a round it starts over, and counts on in all (the start's edge stays faded).
+        let cycle = 300.0 + MARQUEE_GAP;
+        let (shift, gone) = marquee_shift(MARQUEE_PAUSE + (cycle + 10.0) / MARQUEE_SPEED, None, 300.0, 200.0).unwrap();
+        assert!((shift - 10.0).abs() < 1e-2 && gone > cycle);
+        // A theme's round takes as long as it says, however long the title is.
+        let (shift, _) = marquee_shift(MARQUEE_PAUSE + 2.5, Some(10.0), 300.0, 200.0).unwrap();
+        assert!((shift - cycle / 4.0).abs() < 1e-2);
+    }
+
+    /// The scroll starts over when the pointer leaves and comes back, or the song changes.
+    #[test]
+    fn a_title_scrolls_from_its_start_each_time_it_is_pointed_at() {
+        use super::marquee_since;
+        let (a, b) = (egui::Id::unique("a"), egui::Id::unique("b"));
+        let since = marquee_since(None, Some(a), 1.0);
+        assert_eq!(since, Some((a, 1.0)));
+        assert_eq!(marquee_since(since, Some(a), 4.0), Some((a, 1.0)));
+        assert_eq!(marquee_since(since, Some(b), 4.0), Some((b, 4.0)));
+        assert_eq!(marquee_since(since, None, 4.0), None);
+        assert_eq!(marquee_since(marquee_since(since, None, 4.0), Some(a), 6.0), Some((a, 6.0)));
+    }
+
+    /// A scrolling title takes the room the cut-short one does, badge and all, so the
+    /// buttons after it don't move when it starts or stops.
+    #[test]
+    fn a_scrolling_title_keeps_the_cut_titles_place() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(15.0);
+            let long = "Our Lawyer Made Us Change The Name Of This Song So We Wouldn't Get Sued";
+            let at = egui::pos2(10.0, 20.0);
+            for explicit in [false, true] {
+                let (cut, elided) = super::title_at_elided(ui, at, long, explicit, font.clone(), egui::Color32::WHITE, 180.0);
+                assert!(elided);
+                for secs in [0.0, 2.0, 30.0] {
+                    let r = super::title_scrolled_at(ui, at, long, explicit, font.clone(), egui::Color32::WHITE, 180.0, secs, None).unwrap();
+                    assert!((r.min - cut.min).length() < 0.01 && (r.max - cut.max).length() < 0.01, "{explicit} {secs}: {r:?} {cut:?}");
+                }
+            }
+            assert!(super::title_scrolled_at(ui, at, "Short", true, font.clone(), egui::Color32::WHITE, 180.0, 2.0, None).is_none());
         });
         out.textures_delta.clear();
     }
@@ -4635,7 +4946,7 @@ mod not_interested_tests {
     /// `tokens` left by Home (`None`: another page).
     fn sent(target: Target, tokens: Option<&[(&str, &str)]>) -> Vec<(Target, String)> {
         let ctx = egui::Context::default();
-        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None, album_explicit: false };
         let tokens: Option<NotInterested> = tokens.map(|t| std::sync::Arc::new(t.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()));
         let mut acts = Vec::new();
         let mut time = 0.0;
@@ -5699,19 +6010,40 @@ mod artist_column_tests {
 
     #[test]
     fn a_list_with_some_durations_keeps_its_columns_lined_up() {
-        use crate::model::Track;
+        use crate::model::{LiveKind, Track};
         let timed = Track { duration: Some(200), ..Track::default() };
         let untimed = Track { duration: None, ..Track::default() };
         let long = Track { duration: Some(36_000), ..Track::default() };
+        let live = Track { live: Some(LiveKind::Live), ..Track::default() };
+        let badge_w = |kind| match kind {
+            LiveKind::Live => 88.0,
+            LiveKind::Station => 72.0,
+        };
         // Any song with a duration: every row keeps the space, so the album column lines up.
-        assert_eq!(super::list_dur_w([&timed, &untimed]), 52.0);
-        assert_eq!(super::list_dur_w([&untimed, &timed]), 52.0);
+        assert_eq!(super::list_dur_w_with([&timed, &untimed], badge_w), 52.0);
+        assert_eq!(super::list_dur_w_with([&untimed, &timed], badge_w), 52.0);
         // One of ten hours or more: every row gets its wider column, before it or after.
-        assert_eq!(super::list_dur_w([&timed, &long, &untimed]), 64.0);
-        assert_eq!(super::list_dur_w([&long, &timed]), 64.0);
+        assert_eq!(super::list_dur_w_with([&timed, &long, &untimed], badge_w), 64.0);
+        assert_eq!(super::list_dur_w_with([&long, &timed], badge_w), 64.0);
+        // A wider localized live badge after a 10+ hour track is still measured.
+        assert_eq!(super::list_dur_w_with([&long, &live], badge_w), 88.0);
         // None has one (the home page's songs with play counts): no row keeps it.
-        assert_eq!(super::list_dur_w([&untimed, &untimed]), 0.0);
-        assert_eq!(super::list_dur_w(std::iter::empty::<&Track>()), 0.0);
+        assert_eq!(super::list_dur_w_with([&untimed, &untimed], badge_w), 0.0);
+        assert_eq!(super::list_dur_w_with(std::iter::empty::<&Track>(), badge_w), 0.0);
+    }
+
+    #[test]
+    fn live_badge_column_fits_rendered_label() {
+        use crate::model::{LiveKind, Track};
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0))), ..Default::default() };
+        let live = Track { live: Some(LiveKind::Live), ..Track::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let col = super::list_dur_w(ui, [&live]);
+            let pill = super::live_pill_size(ui, LiveKind::Live, super::theme::bold(10.0)).x;
+            assert!(col >= pill + 12.0, "col={col}, pill={pill}");
+        });
+        out.textures_delta.clear();
     }
 }
 

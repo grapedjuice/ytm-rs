@@ -4,6 +4,9 @@ dialog-clear-cache-title = לנקות את המטמון?
 dialog-cache-freed-size = פעולה זו תפנה { $size }.
 dialog-clear-history-title = לנקות את היסטוריית ההאזנה?
 dialog-clear-history-body = כל השמעה שנרשמה במחשב הזה תימחק, בכל החשבונות. אי אפשר לבטל את הפעולה.
+dialog-clear-recognized-title = לנקות שירים שזוהו?
+dialog-clear-recognized-body = רשימת השירים שזיהית תימחק מהמחשב הזה. אי אפשר לבטל פעולה זו.
+dialog-clear-recognized = ניקוי שירים שזוהו
 dialog-cache-frees-space = פעולה זו תפנה מקום.
 dialog-delete-playlist-title = למחוק את הפלייליסט?
 dialog-delete-playlist = מחיקת פלייליסט
@@ -130,3 +133,4 @@ dialog-pair-phone-address =
         [two] אם הטלפון שלך לא מציג מחשב זה, הקלד שם אחת מכתובות אלה: { $address }
        *[other] אם הטלפון שלך לא מציג מחשב זה, הקלד שם אחת מכתובות אלה: { $address }
     }
+dialog-pair-phone-firewall = אם הטלפון לא מצליח להתחבר, ייתכן שחומת האש של המחשב הזה חוסמת אותו. יש לאפשר את יציאת TCP { $port } מהרשת שלך.

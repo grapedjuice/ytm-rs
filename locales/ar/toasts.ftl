@@ -30,6 +30,8 @@ cast-refused = لن يبدأ التشغيل (إذا كان ضمن زوج ستي�
 cast-unreachable = تعذّر عليه الوصول إلى هذا الجهاز (قد يحظره جدار الحماية)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = فُقد الاتصال بمكبّر صوت Chromecast
+dlna-refused = يرفض التشغيل من هذا الكمبيوتر (إذا طلب الإذن على شاشته، اسمح له من هناك)
+dlna-lost = توقّف مكبّر صوت DLNA عن التشغيل
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

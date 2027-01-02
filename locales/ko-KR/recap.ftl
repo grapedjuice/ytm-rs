@@ -16,6 +16,7 @@ recap-this-computer = 이 PC의 모든 사용자
 recap-play-story = 스토리 재생
 recap-share-card = 카드 공유
 recap-error = 청취 기록을 읽을 수 없습니다
+recap-history-updating = 청취 기록을 업데이트하는 중입니다. 잠시 후 다시 시도하세요.
 recap-empty = 이 기간에 아직 재생한 곡이 없습니다
 recap-empty-all = 아직 재생한 곡이 없습니다
 recap-empty-desc = 이 컴퓨터에서 음악을 들으면 리캡이 채워집니다. 30초 이상의 곡을 절반 또는 4분 이상 들으면 1회 재생으로 집계됩니다.

@@ -4,6 +4,9 @@ dialog-clear-cache-title = 캐시를 삭제하시겠습니까?
 dialog-cache-freed-size = 이렇게 하면 { $size }가 해제됩니다.
 dialog-clear-history-title = 재생 기록을 지울까요?
 dialog-clear-history-body = 이 컴퓨터에 기록된 모든 재생이 모든 계정에서 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
+dialog-clear-recognized-title = 인식된 노래를 지울까요?
+dialog-clear-recognized-body = 인식한 노래 목록이 이 컴퓨터에서 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
+dialog-clear-recognized = 인식된 노래 지우기
 dialog-cache-frees-space = 이렇게 하면 공간이 확보됩니다.
 dialog-delete-playlist-title = 재생목록을 삭제하시겠습니까?
 dialog-delete-playlist = 재생목록 삭제
@@ -127,3 +130,4 @@ dialog-pair-phone-address =
         [one] 휴대전화에 이 컴퓨터가 표시되지 않으면 다음 주소를 입력하세요: { $address }
        *[other] 휴대전화에 이 컴퓨터가 표시되지 않으면 다음 주소 중 하나를 입력하세요: { $address }
     }
+dialog-pair-phone-firewall = 휴대전화가 연결되지 않으면 이 컴퓨터의 방화벽이 차단하고 있을 수 있습니다. 네트워크에서 TCP 포트 { $port }을(를) 허용하세요.

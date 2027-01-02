@@ -88,6 +88,8 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
         Load::Ready => {
             let rows = Rows::new(app, now).without_replay();
             let mut picked = None;
+            // What the list gained below as the player bar left: scrolled to its end, it stays put.
+            let gained = app.np_room[1];
             egui::ScrollArea::vertical().id_salt(("np-related", &video)).auto_shrink(false).show(ui, |ui| {
                 for (i, s) in app.related.shelves.iter().enumerate() {
                     let title = browse_label(&s.title);
@@ -98,7 +100,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 continue;
                             }
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
-                            let dur_w = widgets::list_dur_w(tracks.iter().copied());
+                            let dur_w = widgets::list_dur_w(ui, tracks.iter().copied());
                             for t in tracks {
                                 let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };
                                 let resp = widgets::track_row(ui, t, &o, &mut app.actions);
@@ -128,7 +130,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                         }
                     }
                 }
-                ui.add_space(12.0);
+                ui.add_space(12.0 + gained);
             });
             if let Some(t) = picked {
                 app.actions.push(rows.open_song(t));

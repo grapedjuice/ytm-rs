@@ -3,42 +3,70 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Aeri: a fast, native YouTube Music desktop app for Windows, macOS and Linux</title>
-<meta name="description" content="Aeri is a free, open-source YouTube Music desktop client written in Rust for Windows, macOS and Linux. A 14 MB download with word-by-word synced lyrics, romanization, dozens of community themes and no Electron.">
-<meta name="keywords" content="YouTube Music desktop app, YouTube Music client, YouTube Music Windows, YouTube Music Mac, YouTube Music Linux, native YouTube Music player, Rust music player, egui, synced lyrics, romanized lyrics, Electron alternative, open source">
+<title>Aeri: a native YouTube Music desktop app for Windows, macOS and Linux, plus Android</title>
+<meta name="description" content="Aeri is a free, open-source YouTube Music desktop client written in Rust for Windows, macOS and Linux. Word-by-word synced lyrics, romanization, dozens of community themes, around 27 to 40 MB of memory while playing on Windows, and no Electron. Also on Android, in alpha.">
+<meta name="keywords" content="YouTube Music desktop app, YouTube Music client, YouTube Music Windows, YouTube Music Mac, YouTube Music Linux, YouTube Music Android client, native YouTube Music player, Rust music player, egui, synced lyrics, romanized lyrics, Electron alternative, open source">
 <link rel="canonical" href="https://aerimusic.app/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="author" content="grapedjuice">
-<meta name="theme-color" content="#0b0707">
+<meta name="theme-color" content="#08090b">
 <meta name="color-scheme" content="dark">
-<script>document.documentElement.className="js"</script>
+<script>
+// Before the first paint: "js" lets the page animate, "gl" lays it out for the WebGL scene. Without "gl" the page
+// is a still composition with every theme in a list (phones, reduced motion, data saver, weak machines, no WebGL).
+(function (d, n) {
+  d.className = "js";
+  if (matchMedia("(min-width: 900px) and (min-height: 600px)").matches && !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      window.WebGL2RenderingContext && (n.hardwareConcurrency || 4) >= 4 && (n.deviceMemory || 8) >= 4 && !(n.connection && n.connection.saveData)) d.className += " gl";
+  if (/ gl/.test(d.className)) {
+    // The page opens with the word, the copy and a glow, and the scene brings the windows. Its files are fetched
+    // alongside the page; three seconds in front of the reader without it, and the still windows show ("still").
+    ["vendor/three.min.js?v=__V__", "scene.js?v=__V__"].forEach(function (src) {
+      var l = document.createElement("link");
+      l.rel = "preload"; l.as = "script"; l.fetchPriority = "low"; l.href = src;
+      document.head.appendChild(l);
+    });
+    var left = 12, id = setInterval(function () {
+      if (/ gl-on/.test(d.className)) clearInterval(id);
+      else if (!document.hidden && !--left) { clearInterval(id); d.classList.add("still"); }
+    }, 250);
+  }
+  // home.js sets aeriReady when it has run. While it is late (a slow phone connection), the page shows all its text and
+  // stops waiting for the scene ("slow"), and home.js carries on from there. If it fails or stalls, the page shows itself
+  // plainly. The reader stays at the same section.
+  window.aeriShow = function (how) {
+    var all = document.querySelectorAll("main > section"), at = null, off = 0, i, y;
+    for (i = 0; i < all.length; i++) if ((y = all[i].getBoundingClientRect().top) <= 120 && scrollY > 0) { at = all[i]; off = y; }
+    d.className = how;
+    if (at) scrollBy(0, at.getBoundingClientRect().top - Math.max(off, 120 - at.offsetHeight));
+  };
+  var late = function (how) { if (!window.aeriReady && !/plain/.test(d.className)) window.aeriShow(how); };
+  window.aeriPlain = function () { late("no-js plain"); };
+  setTimeout(function () { late("js slow"); }, 5000);
+  setTimeout(window.aeriPlain, 25000);
+})(document.documentElement, navigator);
+</script>
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Aeri">
 <meta property="og:title" content="Aeri: YouTube Music, without the browser">
-<meta property="og:description" content="A native YouTube Music desktop app for Windows, macOS and Linux, written in Rust. Word-by-word synced lyrics with romanization, dozens of community themes, free and open source.">
+<meta property="og:description" content="A native YouTube Music desktop app for Windows, macOS and Linux, written in Rust. Word-by-word synced lyrics with romanization, dozens of community themes, free and open source. Also on Android, in alpha.">
 <meta property="og:url" content="https://aerimusic.app/">
-<meta property="og:image" content="https://aerimusic.app/og.png">
+<meta property="og:image" content="https://aerimusic.app/og-home.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Aeri, a native YouTube Music app, showing synced Japanese lyrics with romanization">
+<meta property="og:image:alt" content="The word Aeri with app windows around it, each in a different theme">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Aeri: YouTube Music, without the browser">
-<meta name="twitter:description" content="A native YouTube Music desktop app for Windows, macOS and Linux, written in Rust. Word-by-word lyrics, dozens of community themes, open source.">
-<meta name="twitter:image" content="https://aerimusic.app/og.png">
+<meta name="twitter:description" content="A native YouTube Music desktop app for Windows, macOS and Linux, written in Rust. Word-by-word lyrics, dozens of community themes, open source. Also on Android, in alpha.">
+<meta name="twitter:image" content="https://aerimusic.app/og-home.png">
 
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
-
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@500;700&display=swap&text=%E3%81%82%E3%81%84%E3%81%8B%E3%81%8F%E3%81%95%E3%81%96%E3%81%99%E3%81%9A%E3%81%9E%E3%81%9F%E3%81%AB%E3%81%AE%E3%81%AF%E3%81%BF%E3%82%84%E3%82%86%E3%82%89%E3%82%8A%E3%82%8B%E3%82%8F%E3%82%93%E5%87%BA%E5%8C%82%E5%BC%A5%E6%96%87%E7%94%9F%E7%A9%BA%E8%A6%8B%E9%99%90%E9%9B%B2A">
-<link rel="stylesheet" href="vendor/lenis.css?v=__V__">
-<link rel="stylesheet" href="styles.css?v=__V__">
-<link rel="preload" as="image" href="img/app/apple-music-1600.webp" imagesrcset="img/app/apple-music-800.webp 800w, img/app/apple-music-1600.webp 1600w, img/app/apple-music-3200.webp 3200w" imagesizes="(max-width: 1100px) 100vw, 1100px">
+<link rel="preload" as="font" type="font/woff2" href="fonts/archivo.woff2" crossorigin>
+<link rel="stylesheet" href="home.css?v=__V__">
 
 <script type="application/ld+json">
 {
@@ -49,7 +77,7 @@
       "@id": "https://aerimusic.app/#app",
       "name": "Aeri",
       "alternateName": "ytm-rs",
-      "description": "A fast, lightweight, native YouTube Music desktop client written in Rust with egui and rodio. Word-by-word synced lyrics with romanization and translation, dozens of community themes, 256 kbps audio with Premium, uploads, listening together, Spotify playlist transfer, Discord Rich Presence and automatic updates.",
+      "description": "A fast, lightweight, native YouTube Music desktop client written in Rust with egui and rodio. Word-by-word synced lyrics with romanization and translation, dozens of community themes, audio at about 256 kbps with Premium, uploads, listening together, Spotify playlist transfer, Discord Rich Presence and automatic updates.",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Music player",
       "operatingSystem": "Windows, macOS, Linux",
@@ -58,11 +86,12 @@
       "installUrl": "https://github.com/grapedjuice/aeri/releases/latest",
       "license": "https://www.gnu.org/licenses/gpl-3.0.html",
       "isAccessibleForFree": true,
-      "image": "https://aerimusic.app/og.png",
+      "image": "https://aerimusic.app/og-home.png",
       "screenshot": [
-        "https://aerimusic.app/img/app/now-playing-1600.webp",
-        "https://aerimusic.app/img/app/jp-1600.webp",
-        "https://aerimusic.app/img/app/spinning-record-1600.webp"
+        "https://aerimusic.app/img/looks/np-aeri-1600.webp",
+        "https://aerimusic.app/img/home/japanese-1600.webp",
+        "https://aerimusic.app/img/looks/np-yozakura-vinyl-1600.webp",
+        "https://aerimusic.app/img/looks/home-aeri-1600.webp"
       ],
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "author": { "@type": "Person", "name": "grapedjuice", "url": "https://github.com/grapedjuice" },
@@ -77,6 +106,48 @@
       "targetProduct": { "@id": "https://aerimusic.app/#app" }
     },
     {
+      "@type": "MobileApplication",
+      "@id": "https://aerimusic.app/#android-app",
+      "name": "Aeri for Android",
+      "description": "A native YouTube Music client for Android, in public alpha. Built in Kotlin with Jetpack Compose and Media3. Word-by-word synced lyrics with romanization and translation, offline downloads, a 10-band equalizer, Chromecast, DLNA and FCast, Android Auto, listening together, and pairing with Aeri on a computer.",
+      "applicationCategory": "MultimediaApplication",
+      "applicationSubCategory": "Music player",
+      "operatingSystem": "Android 8.0 or later",
+      "url": "https://aerimusic.app/#android",
+      "downloadUrl": "https://github.com/grapedjuice/aeri-mobile/releases",
+      "installUrl": "https://github.com/grapedjuice/aeri-mobile/releases",
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "isAccessibleForFree": true,
+      "screenshot": [
+        "https://aerimusic.app/img/home/phone-playing-894.webp",
+        "https://aerimusic.app/img/home/phone-lyrics-786.webp",
+        "https://aerimusic.app/img/home/phone-home-786.webp"
+      ],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "author": {
+        "@type": "Person",
+        "name": "grapedjuice",
+        "url": "https://github.com/grapedjuice"
+      },
+      "sameAs": [
+        "https://github.com/grapedjuice/aeri-mobile"
+      ]
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "Aeri for Android",
+      "codeRepository": "https://github.com/grapedjuice/aeri-mobile",
+      "programmingLanguage": "Kotlin",
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "targetProduct": {
+        "@id": "https://aerimusic.app/#android-app"
+      }
+    },
+    {
       "@type": "WebSite",
       "name": "Aeri",
       "alternateName": "ytm-rs",
@@ -85,13 +156,15 @@
     {
       "@type": "FAQPage",
       "mainEntity": [
-        { "@type": "Question", "name": "Is Aeri free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Aeri is free and open source under the GPL-3.0 license. There are no ads, accounts or paid tiers in the app itself." } },
-        { "@type": "Question", "name": "Is this the same app as ytm-rs?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Aeri used to be called ytm-rs. Some file names still use the old name." } },
-        { "@type": "Question", "name": "Is Aeri an official YouTube Music app?", "acceptedAnswer": { "@type": "Answer", "text": "No. Aeri is an unofficial client built by an independent developer. It talks to the same services music.youtube.com uses, so changes on YouTube's side can occasionally affect playback, sign-in or lyrics." } },
-        { "@type": "Question", "name": "Do I need YouTube Premium to use Aeri?", "acceptedAnswer": { "@type": "Answer", "text": "No. You can browse, search and play without signing in. Signing in unlocks your home feed, library, likes and history. If your account has Premium, Premium-only songs play natively and everything plays at 256 kbps." } },
-        { "@type": "Question", "name": "Does Aeri run on macOS or Linux?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and Linux builds: a one-line installer, .deb, .rpm, Arch package and AppImage. Each platform also has a portable download." } },
-        { "@type": "Question", "name": "Where do the synced lyrics come from?", "acceptedAnswer": { "@type": "Answer", "text": "Synced lyrics come from every source the Better Lyrics extension uses, including Better Lyrics, Unison and LRCLib. If one has nothing for a song, the next takes over. Romanization and translations for Japanese, Korean, Chinese and other non-Latin lyrics come from the lyrics when they include them, otherwise from Unison or Google Translate." } },
-        { "@type": "Question", "name": "How does Aeri update?", "acceptedAnswer": { "@type": "Answer", "text": "The installed app checks GitHub for new releases, downloads them in the background and installs when you close it. You can also restart to update right away, or turn updates off in Settings." } }
+        {"@type": "Question", "name": "Is Aeri free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Aeri is free and open source under the GPL-3.0 license. The app has no ads, accounts or paid tiers of its own."}},
+        {"@type": "Question", "name": "Is this the same app as ytm-rs?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Aeri used to be called ytm-rs. The command and some file names still use the old name."}},
+        {"@type": "Question", "name": "Is it an official YouTube Music app?", "acceptedAnswer": {"@type": "Answer", "text": "No. Aeri is an unofficial client built by an independent developer. It talks to the same services music.youtube.com uses, so changes on YouTube's side can occasionally affect playback, sign-in or lyrics."}},
+        {"@type": "Question", "name": "Do I need YouTube Premium?", "acceptedAnswer": {"@type": "Answer", "text": "No. You can browse, search and play without signing in. Signing in unlocks your home feed, library, likes and history. If your account has Premium, Premium-only songs play natively and songs play at about 256 kbps. Without it they play at about 130 kbps."}},
+        {"@type": "Question", "name": "Does it run on macOS or Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and Linux builds: a one-line installer, .deb, .rpm, Arch package and AppImage. Each platform also has a portable download. The macOS app isn't notarized, so macOS blocks it the first time you open it. On macOS 15 or later, go to System Settings › Privacy & Security and click Open Anyway. On macOS 14 or earlier, right-click the app and pick Open."}},
+        {"@type": "Question", "name": "How does signing in work?", "acceptedAnswer": {"@type": "Answer", "text": "Open Settings › Account and choose Sign in with Google. Google's own sign-in page opens in a temporary system webview window (WebView2 on Windows), and the session stays on your computer, in Credential Manager, the Keychain or your keyring. The player itself never runs in a webview."}},
+        {"@type": "Question", "name": "Where do the lyrics come from?", "acceptedAnswer": {"@type": "Answer", "text": "Synced lyrics come from every source the Better Lyrics extension uses: Better Lyrics, Unison, LRCLib and others. If one has nothing for a song, the next takes over. Translations come from the lyrics when they include them, otherwise from Unison or Google Translate. Romanization works the same way. Japanese is the exception: Aeri reads it on your computer with a dictionary it downloads once, and only goes online for lines with a word it doesn't know. Machine translations and romanization can have rough spots."}},
+        {"@type": "Question", "name": "How does it update?", "acceptedAnswer": {"@type": "Answer", "text": "The installed app, the portable app and the Linux AppImage check GitHub for new releases, download them in the background and install when you close the app. Choose Restart to update to install right away, or turn updates off in Settings › About › Updates. If you installed the .deb, .rpm or Arch package, Aeri tells you when a new version is out and links to it."}},
+        {"@type": "Question", "name": "Is there a phone app?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, for Android 8.0 or later on an ARM phone. It's in public alpha, so expect bugs. To install it, open the releases page on your phone, download the APK that ends in arm64-v8a, open it and tap Install. The first time, Android asks you to allow installs from your browser. Older phones that run 32-bit Android need the armeabi-v7a file instead. The app isn't on Google Play, and it updates itself. There isn't an iPhone app."}}
       ]
     }
   ]
@@ -100,616 +173,409 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<canvas id="gl" aria-hidden="true"></canvas>
 
 <header class="nav" id="nav">
-  <a class="nav__brand" href="#top" aria-label="Aeri home">
-    <img src="icon-192.png" alt="" width="28" height="28">
-    <span>Aeri</span>
-  </a>
-  <nav class="nav__links" aria-label="Sections">
-    <a href="#features">Features</a>
-    <a href="#lyrics">Lyrics</a>
+  <a class="brand" href="#top" aria-label="Aeri, back to the top"><img src="icon-192.png" alt="" width="28" height="28">Aeri</a>
+  <nav class="links" aria-label="Sections">
     <a href="#themes">Themes</a>
-    <a href="#engine">Under the hood</a>
+    <a href="#lyrics">Lyrics</a>
+    <a href="#android">Android</a>
     <a href="#faq">FAQ</a>
   </nav>
-  <div class="nav__actions">
-    <a class="gh-pill" href="https://github.com/grapedjuice/aeri" rel="noopener" aria-label="Aeri on GitHub">
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-      <span class="gh-pill__label">Star</span>
-      <span class="gh-pill__count" data-stars></span>
-    </a>
-    <a class="gh-pill nav__discord" href="https://discord.gg/wj9ycNgHV6" rel="noopener" aria-label="Join the Aeri Discord">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
-      <span class="gh-pill__label">Discord</span>
-    </a>
-    <a class="gh-pill nav__kofi" href="https://ko-fi.com/grapedjuice" rel="noopener" aria-label="Support Aeri on Ko-fi">
-      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M4 5h13v2h1.5a3.5 3.5 0 0 1 0 7H17a5 5 0 0 1-5 4H9a5 5 0 0 1-5-5zm13 4v3h1.5a1.5 1.5 0 0 0 0-3z"/><path class="kofi__heart" d="M10.5 14.4l-3-2.9a1.8 1.8 0 0 1 2.6-2.6l.4.4.4-.4a1.8 1.8 0 0 1 2.6 2.6z"/></svg>
-      <span class="gh-pill__label">Ko-fi</span>
-    </a>
-    <a class="btn btn--sm btn--primary" href="#download">Download</a>
+  <div class="out">
+    <a href="https://github.com/grapedjuice/aeri" rel="noopener" aria-label="Aeri on GitHub"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    <a href="https://discord.gg/wj9ycNgHV6" rel="noopener" aria-label="Join the Aeri Discord"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg></a>
+    <a href="https://ko-fi.com/grapedjuice" rel="noopener" aria-label="Support Aeri on Ko-fi"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M4 5h13v2h1.5a3.5 3.5 0 0 1 0 7H17a5 5 0 0 1-5 4H9a5 5 0 0 1-5-5zm13 4v3h1.5a1.5 1.5 0 0 0 0-3z"/><path class="kofi__heart" d="M10.5 14.4l-3-2.9a1.8 1.8 0 0 1 2.6-2.6l.4.4.4-.4a1.8 1.8 0 0 1 2.6 2.6z"/></svg></a>
   </div>
+  <a class="btn s" href="#download">Download</a>
+  <button class="menu-open" type="button" aria-haspopup="dialog" aria-controls="menu" aria-label="Open the menu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 8h16M4 16h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
 </header>
+
+<dialog class="menu" id="menu" aria-label="Menu" data-lenis-prevent>
+  <button class="menu-close" type="button" aria-label="Close the menu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+  <nav class="menu-main wide" aria-label="Sections">
+    <a href="#themes">Themes</a>
+    <a href="#lyrics">Lyrics</a>
+    <a href="#android">Android</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <nav class="menu-out" aria-label="Elsewhere">
+    <a class="btn g" href="https://github.com/grapedjuice/aeri" rel="noopener">GitHub</a>
+    <a class="btn g" href="https://discord.gg/wj9ycNgHV6" rel="noopener">Discord</a>
+    <a class="btn g" href="https://ko-fi.com/grapedjuice" rel="noopener">Ko-fi</a>
+    <a class="btn" href="#download">Download</a>
+  </nav>
+</dialog>
+<script>
+// Here and not in home.js, so that the menu works before that has arrived.
+(function (menu) {
+  document.querySelector(".menu-open").addEventListener("click", function () { menu.showModal(); }); // the browser keeps focus inside and gives it back on close
+  menu.querySelector(".menu-close").addEventListener("click", function () { menu.close(); });
+  menu.addEventListener("click", function (e) { if (e.target === menu || e.target.closest("a")) menu.close(); });
+  matchMedia("(min-width: 900px)").addEventListener("change", function (e) { if (e.matches && menu.open) menu.close(); });
+})(document.getElementById("menu"));
+</script>
 
 <main id="main">
 
-<!-- ============ HERO ============ -->
-<section class="hero" id="top" aria-labelledby="hero-title">
-  <canvas class="hero__bg" data-warp="hero" aria-hidden="true"></canvas>
-  <div class="hero__grain" aria-hidden="true"></div>
-  <div class="hero__inner">
-    <a class="chip" href="https://github.com/grapedjuice/aeri/releases/latest" rel="noopener" data-rel hidden>
-      <span class="chip__dot"></span>
-      <span data-version></span> is out
-      <span class="chip__sep"></span>
-      <span class="chip__more">Release notes →</span>
-    </a>
-    <h1 class="hero__title karaoke" id="hero-title">
-      <span class="kline"><span class="kw">YouTube</span> <span class="kw">Music,</span></span>
-      <span class="kline"><span class="kw">without</span> <span class="kw">the</span> <span class="kw">browser.</span></span>
-    </h1>
-    <p class="hero__sub">
-      Aeri is a native YouTube Music app for Windows, macOS and Linux, written in Rust. Word-by-word synced lyrics, romanization and dozens of community themes in a 14&nbsp;MB download that draws nothing at all when you aren't looking.
-    </p>
-    <div class="hero__cta">
-      <a class="btn btn--primary btn--lg" href="#download" data-dl>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 3v11.17l4.59-4.58L18 11l-6 6-6-6 1.41-1.41L11 14.17V3zM5 19h14v2H5z"/></svg>
-        <span data-os-label>Download</span>
-      </a>
-      <a class="btn btn--ghost btn--lg" href="https://github.com/grapedjuice/aeri" rel="noopener">View source</a>
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="orbit" role="img" aria-label="Aeri windows floating around the wordmark, each in a different theme">
+      <img src="img/looks/np-aeri-800.webp" alt="" fetchpriority="high" width="800" height="450" decoding="async" style="--g:#8d5fd0;--x:58.7;--y:49.1;--w:63.4;--ry:-10.2deg;--rx:4.9deg;--rz:1.5deg;z-index:154">
+      <img src="img/looks/home-dynamic-remix-800.webp" alt="" fetchpriority="high" width="800" height="450" decoding="async" style="--g:#67a0ba;--x:79.4;--y:26.0;--w:49.8;--ry:-17.5deg;--rx:2.5deg;--rz:2.6deg;z-index:127">
+      <img src="img/looks/np-yozakura-vinyl-800.webp" alt="" width="800" height="450" decoding="async" style="--g:#d76a93;--x:68.1;--y:4.0;--w:38.7;--ry:-19.3deg;--rx:-0.7deg;--rz:2.8deg;z-index:92">
+      <img src="img/looks/np-carnaval-800.webp" alt="" width="800" height="450" decoding="async" style="--g:#c23f8f;--x:43.7;--y:-11.2;--w:32.1;--ry:-15.0deg;--rx:-3.7deg;--rz:2.2deg;z-index:60">
+      <img src="img/looks/np-glow-music-800.webp" alt="" width="800" height="450" decoding="async" style="--g:#c02a3a;--x:15.5;--y:-20.0;--w:29.1;--ry:-5.9deg;--rx:-5.5deg;--rz:0.9deg;z-index:40">
+      <img src="img/looks/home-catppuccin-mocha-800.webp" alt="" width="800" height="450" decoding="async" style="--g:#7a63b0;--x:-13.4;--y:-23.5;--w:29.0;--ry:5.1deg;--rx:-5.5deg;--rz:-0.8deg;z-index:39">
+      <img src="img/looks/np-dynamic-background-blue-fanty-edit-800.webp" alt="" width="800" height="450" decoding="async" style="--g:#1f5cff;--x:-41.7;--y:-21.4;--w:31.7;--ry:14.4deg;--rx:-3.8deg;--rz:-2.1deg;z-index:58">
+      <img src="img/looks/np-duet-800.webp" alt="" width="800" height="450" decoding="async" style="--g:#b8863a;--x:-66.5;--y:-12.4;--w:38.1;--ry:19.2deg;--rx:-0.9deg;--rz:-2.8deg;z-index:90">
+      <img src="img/looks/home-petal-800.webp" alt="" fetchpriority="high" width="800" height="450" decoding="async" style="--g:#a35b8c;--x:-79.4;--y:6.2;--w:48.8;--ry:17.9deg;--rx:2.3deg;--rz:-2.6deg;z-index:125">
+      <img src="img/looks/np-forest-800.webp" alt="" fetchpriority="high" width="800" height="450" decoding="async" style="--g:#3f7d57;--x:-61.8;--y:33.7;--w:62.4;--ry:10.9deg;--rx:4.8deg;--rz:-1.6deg;z-index:152">
+      <img src="img/looks/np-purple-power-800.webp" alt="" fetchpriority="high" width="800" height="450" decoding="async" style="--g:#3fae6d;--x:-2.6;--y:54.8;--w:70.1;--ry:0.4deg;--rx:5.7deg;--rz:-0.1deg;z-index:163">
     </div>
-    <p class="hero__meta">Free and open source · GPL-3.0 · No account needed to listen</p>
-  </div>
-
-  <div class="scrollframe" data-scrollframe>
-    <div class="scrollframe__stage">
-      <figure class="device" data-device>
-        <div class="device__bar" aria-hidden="true"><i></i><i></i><i></i><span>Aeri</span></div>
-        <img src="img/app/apple-music-1600.webp" srcset="img/app/apple-music-800.webp 800w, img/app/apple-music-1600.webp 1600w, img/app/apple-music-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" alt="Aeri playing the cure by Olivia Rodrigo in the Apple Music theme, with word-by-word synced lyrics over a backdrop drawn from the cover" fetchpriority="high">
-      </figure>
+    <h1 id="hero-title"><span class="word" aria-hidden="true">AERI</span><span class="vh">Aeri: YouTube Music, without the browser</span></h1>
+    <div class="hero-copy">
+      <p class="sub">YouTube Music as a real desktop app for Windows, macOS and Linux. Native, open source, and it wears any look you give it.</p>
+      <div class="acts">
+        <a class="btn" href="#download" data-os-label>Download</a>
+        <a class="btn g hero-src" href="https://github.com/grapedjuice/aeri" rel="noopener">View the source</a>
+      </div>
+      <p class="fine">Free under GPL-3.0. <a class="and-also" href="#android">Also on Android, in alpha</a></p>
     </div>
-  </div>
-</section>
+  </section>
 
-<!-- ============ STATS ============ -->
-<section class="stats" aria-label="By the numbers">
-  <div class="stats__grid">
-    <div class="stat"><span class="stat__num"><b data-tick="14">14</b><small>MB</small></span><span class="stat__label">download</span></div>
-    <div class="stat"><span class="stat__num"><b data-tick="130" data-prefix="~">~130</b><small>MB</small></span><span class="stat__label">memory while playing</span></div>
-    <div class="stat"><span class="stat__num"><b data-tick="0">0</b><small>fps</small></span><span class="stat__label">drawn when idle</span></div>
-    <div class="stat"><span class="stat__num"><b class="is-armed">Dozens</b></span><span class="stat__label">of community themes</span></div>
-  </div>
-  <p class="stats__note">Measured with v0.3.0 on Windows 11: private memory with a song playing, and frames drawn with the window idle.</p>
-</section>
-
-<!-- ============ FEATURES ============ -->
-<section class="section" id="features" aria-labelledby="features-title">
-  <div class="section__head">
-    <p class="eyebrow">Features</p>
-    <h2 id="features-title">Everything you use YouTube Music for.</h2>
-    <p class="lede">Your feed, your library and your playlists, in a small native app that stays out of the way.</p>
-  </div>
-
-  <div class="bento">
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg></span>
-      <h3>Your feed and library</h3>
-      <p>Listen again, Quick picks, your mixes and mood filters, plus liked songs, saved albums, playlists and history once you sign in.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></span>
-      <h3>Even volume, quick skips</h3>
-      <p>Loudness normalization, the next song loaded ahead for instant skips, and 256 kbps audio with Premium. Queue, radio, shuffle, repeat and autoplay included.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-5-5m5 5 5-5M4 20h16"/></svg></span>
-      <h3>Downloads for offline</h3>
-      <p>Save any song as a tagged .m4a or .opus file with its cover art, at the best quality your account gets. Downloaded songs play from the file, even offline.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16"/></svg></span>
-      <h3>Upload your own files</h3>
-      <p>Drop MP3, M4A, FLAC, OGG or WMA files on the window. They go to your YouTube Music library, tags and cover art included.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
-      <h3>Feels like part of your desktop</h3>
-      <p>Media keys and system media controls on Windows, macOS and Linux, close to tray, Discord Rich Presence and Last.fm scrobbling.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg></span>
-      <h3>Updates itself</h3>
-      <p>New versions download in the background and install when you close the app, with release notes written by a person.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 17H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M12 14l5 6H7z"/></svg></span>
-      <h3>Play on your speakers</h3>
-      <p>Play through AirPlay and Chromecast speakers on your network.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg></span>
-      <h3>A mini player</h3>
-      <p>A small player with lyrics, for when you want music without the full window.</p>
-    </article>
-    <article class="card" data-glow>
-      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg></span>
-      <h3>Reverb, transpose, A-B repeat</h3>
-      <p>Add reverb from a small room to a big hall, change the key beside the speed, or loop any stretch of a song.</p>
-    </article>
-  </div>
-
-  <div class="rows">
-    <article class="row">
-      <div class="row__copy">
-        <p class="eyebrow">Listen together</p>
-        <h3>Same song, same second, different rooms.</h3>
-        <p>Start a jam and share the code or the link. Friends who open it land straight in Aeri and hear what you're playing at the same moment, each streaming it on their own.</p>
-        <ul class="feat__list">
-          <li><b>Up to 16 people</b> in one jam, kept within a tenth of a second of the host.</li>
-          <li><b>You set the rules.</b> Let guests add songs, control playback, both or neither.</li>
-          <li><b>Guest picks play next,</b> marked with who added them.</li>
-        </ul>
-      </div>
-      <figure class="row__shot">
-        <img src="img/app/jam-770.webp" srcset="img/app/jam-385.webp 385w, img/app/jam-770.webp 770w, img/app/jam-1540.webp 1540w" sizes="(max-width: 900px) 92vw, 620px" width="770" height="459" loading="lazy" alt="The Listen together page in Aeri: host a jam with your name, or join one with a code">
-      </figure>
-    </article>
-
-    <article class="row row--flip">
-      <div class="row__copy">
-        <p class="eyebrow">Transfer from Spotify</p>
-        <h3>Bring your Spotify library with you.</h3>
-        <p>Pick a playlist or your Liked Songs, or paste any public playlist link, and keep listening while Aeri finds every song on YouTube Music.</p>
-        <ul class="feat__list">
-          <li><b>Asks when it isn't sure</b> about a match, then makes a private playlist.</li>
-          <li><b>Liked Songs go to Liked Music</b> in the same order as on Spotify.</li>
-          <li><b>Picks up where it left off</b> if a transfer gets interrupted.</li>
-        </ul>
-      </div>
-      <figure class="row__shot">
-        <img src="img/app/transfer-1105.webp" srcset="img/app/transfer-553.webp 553w, img/app/transfer-1105.webp 1105w" sizes="(max-width: 900px) 92vw, 620px" width="1105" height="612" loading="lazy" alt="The Transfer from Spotify page in Aeri with a public playlist link pasted in, Today&apos;s Top Hits picked, and the new YouTube Music playlist named after it">
-      </figure>
-    </article>
-
-    <article class="row">
-      <div class="row__copy">
-        <p class="eyebrow">Any language</p>
-        <h3>Read along, even when you can't read it.</h3>
-        <p>Japanese, Korean, Chinese and other non-Latin lyrics get romanization and a translation in their own rows under every line, filling in word by word as they're sung.</p>
-        <ul class="feat__list">
-          <li><b>Every Better Lyrics source,</b> with the next one taking over when a source has nothing.</li>
-          <li><b>Click a line</b> to jump there, or nudge the timing per song.</li>
-        </ul>
-      </div>
-      <figure class="row__shot">
-        <img src="img/app/jp-1600.webp" srcset="img/app/jp-800.webp 800w, img/app/jp-1600.webp 1600w, img/app/jp-3200.webp 3200w" sizes="(max-width: 900px) 92vw, 620px" width="1600" height="900" loading="lazy" alt="Now playing 死ぬのがいいわ (Shinunoga E-Wa) by Fujii Kaze, with Japanese lyrics filling word by word, romaji in a pill and an English translation under each line">
-      </figure>
-    </article>
-
-    <article class="row row--flip">
-      <div class="row__copy">
-        <p class="eyebrow">Browse</p>
-        <h3>Your home feed, artists and search.</h3>
-        <p>Everything comes straight from YouTube Music, so your mixes and recommendations are the ones you already know. Keep scrolling and more loads in.</p>
-        <ul class="feat__list">
-          <li><b>Artist pages</b> with top songs, albums, singles and radio.</li>
-          <li><b>Charts and new releases</b> in Explore, and search across everything.</li>
-        </ul>
-      </div>
-      <figure class="row__shot">
-        <img src="img/app/home-tall-1440.webp" srcset="img/app/home-tall-720.webp 720w, img/app/home-tall-1440.webp 1440w, img/app/home-tall-2880.webp 2880w" sizes="(max-width: 900px) 92vw, 620px" width="1440" height="960" loading="lazy" alt="Aeri home page with mood filters, song mixes and playlists">
-      </figure>
-    </article>
-  </div>
-</section>
-
-<!-- ============ LYRICS DEMO ============ -->
-<section class="section lyrics" id="lyrics" aria-labelledby="lyrics-title">
-  <div class="section__head">
-    <p class="eyebrow">Synced lyrics</p>
-    <h2 id="lyrics-title">Lyrics that keep up with you.</h2>
-    <p class="lede">Words fill in as they're sung, the way the Better Lyrics extension draws them. Try it below with six of the app's lyric styles, using the same numbers as its theme presets.</p>
-  </div>
-
-  <div class="player" data-player data-theme="classic">
-    <canvas class="player__bg" data-warp="player" aria-hidden="true"></canvas>
-    <div class="player__scrim" aria-hidden="true"></div>
-    <div class="player__top">
-      <span class="player__badge">Live demo</span>
-      <div class="player__toggles">
-        <button class="pill" type="button" data-toggle="romaji" aria-pressed="true">あa Romaji</button>
-        <button class="pill" type="button" data-toggle="trans" aria-pressed="true">文A Translation</button>
-      </div>
+  <section class="dive" aria-labelledby="dive-title">
+    <div class="say">
+      <h2 class="wide xl f" id="dive-title">One app. <br>Any look you like.</h2>
+      <p class="sub f">Themes from the community restyle everything. Here are four, with the same song and the same lyric.</p>
     </div>
-    <div class="player__body">
-      <div class="player__art">
-        <canvas class="player__cover" data-cover width="512" height="512" role="img" aria-label="Cherry blossom artwork for Sakura Sakura"></canvas>
-        <div class="player__meta">
-          <strong lang="ja">さくら さくら <span lang="en">· Sakura Sakura</span></strong>
-          <span>Traditional Japanese folk song</span>
+  </section>
+
+  <section class="line" id="themes" aria-label="Four themes, one song">
+    <div class="stage">
+      <img class="poster" alt="" width="1600" height="900" decoding="async">
+      <div class="caption">
+        <p class="tn wide" data-tn aria-hidden="true">Aeri</p>
+        <div class="tm">
+          <p class="by" data-words aria-hidden="true">The default look</p>
+          <div class="marks">
+          <ul aria-label="Jump to a theme">
+          <li><button type="button" data-stop="0" style="--c:#ff6a3d" data-slug="aeri" data-name="Aeri" data-by="" aria-label="Show Aeri" aria-current="true"><i></i></button></li>
+          <li><button type="button" data-stop="1" style="--c:#ff9ebb" data-slug="yozakura-vinyl" data-name="Yozakura Vinyl" data-by="yoursfriendlyghost" aria-label="Show Yozakura Vinyl"><i></i></button></li>
+          <li><button type="button" data-stop="2" style="--c:#7da7ff;--g:#1f5cff" data-slug="dynamic-background-blue-fanty-edit" data-name="Dynamic Background Blue (Fanty edit)" data-by="FantySSJ" aria-label="Show Dynamic Background Blue (Fanty edit)"><i></i></button></li>
+          <li><button type="button" data-stop="3" style="--c:#00ff80" data-slug="purple-power" data-name="purple power" data-by="elqiwis" aria-label="Show purple power"><i></i></button></li>
+          </ul>
+          <a href="#whole-app">Skip ahead</a>
+          </div>
         </div>
       </div>
-      <div class="player__lyrics" data-lyrics aria-live="off">
-        <div class="lyr__track" data-track></div>
+    </div>
+    <ul class="looks" tabindex="-1" aria-label="Four themes with the same song at the same lyric">
+      <li class="look" style="--c:#ff6a3d">
+        <img class="win" src="img/looks/np-aeri-800.webp" srcset="img/looks/np-aeri-800.webp 800w, img/looks/np-aeri-1600.webp 1600w" sizes="(max-width: 899px) 76vw, 620px" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri playing Let It Happen by Tame Impala in the Aeri theme: the album cover on the left and bold white lyrics on a purple backdrop drawn from it">
+        <h3 class="wide">Aeri</h3>
+        <p class="by">The default look</p>
+      </li>
+      <li class="look" style="--c:#ff9ebb">
+        <img class="win" src="img/looks/np-yozakura-vinyl-800.webp" srcset="img/looks/np-yozakura-vinyl-800.webp 800w, img/looks/np-yozakura-vinyl-1600.webp 1600w" sizes="(max-width: 899px) 76vw, 620px" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri playing Let It Happen by Tame Impala in the Yozakura Vinyl theme: the cover as a round record on black, cherry blossom branches in the corners and small serif lyrics">
+        <h3 class="wide">Yozakura Vinyl</h3>
+        <p class="by">Theme by yoursfriendlyghost</p>
+      </li>
+      <li class="look" style="--c:#7da7ff;--g:#1f5cff">
+        <img class="win" src="img/looks/np-dynamic-background-blue-fanty-edit-800.webp" srcset="img/looks/np-dynamic-background-blue-fanty-edit-800.webp 800w, img/looks/np-dynamic-background-blue-fanty-edit-1600.webp 1600w" sizes="(max-width: 899px) 76vw, 620px" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri playing Let It Happen by Tame Impala in the Dynamic Background Blue (Fanty edit) theme: a rounded cover on a solid deep blue window, white lyrics with a cyan glow, and a floating bright blue player bar">
+        <h3 class="wide long">Dynamic Background Blue (Fanty edit)</h3>
+        <p class="by">Theme by FantySSJ</p>
+      </li>
+      <li class="look" style="--c:#00ff80">
+        <img class="win" src="img/looks/np-purple-power-800.webp" srcset="img/looks/np-purple-power-800.webp 800w, img/looks/np-purple-power-1600.webp 1600w" sizes="(max-width: 899px) 76vw, 620px" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri playing Let It Happen by Tame Impala in the purple power theme: a round cover, neon green lyrics over the enlarged artwork, and a floating purple player bar">
+        <h3 class="wide">purple power</h3>
+        <p class="by">Theme by elqiwis</p>
+      </li>
+    </ul>
+    <p class="dots" data-dots aria-hidden="true"></p>
+  </section>
+
+  <section class="sec whole" id="whole-app" aria-labelledby="whole-title">
+    <span class="old" id="marketplace"></span>
+    <div class="head">
+      <h2 class="wide xl f" id="whole-title">Themes restyle <br>the whole app.</h2>
+      <div>
+        <p class="sub f">One Home page, five themes. Find yours, or make your own.</p>
+        <a class="btn" href="https://themes.aerimusic.app/">Browse themes</a>
       </div>
     </div>
-    <div class="player__bar">
-      <button class="playbtn" type="button" data-play aria-label="Pause">
-        <svg class="i-pause" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
-        <svg class="i-play" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13l11-6.5z"/></svg>
-      </button>
-      <span class="player__time" data-time>0:00</span>
-      <div class="player__progress" data-progress role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><i data-fill></i></div>
-      <span class="player__time" data-dur>0:30</span>
+    <div class="cut" data-cut>
+      <div class="slice" data-slice="0" data-look="aeri" data-name="Aeri" data-by=""><img src="img/looks/home-aeri-1600.webp" srcset="img/looks/home-aeri-800.webp 800w, img/looks/home-aeri-1600.webp 1600w, img/looks/home-aeri-1920.webp 1920w, img/looks/home-aeri-2560.webp 2560w, img/looks/home-aeri-3200.webp 3200w" sizes="(max-width: 899px) 130vw, 96vw" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri's Home page in the Aeri theme"></div>
+      <div class="slice" data-slice="1" data-look="dynamic-remix" data-name="Dynamic remix" data-by="NawwafHafizh"><img src="img/looks/home-dynamic-remix-1600.webp" srcset="img/looks/home-dynamic-remix-800.webp 800w, img/looks/home-dynamic-remix-1600.webp 1600w, img/looks/home-dynamic-remix-1920.webp 1920w, img/looks/home-dynamic-remix-2560.webp 2560w, img/looks/home-dynamic-remix-3200.webp 3200w" sizes="(max-width: 899px) 130vw, 96vw" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri's Home page in the Dynamic remix theme"></div>
+      <div class="slice" data-slice="2" data-look="petal" data-name="Petal" data-by="Xnick417x"><img src="img/looks/home-petal-1600.webp" srcset="img/looks/home-petal-800.webp 800w, img/looks/home-petal-1600.webp 1600w, img/looks/home-petal-1920.webp 1920w, img/looks/home-petal-2560.webp 2560w, img/looks/home-petal-3200.webp 3200w" sizes="(max-width: 899px) 130vw, 96vw" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri's Home page in the Petal theme"></div>
+      <div class="slice" data-slice="3" data-look="catppuccin-mocha" data-name="Catppuccin Mocha" data-by="inventory69"><img src="img/looks/home-catppuccin-mocha-1600.webp" srcset="img/looks/home-catppuccin-mocha-800.webp 800w, img/looks/home-catppuccin-mocha-1600.webp 1600w, img/looks/home-catppuccin-mocha-1920.webp 1920w, img/looks/home-catppuccin-mocha-2560.webp 2560w, img/looks/home-catppuccin-mocha-3200.webp 3200w" sizes="(max-width: 899px) 130vw, 96vw" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri's Home page in the Catppuccin Mocha theme"></div>
+      <div class="slice" data-slice="4" data-look="yozakura-vinyl" data-name="Yozakura Vinyl" data-by="yoursfriendlyghost"><img src="img/looks/home-yozakura-vinyl-1600.webp" srcset="img/looks/home-yozakura-vinyl-800.webp 800w, img/looks/home-yozakura-vinyl-1600.webp 1600w, img/looks/home-yozakura-vinyl-1920.webp 1920w, img/looks/home-yozakura-vinyl-2560.webp 2560w, img/looks/home-yozakura-vinyl-3200.webp 3200w" sizes="(max-width: 899px) 130vw, 96vw" width="1600" height="900" loading="lazy" decoding="async" alt="Aeri's Home page in the Yozakura Vinyl theme"></div>
     </div>
-  </div>
-
-  <div class="themepick" role="radiogroup" aria-label="Lyric style">
-    <button type="button" role="radio" aria-checked="true" data-style="classic"><b>Classic</b><span>Aeri</span></button>
-    <button type="button" role="radio" aria-checked="false" data-style="apple"><b>Apple Music</b><span>tposejank</span></button>
-    <button type="button" role="radio" aria-checked="false" data-style="glow"><b>Lyric Glow</b><span>MatiuxXcd</span></button>
-    <button type="button" role="radio" aria-checked="false" data-style="burn"><b>Burn</b><span>semicolonhope</span></button>
-    <button type="button" role="radio" aria-checked="false" data-style="karaoke"><b>Opacity Karaoke</b><span>semicolonhope</span></button>
-    <button type="button" role="radio" aria-checked="false" data-style="spotlight"><b>Spotlight</b><span>boidushya</span></button>
-  </div>
-  <p class="fineprint">The demo plays the lyrics of さくら さくら (Sakura Sakura), a traditional Japanese folk song in the public domain. In the app, lyrics come from every source Better Lyrics uses, with the next one taking over when a source has nothing. Translations come from the lyrics when included, otherwise from Unison or Google Translate. Source, romanization, translation and timing controls sit next to Lyrics in the now-playing view.</p>
-</section>
-
-<!-- ============ THEMES ============ -->
-<section class="section themes" id="themes" aria-labelledby="themes-title">
-  <div class="themes__split">
-    <div class="themes__copy">
-      <p class="eyebrow">Themes</p>
-      <h2 id="themes-title">Dozens of community themes, rebuilt natively.</h2>
-      <p class="lede">The Better Lyrics community made these as CSS for the browser. Aeri translates each one into native rendering: its lyrics, warped backdrop, cover, player bar, fonts and the rest of the app. Every theme credits its creators.</p>
-      <details class="themes__all">
-      <summary>Some of the community themes and their creators</summary>
-      <ul class="themes__names" aria-label="Community themes">
-        <li><b>Apple Music</b><span>tposejank</span></li>
-        <li><b>Apple Music Refine</b><span>ankit008-mishra</span></li>
-        <li><b>AppleTify</b><span>a-dogann</span></li>
-        <li><b>Better-YTM</b><span>WolftheE</span></li>
-        <li><b>Burn</b><span>semicolonhope</span></li>
-        <li><b>Clarity</b><span>Al Farrizi</span></li>
-        <li><b>Colorful Vocals</b><span>adaliea</span></li>
-        <li><b>Darky</b><span>ankit008-mishra</span></li>
-        <li><b>Dynamic Background</b><span>chengggit</span></li>
-        <li><b>EqualTweaks</b><span>thejosuep</span></li>
-        <li><b>Even Better Lyrics Plus</b><span>boidushya, noah</span></li>
-        <li><b>Expressive</b><span>decipher3114</span></li>
-        <li><b>Glassy Blur</b><span>ankit008-mishra</span></li>
-        <li><b>Lucid</b><span>drago-oo</span></li>
-        <li><b>Lyric Glow</b><span>MatiuxXcd</span></li>
-        <li><b>Material 3</b><span>adidotzip</span></li>
-        <li><b>Minimal</b><span>semicolonhope</span></li>
-        <li><b>Minimalism Music</b><span>notacoderlols</span></li>
-        <li><b>ModernPlayer</b><span>snw-mint</span></li>
-        <li><b>Opacity Based Karaoke</b><span>semicolonhope</span></li>
-        <li><b>reCover</b><span>mukeenanyafiq</span></li>
-        <li><b>Spicy for YouTube Music</b><span>olafix52</span></li>
-        <li><b>Spinning Record</b><span>Xtremerspro</span></li>
-        <li><b>Spotifont</b><span>mukeenanyafiq</span></li>
-        <li><b>Spotlight</b><span>boidushya</span></li>
-        <li><b>Sustain</b><span>boidushya</span></li>
-        <li><b>YouTube TV</b><span>mukeenanyafiq</span></li>
+    <p class="cut-now" data-cut-now></p>
+    <details class="fold credits">
+      <summary>Where the themes come from</summary>
+      <div>
+        <p>27 of them come from the Better Lyrics community, made as CSS for the browser. Aeri translates each one into native rendering: its lyrics, warped backdrop, cover, player bar, fonts and the rest of the app. Every theme credits its creators.</p>
+      <ul aria-label="Better Lyrics themes and their creators">
+        <li><b>Apple Music</b> <span>tposejank</span></li>
+        <li><b>Apple Music Refine</b> <span>ankit008-mishra</span></li>
+        <li><b>AppleTify</b> <span>a-dogann</span></li>
+        <li><b>Better-YTM</b> <span>WolftheE</span></li>
+        <li><b>Burn</b> <span>semicolonhope</span></li>
+        <li><b>Clarity</b> <span>Al Farrizi</span></li>
+        <li><b>Colorful Vocals</b> <span>adaliea</span></li>
+        <li><b>Darky</b> <span>ankit008-mishra</span></li>
+        <li><b>Dynamic Background</b> <span>chengggit</span></li>
+        <li><b>EqualTweaks</b> <span>thejosuep</span></li>
+        <li><b>Even Better Lyrics Plus</b> <span>boidushya, noah</span></li>
+        <li><b>Expressive</b> <span>decipher3114</span></li>
+        <li><b>Glassy Blur</b> <span>ankit008-mishra</span></li>
+        <li><b>Lucid</b> <span>drago-oo</span></li>
+        <li><b>Lyric Glow</b> <span>MatiuxXcd</span></li>
+        <li><b>Material 3</b> <span>adidotzip</span></li>
+        <li><b>Minimal</b> <span>semicolonhope</span></li>
+        <li><b>Minimalism Music</b> <span>notacoderlols</span></li>
+        <li><b>ModernPlayer</b> <span>snw-mint</span></li>
+        <li><b>Opacity Based Karaoke</b> <span>semicolonhope</span></li>
+        <li><b>reCover</b> <span>mukeenanyafiq</span></li>
+        <li><b>Spicy for YouTube Music</b> <span>olafix52</span></li>
+        <li><b>Spinning Record</b> <span>Xtremerspro</span></li>
+        <li><b>Spotifont</b> <span>mukeenanyafiq</span></li>
+        <li><b>Spotlight</b> <span>boidushya</span></li>
+        <li><b>Sustain</b> <span>boidushya</span></li>
+        <li><b>YouTube TV</b> <span>mukeenanyafiq</span></li>
       </ul>
-      </details>
-      <p class="themes__more">Browse, try and make themes on the <a href="#marketplace">theme marketplace</a>.</p>
+        <p>In the picture above: Aeri, Dynamic remix by NawwafHafizh, Petal by Xnick417x, Catppuccin Mocha by inventory69 and Yozakura Vinyl by yoursfriendlyghost.</p>
+      </div>
+    </details>
+  </section>
+
+  <section class="sec lyrics" id="lyrics" aria-labelledby="lyrics-title">
+    <div class="head">
+      <h2 class="wide xl f" id="lyrics-title">Lyrics that keep <br>up with you.</h2>
+      <p class="sub f">Words fill in as they're sung, with romanization and a translation to read along.</p>
     </div>
-    <div class="marquee3d" aria-hidden="true">
-      <div class="marquee3d__plane">
-        <div class="marquee3d__col" style="--dur:46s">
-          <img src="img/themes/apple-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/clarity-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/eblp.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimal.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spicy-for-ytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/youtube-tv-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/clarity-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/eblp.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimal.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spicy-for-ytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/youtube-tv-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/clarity-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/eblp.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimal.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spicy-for-ytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/youtube-tv-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/clarity-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/eblp.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimal.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spicy-for-ytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/youtube-tv-theme.webp" alt="" width="480" height="300" decoding="async">
+
+    <div class="player" data-player role="group" aria-label="Live lyrics demo">
+      <canvas class="player__bg" data-warp="player" aria-hidden="true"></canvas>
+      <div class="player__scrim" aria-hidden="true"></div>
+      <div class="player__body">
+        <div class="player__art">
+          <canvas class="player__cover" data-cover width="512" height="512" role="img" aria-label="Cherry blossom artwork for Sakura Sakura"></canvas>
+          <div class="player__meta">
+            <strong><span lang="ja">さくら さくら</span> Sakura Sakura</strong>
+            <span>Japanese folk song, public domain</span>
+          </div>
         </div>
-        <div class="marquee3d__col" style="--dur:60s">
-          <img src="img/themes/colorful-vocals.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/expressive.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimalism-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spinning-record.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music-v3.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/colorful-vocals.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/expressive.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimalism-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spinning-record.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music-v3.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/colorful-vocals.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/expressive.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimalism-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spinning-record.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music-v3.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/colorful-vocals.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/expressive.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/minimalism-music.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spinning-record.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/apple-music-v3.webp" alt="" width="480" height="300" decoding="async">
+        <div class="player__lyrics" data-lyrics aria-live="off">
+          <div class="lyr__track" data-track></div>
         </div>
-        <div class="marquee3d__col" style="--dur:52s">
-          <img src="img/themes/glassy-blur.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/modern-player.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotifont.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/ad-nextgen.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/darky.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/glassy-blur.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/modern-player.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotifont.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/ad-nextgen.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/darky.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/glassy-blur.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/modern-player.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotifont.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/ad-nextgen.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/darky.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/glassy-blur.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/modern-player.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotifont.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/ad-nextgen.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/darky.webp" alt="" width="480" height="300" decoding="async">
-        </div>
-        <div class="marquee3d__col" style="--dur:66s">
-          <img src="img/themes/opacity-based-karaoke.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotlight.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/wolfthee-theme-bytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/dynamic-background.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lucid.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/opacity-based-karaoke.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotlight.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/wolfthee-theme-bytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/dynamic-background.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lucid.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/opacity-based-karaoke.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotlight.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/wolfthee-theme-bytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/dynamic-background.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lucid.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/opacity-based-karaoke.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/spotlight.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/wolfthee-theme-bytm.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/dynamic-background.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lucid.webp" alt="" width="480" height="300" decoding="async">
-        </div>
-        <div class="marquee3d__col" style="--dur:56s">
-          <img src="img/themes/sustain.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/burn.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/thejosueps-equal-tweaks-id.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lyric-glow.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/recover-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/sustain.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/burn.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/thejosueps-equal-tweaks-id.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lyric-glow.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/recover-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/sustain.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/burn.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/thejosueps-equal-tweaks-id.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lyric-glow.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/recover-theme.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/sustain.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/burn.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/thejosueps-equal-tweaks-id.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/lyric-glow.webp" alt="" width="480" height="300" decoding="async">
-          <img src="img/themes/recover-theme.webp" alt="" width="480" height="300" decoding="async">
+      </div>
+      <div class="player__bar">
+        <button class="playbtn" type="button" data-play aria-label="Pause">
+          <svg class="i-pause" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+          <svg class="i-play" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13l11-6.5z"/></svg>
+        </button>
+        <span class="player__time" data-time>0:00</span>
+        <div class="player__progress" data-progress role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><i data-fill></i></div>
+        <span class="player__time" data-dur>0:30</span>
+        <div class="player__toggles">
+          <button class="chip" type="button" data-toggle="romaji" aria-pressed="true">Romaji</button>
+          <button class="chip" type="button" data-toggle="trans" aria-pressed="true">Translation</button>
         </div>
       </div>
     </div>
-  </div>
+    <img class="lyr-still" src="img/home/japanese-800.webp" srcset="img/home/japanese-800.webp 800w, img/home/japanese-1600.webp 1600w, img/home/japanese-2560.webp 2560w" sizes="94vw" width="1600" height="900" loading="lazy" decoding="async" alt="Now playing Shinunoga E-Wa by Fujii Kaze, with Japanese lyrics filling word by word, romaji in a pill and an English translation under each line">
+    <p class="after">Turn the singer down and sing along.</p>
+  </section>
 
-  <div class="showcase" data-showcase>
-    <div class="showcase__tabs" role="tablist" aria-label="Theme screenshots">
-      <button role="tab" aria-selected="true" data-shot="spinning-record">Spinning Record</button>
-      <button role="tab" aria-selected="false" data-shot="recover">reCover</button>
-      <button role="tab" aria-selected="false" data-shot="apple-music-v3">Apple Music Refine</button>
-      <button role="tab" aria-selected="false" data-shot="burn">Burn</button>
-      <button role="tab" aria-selected="false" data-shot="expressive">Expressive</button>
-      <button role="tab" aria-selected="false" data-shot="spotlight">Spotlight</button>
-      <button role="tab" aria-selected="false" data-shot="colorful-vocals">Colorful Vocals</button>
-      <button role="tab" aria-selected="false" data-shot="apple-music">Apple Music</button>
-      <button role="tab" aria-selected="false" data-shot="material3">Material 3</button>
+  <section class="sec features" id="features" aria-labelledby="jam-title">
+    <div class="show">
+      <div>
+        <h2 class="wide l f" id="jam-title">Same song, same second, different rooms.</h2>
+        <p class="sub f">Start a jam and share the link. Friends hear what you're playing at the same moment.</p>
+      </div>
+      <img src="img/home/jam-1290.webp" srcset="img/home/jam-640.webp 640w, img/home/jam-1290.webp 1290w" sizes="(max-width: 899px) 94vw, 46vw" width="1290" height="704" loading="lazy" decoding="async" alt="The Listen together page in Aeri: a button that starts a jam, and a box for the code of one to join">
     </div>
-    <div class="showcase__frame">
-      <img data-shot-img="spinning-record" class="is-on" src="img/app/spinning-record-1600.webp" srcset="img/app/spinning-record-800.webp 800w, img/app/spinning-record-1600.webp 1600w, img/app/spinning-record-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Spinning Record theme: Stop The Wedding! by Ashe, the cover turning as a vinyl disc beside the lyrics">
-      <img data-shot-img="recover" src="img/app/recover-1600.webp" srcset="img/app/recover-800.webp 800w, img/app/recover-1600.webp 1600w, img/app/recover-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="reCover theme: Man I Need by Olivia Dean, the cover filling the left side and fading into the lyrics">
-      <img data-shot-img="apple-music-v3" src="img/app/apple-music-v3-1600.webp" srcset="img/app/apple-music-v3-800.webp 800w, img/app/apple-music-v3-1600.webp 1600w, img/app/apple-music-v3-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Apple Music Refine theme: hate that i made you love me by Ariana Grande with large lyrics over a warped backdrop">
-      <img data-shot-img="burn" src="img/app/burn-1600.webp" srcset="img/app/burn-800.webp 800w, img/app/burn-1600.webp 1600w, img/app/burn-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Burn theme: back to friends by sombr, white lyrics over a darkened cover with sung words burning out">
-      <img data-shot-img="expressive" src="img/app/expressive-1600.webp" srcset="img/app/expressive-800.webp 800w, img/app/expressive-1600.webp 1600w, img/app/expressive-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Expressive theme: Coming Up Roses by Harry Styles, with lyrics alternating sides">
-      <img data-shot-img="spotlight" src="img/app/spotlight-1600.webp" srcset="img/app/spotlight-800.webp 800w, img/app/spotlight-1600.webp 1600w, img/app/spotlight-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Spotlight theme: Love Me Not by Ravyn Lenae, past lines blurring away while the current line stays sharp">
-      <img data-shot-img="colorful-vocals" src="img/app/colorful-vocals-1600.webp" srcset="img/app/colorful-vocals-800.webp 800w, img/app/colorful-vocals-1600.webp 1600w, img/app/colorful-vocals-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Colorful Vocals theme: Stateside by PinkPantheress and Zara Larsson, each singer's lines tinted their own colour">
-      <img data-shot-img="apple-music" src="img/app/apple-music-1600.webp" srcset="img/app/apple-music-800.webp 800w, img/app/apple-music-1600.webp 1600w, img/app/apple-music-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Apple Music theme: the cure by Olivia Rodrigo, large lyrics over a backdrop drawn from the cover">
-      <img data-shot-img="material3" src="img/app/material3-1600.webp" srcset="img/app/material3-800.webp 800w, img/app/material3-1600.webp 1600w, img/app/material3-3200.webp 3200w" sizes="(max-width: 1100px) 100vw, 1100px" width="1600" height="900" loading="lazy" alt="Material 3 theme: Nicole Kidman by ADÉLA, the cover on a tinted backdrop beside the lyrics">
+    <div class="show flip">
+      <div>
+        <h2 class="wide l f">Bring your Spotify library with you.</h2>
+        <p class="sub f">Pick a playlist or your Liked Songs. Aeri looks up each song on YouTube Music.</p>
+      </div>
+      <img src="img/home/transfer-1144.webp" srcset="img/home/transfer-640.webp 640w, img/home/transfer-1144.webp 1144w" sizes="(max-width: 899px) 94vw, 46vw" width="1144" height="368" loading="lazy" decoding="async" alt="A Spotify transfer running in Aeri: each song on Spotify beside the one found on YouTube Music, most marked matched and one marked needs a look">
     </div>
-  </div>
-</section>
+    <details class="fold rest">
+      <summary>Everything else it does</summary>
+      <div>
+        <h3 class="wide m">Your music</h3>
+        <dl class="facts">
+          <div><dt>Your feed and library</dt><dd>Mixes, moods, charts and artist pages come straight from YouTube Music, with your liked songs, playlists and history once you sign in.</dd></div>
+          <div><dt>Downloads for offline</dt><dd>Save any song as .m4a or .opus with its cover art and lyrics, or have it converted to MP3.</dd></div>
+          <div><dt>Upload your own files</dt><dd>Drop MP3, M4A, FLAC, OGG or WMA files on the window. They go to your YouTube Music library.</dd></div>
+          <div><dt>Recognize song</dt><dd>Finds the song playing in another app. It's experimental.</dd></div>
+          <div><dt>Jams for up to 16 people</dt><dd>You set the rules. Let guests add songs, control playback, both or neither.</dd></div>
+          <div><dt>Careful transfers</dt><dd>Keep listening while Aeri finds your Spotify songs. It asks when it isn't sure about a match.</dd></div>
+        </dl>
+        <h3 class="wide m">Your sound</h3>
+        <dl class="facts">
+          <div><dt>A 10-band equalizer</dt><dd>With presets to start from.</dd></div>
+          <div><dt>Reverb, transpose, A-B repeat</dt><dd>Add reverb from a small room to a big hall, change the key beside the speed, or loop any stretch of a song.</dd></div>
+          <div><dt>Even volume, quick skips</dt><dd>Loudness normalization, gapless playback, and the next song loaded ahead. Songs play at about 256 kbps with YouTube Premium.</dd></div>
+          <div><dt>Play on your speakers</dt><dd>Through AirPlay and Chromecast speakers on your network.</dd></div>
+          <div><dt>Queue, radio and autoplay</dt><dd>With shuffle and repeat.</dd></div>
+        </dl>
+        <h3 class="wide m">Your lyrics and themes</h3>
+        <dl class="facts">
+          <div><dt>Read along</dt><dd>Japanese, Korean, Chinese and other non-Latin lyrics get romanization and a translation in their own rows under every line.</dd></div>
+          <div><dt>Jump and nudge</dt><dd>Click a line to jump there, or nudge the timing per song.</dd></div>
+          <div><dt>Sing</dt><dd>Take out all the vocals or only the lead. It runs on your computer after a one-time download.</dd></div>
+          <div><dt>Make a theme</dt><dd>The <a href="https://themes.aerimusic.app/create">editor</a> has a live preview and about fifty settings, each one explained. It needs a GitHub sign-in, and a moderator checks every upload before anyone else can see it.</dd></div>
+        </dl>
+        <h3 class="wide m">Your desktop</h3>
+        <dl class="facts">
+          <div><dt>A mini player</dt><dd>Swap the full window for a slim strip with the song and its controls. <kbd>Ctrl M</kbd> switches back and forth. There's also an experimental pill style.</dd></div>
+          <div><dt>Feels like part of it</dt><dd>Media keys and system media controls, close to tray, Discord Rich Presence, and scrobbling to Last.fm and ListenBrainz.</dd></div>
+          <div><dt>Command palette</dt><dd><kbd>Ctrl K</kbd> finds pages, settings, playlists and actions, including ones for the song playing.</dd></div>
+          <div><dt>Updates itself</dt><dd>New versions download in the background and install when you close the app.</dd></div>
+          <div><dt>23 languages</dt><dd>Song titles, shelves and charts can follow yours too.</dd></div>
+        </dl>
+      </div>
+    </details>
+  </section>
 
-<!-- ============ THEME MARKETPLACE ============ -->
-<section class="section market" id="marketplace" aria-labelledby="marketplace-title">
-  <div class="row row--flip market__row">
-    <div class="row__copy">
-      <p class="eyebrow">Theme marketplace</p>
-      <h2 id="marketplace-title">Find a theme, or make your own.</h2>
-      <p class="lede">Themes have their own site. Search and sort them, open one to try it on a working copy of the app in your browser, then download its file or rate it.</p>
-      <ul class="feat__list">
-        <li><b>Try it first.</b> Each theme page plays a demo song in four views: now playing, home, album and full screen.</li>
-        <li><b>An editor with a live preview.</b> About fifty settings, each one explained. The preview changes as you do. It needs a GitHub sign-in.</li>
-        <li><b>Reviewed before it goes up.</b> A moderator checks every upload before anyone else can see it.</li>
-      </ul>
-      <div class="market__cta">
-        <a class="btn btn--primary" href="https://themes.aerimusic.app/">Browse themes</a>
-        <a class="btn btn--ghost" href="https://themes.aerimusic.app/create">Open the editor</a>
+  <section class="sec" id="engine" aria-labelledby="light-title">
+    <span class="old" id="memory"></span>
+    <div class="head">
+      <h2 class="wide xl f" id="light-title">No browser <br>hiding inside.</h2>
+      <p class="sub f">Most YouTube Music apps are the website running in a hidden browser. On your computer, Aeri draws every pixel itself, in Rust.</p>
+    </div>
+    <h3 class="bars-title">Memory with a song playing</h3>
+    <dl class="bars f">
+      <div class="us" style="--n:40"><dt class="wide">Aeri</dt><dd class="wide">27–40&nbsp;MB</dd></div>
+      <div style="--n:496"><dt>YouTube Music in Chrome</dt><dd class="wide">496&nbsp;MB</dd></div>
+      <div style="--n:638"><dt>Pear Desktop</dt><dd class="wide">638&nbsp;MB</dd></div>
+    </dl>
+    <p class="note">On Windows 11, with lyrics open: Aeri's average in Task Manager, measured on Aeri 0.5.1. Chrome 155 with one tab and Pear Desktop 3.12.0 are from an earlier test.</p>
+  </section>
+
+  <section class="sec and" id="android" aria-labelledby="android-title">
+    <div class="and-top">
+      <div class="and-copy">
+        <h2 class="wide xl f" id="android-title">Now on <br>Android.</h2>
+        <p class="sub f">A native app of its own. Aeri Link pairs it with your computer, so you can control either one from the other.</p>
+        <a class="btn" href="https://github.com/grapedjuice/aeri-mobile/releases" rel="noopener">Get it for Android</a>
+        <p class="note">It's a public alpha, so expect bugs.</p>
+      </div>
+      <div class="and-duo f">
+        <img class="and-back" src="img/home/phone-playing-894.webp" srcset="img/home/phone-playing-447.webp 447w, img/home/phone-playing-894.webp 894w" sizes="(max-width: 899px) 50vw, 26vw" width="894" height="1920" loading="lazy" decoding="async" alt="Now Playing in Aeri for Android: the cover of the cure by Olivia Rodrigo, with the seek bar and playback controls below it">
+        <img class="and-front" src="img/home/phone-lyrics-786.webp" srcset="img/home/phone-lyrics-393.webp 393w, img/home/phone-lyrics-786.webp 786w" sizes="(max-width: 899px) 54vw, 28vw" width="786" height="1690" loading="lazy" decoding="async" alt="The song's lyrics in Aeri for Android, marked word synced, with the current line filled in halfway">
       </div>
     </div>
-    <figure class="row__shot">
-      <img src="img/app/marketplace-1600.webp" srcset="img/app/marketplace-800.webp 800w, img/app/marketplace-1600.webp 1600w" sizes="(max-width: 900px) 92vw, 620px" width="1600" height="1000" loading="lazy" alt="The theme marketplace gallery: a search box, sorting by most downloaded, top rated or newest, tags, and theme cards that each show a screenshot, a name and its maker">
-    </figure>
-  </div>
-</section>
 
-<!-- ============ ENGINE ============ -->
-<section class="section engine" id="engine" aria-labelledby="engine-title">
-  <div class="section__head">
-    <p class="eyebrow">Under the hood</p>
-    <h2 id="engine-title">No Chromium anywhere in the player.</h2>
-    <p class="lede">The interface is <a href="https://github.com/emilk/egui" rel="noopener">egui</a> on OpenGL. Audio is <a href="https://github.com/RustAudio/rodio" rel="noopener">rodio</a> and Symphonia. Browsing goes straight to YouTube Music's own internal API. It all compiles into a single native executable.</p>
-  </div>
+    <details class="fold">
+      <summary>More about the Android app</summary>
+      <div>
+        <dl class="facts">
+          <div><dt>Getting it</dt><dd>An APK of about 6 MB from GitHub, for Android 8.0 or later on an ARM phone. It isn't on Google Play, and it updates itself.</dd></div>
+          <div><dt>Aeri Link</dt><dd>Works over the same network, and moves the music between your phone and your computer. Needs Android 9 or later, and Aeri 0.5.1 or later on the computer.</dd></div>
+          <div><dt>Three looks of its own</dt><dd>Aeri, Material You and Liquid Glass. The community themes above are for the desktop app.</dd></div>
+          <div><dt>Lyrics, word by word</dt><dd>With romanization, and translation when you want it.</dd></div>
+          <div><dt>Downloads for offline</dt><dd>Keep songs, albums and playlists on the phone.</dd></div>
+          <div><dt>10-band equalizer</dt><dd>With presets, or shape your own.</dd></div>
+          <div><dt>Beyond the phone</dt><dd>Chromecast, DLNA and FCast speakers and TVs, Android Auto, and home screen widgets.</dd></div>
+          <div><dt>Open source</dt><dd>Built in Kotlin with Jetpack Compose. It plays without an account, and has your library once you sign in. <a href="https://github.com/grapedjuice/aeri-mobile" rel="noopener">View its source</a></dd></div>
+        </dl>
+      </div>
+    </details>
+  </section>
 
-  <div class="beams" data-beams>
-    <svg class="beams__svg" data-beams-svg aria-hidden="true">
-    </svg>
-    <div class="beams__col">
-      <div class="node" data-node="in"><span class="node__dot"></span><div><b>YouTube Music</b><small>innertube API</small></div></div>
-      <div class="node" data-node="in"><span class="node__dot"></span><div><b>Better Lyrics</b><small>every lyrics source</small></div></div>
-      <div class="node" data-node="in"><span class="node__dot"></span><div><b>Unison + Google</b><small>romaji + translation</small></div></div>
+  <section class="sec end-get" id="download" aria-labelledby="get-title">
+    <span class="old" id="get"></span>
+    <div class="head">
+      <h2 class="wide xl f" id="get-title">Get Aeri.</h2>
+      <p class="sub">Free and open source<span data-rel hidden>, now at <span data-version></span></span>.</p>
     </div>
-    <div class="beams__hub" data-node="hub">
-      <img src="icon-192.png" alt="" width="64" height="64">
-      <b>Aeri</b>
-      <small>Rust · tokio</small>
-    </div>
-    <div class="beams__col">
-      <div class="node" data-node="out"><span class="node__dot"></span><div><b>egui + OpenGL</b><small>every pixel</small></div></div>
-      <div class="node" data-node="out"><span class="node__dot"></span><div><b>rodio + Symphonia</b><small>AAC decoding</small></div></div>
-      <div class="node" data-node="out"><span class="node__dot"></span><div><b>System media controls</b><small>SMTC · MPRIS · Discord</small></div></div>
-    </div>
-  </div>
-
-  <div class="notes">
-    <article class="note">
-      <span class="note__k">streams</span>
-      <h3>An unusual client</h3>
-      <p>Playback asks YouTube's player endpoint as the visionOS client. It hands back plain stream URLs that allow any byte range, so there's no signature puzzle to solve first. If YouTube returns a 403 halfway through a song, the stream gets a fresh URL and keeps going.</p>
-    </article>
-    <article class="note">
-      <span class="note__k">quickjs</span>
-      <h3>16 minutes down to 5 seconds</h3>
-      <p>Signed-in Premium streams need YouTube's player JavaScript solved. Aeri runs yt-dlp's EJS solver in an embedded QuickJS. The older engine took 16 minutes to prepare one player. rquickjs 0.14 takes about 5 seconds, once per player version.</p>
-    </article>
-    <article class="note">
-      <span class="note__k">audio</span>
-      <h3>Plays before it finishes downloading</h3>
-      <p>Opening an MP4 for seeking normally means reading every fragment first. Aeri starts on a streaming decoder right away, then swaps in a seekable one built over the same buffer the moment you seek.</p>
-    </article>
-    <article class="note">
-      <span class="note__k">frames</span>
-      <h3>Frames on a budget</h3>
-      <p>egui lays out the whole window on every frame, so frames cost CPU. Browsing runs at 15 fps and now playing at 30, except while a lyric line fills, which gets every frame so the sweep stays smooth. When nothing moves, nothing gets drawn.</p>
-    </article>
-    <article class="note">
-      <span class="note__k">shader</span>
-      <h3>Kawarp, ported</h3>
-      <p>The warped album-art background is a native shader port of Kawarp from Better Lyrics, and it reacts to the music. The backgrounds on this page run a WebGL version of the same idea.</p>
-    </article>
-    <article class="note">
-      <span class="note__k">lyrics</span>
-      <h3>Real blur, real glow</h3>
-      <p>The lyrics renderer is a port of Better Lyrics. The glow is a real blur of the lit letters, never a box behind them, and theme blur is rendered properly instead of stacked fake copies. CJK lines render bold, shifted onto the same baseline as Latin text.</p>
-    </article>
-  </div>
-</section>
-
-<!-- ============ DOWNLOAD ============ -->
-<section class="section download" id="download" aria-labelledby="download-title">
-  <div class="dl">
-    <div class="dl__beam" aria-hidden="true"></div>
-    <img class="dl__icon" src="icon-512.png" alt="" width="96" height="96" loading="lazy">
-    <h2 id="download-title">Get Aeri</h2>
-    <p class="dl__ver"><span data-rel hidden><span data-version></span><span data-date-wrap hidden> · <span data-date></span></span> · </span>Free and open source</p>
-
-    <div class="platforms">
-      <a class="platform" href="https://github.com/grapedjuice/aeri/releases/latest" data-os="windows" rel="noopener">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.4 4.5v7H3zM11.4 4.36 21 3v8.5h-9.6zM3 12.5h7.4v7L3 18.5zM11.4 12.5H21V21l-9.6-1.36z"/></svg>
-        <b>Windows</b>
-        <small><span data-size="windows">Installer</span> · x64 and ARM</small>
+    <div class="end-os">
+      <a class="end-card" style="--c:#7da7ff;--g:#1f5cff" href="https://github.com/grapedjuice/aeri/releases/latest" data-os="windows" rel="noopener">
+        <span class="end-name"><svg class="end-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 3.9l8.7-1.2v8.7H2zM11.8 2.5L22 1v10.4H11.8zM2 12.6h8.7v8.7L2 20.1zM11.8 12.6H22V23l-10.2-1.5z"/></svg><b class="wide">Windows</b></span>
+        <span class="end-fact" data-size="windows">x64 and ARM</span>
+        <span class="btn s end-pill">Download for Windows</span>
+        <img class="end-shot" src="img/looks/np-dynamic-background-blue-fanty-edit-1600.webp" srcset="img/looks/np-dynamic-background-blue-fanty-edit-800.webp 800w, img/looks/np-dynamic-background-blue-fanty-edit-1600.webp 1600w, img/looks/np-dynamic-background-blue-fanty-edit-2560.webp 2560w" sizes="(max-width: 899px) 60vw, (max-width: 1199px) 76vw, 48vw" alt="" width="1600" height="900" loading="lazy" decoding="sync">
       </a>
-      <a class="platform" href="https://github.com/grapedjuice/aeri/releases/latest" data-os="macos" rel="noopener">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.46-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.83-.81-3-.79-1.55.02-2.97.9-3.77 2.28-1.6 2.78-.41 6.9 1.15 9.16.76 1.1 1.67 2.34 2.86 2.3 1.15-.05 1.58-.74 2.97-.74 1.38 0 1.77.74 2.98.72 1.23-.02 2.01-1.12 2.76-2.23.87-1.28 1.23-2.52 1.25-2.58-.03-.01-2.4-.92-2.42-3.65zM14.1 5.86c.63-.77 1.06-1.83.94-2.89-.91.04-2.01.61-2.66 1.37-.58.67-1.09 1.75-.96 2.79 1.02.08 2.05-.51 2.68-1.27z"/></svg>
-        <b>macOS</b>
-        <small><span data-size="macos">Disk image</span> · 11 or later</small>
+      <a class="end-card" style="--c:#ff9ebb;--g:#e0527e" href="https://github.com/grapedjuice/aeri/releases/latest" data-os="macos" rel="noopener">
+        <span class="end-name"><svg class="end-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><b class="wide">macOS</b></span>
+        <span class="end-fact" data-size="macos">Apple silicon and Intel</span>
+        <span class="btn s end-pill">Download for macOS</span>
+        <img class="end-shot" src="img/looks/np-yozakura-vinyl-1600.webp" srcset="img/looks/np-yozakura-vinyl-800.webp 800w, img/looks/np-yozakura-vinyl-1600.webp 1600w, img/looks/np-yozakura-vinyl-2560.webp 2560w" sizes="(max-width: 899px) 60vw, (max-width: 1199px) 76vw, 48vw" alt="" width="1600" height="900" loading="lazy" decoding="sync">
       </a>
-      <a class="platform" href="https://github.com/grapedjuice/aeri/releases/latest" data-os="linux" rel="noopener">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-1.9 0-3.2 1.7-3.2 4.1 0 1.2.3 2.1-.4 3.3-.8 1.4-2.6 3.6-2.6 6.3 0 .7.1 1.3.4 1.9-.8.4-1.9.8-1.9 1.8 0 1.3 1.9 1.4 3.6 2 1.1.4 1.9.6 2.6.1.3-.2.6-.3 1.5-.3s1.2.1 1.5.3c.7.5 1.5.3 2.6-.1 1.7-.6 3.6-.7 3.6-2 0-1-1.1-1.4-1.9-1.8.3-.6.4-1.2.4-1.9 0-2.7-1.8-4.9-2.6-6.3-.7-1.2-.4-2.1-.4-3.3C15.2 3.7 13.9 2 12 2zm-1.4 4.2c.4 0 .7.5.7 1s-.3 1-.7 1-.7-.5-.7-1 .3-1 .7-1zm2.8 0c.4 0 .7.5.7 1s-.3 1-.7 1-.7-.5-.7-1 .3-1 .7-1zM12 9c.9 0 2 .6 2 1s-1.1 1-2 1-2-.6-2-1 1.1-1 2-1z"/></svg>
-        <b>Linux</b>
-        <small>x86_64 · .deb, .rpm, Arch, AppImage</small>
+      <a class="end-card" style="--c:#ffd45c;--g:#b98413" href="https://github.com/grapedjuice/aeri/releases/latest" data-os="linux" rel="noopener">
+        <span class="end-name"><svg class="end-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M12 1c-2.7 0-4.3 2-4.3 4.7 0 2.1-.3 3.3-1.6 5.2-1.3 2-2.3 4-2.3 6.3 0 .5.1 1 .2 1.4l-1.7 1.6c-.6.6-.3 1.5.5 1.7l4.1 1c.9.2 1.8-.1 2.3-.8.9.2 1.8.3 2.8.3s1.9-.1 2.8-.3c.5.7 1.4 1 2.3.8l4.1-1c.8-.2 1.1-1.1.5-1.700L20 18.600c.1-.4.2-.9.2-1.4 0-2.3-1-4.3-2.3-6.3-1.3-1.9-1.6-3.1-1.6-5.200C16.3 3 14.7 1 12 1zm-1.7 3.700c.6 0 1 .6 1 1.300s-.4 1.3-1 1.3-1-.6-1-1.3.4-1.3 1-1.300zm3.4 0c.6 0 1 .6 1 1.300s-.4 1.3-1 1.3-1-.6-1-1.3.4-1.3 1-1.300zM12 7.700l2.2 1.100L12 10.4 9.8 8.800zM9.3 10.300L12 12.100l2.7-1.800c.9 1.9 2.3 4 2.3 6.5 0 2.5-2.2 4-5 4s-5-1.5-5-4c0-2.5 1.4-4.6 2.3-6.500z"/></svg><b class="wide">Linux</b></span>
+        <span class="end-fact">.deb, .rpm, Arch, AppImage</span>
+        <span class="btn s end-pill">Choose a package</span>
+        <img class="end-shot" src="img/looks/np-duet-1600.webp" srcset="img/looks/np-duet-800.webp 800w, img/looks/np-duet-1600.webp 1600w, img/looks/np-duet-2560.webp 2560w" sizes="(max-width: 899px) 60vw, (max-width: 1199px) 76vw, 48vw" alt="" width="1600" height="900" loading="lazy" decoding="sync">
+      </a>
+      <a class="end-card end-droid" style="--c:#a9d3e2;--g:#3f7f97" href="https://github.com/grapedjuice/aeri-mobile/releases" data-os="android" rel="noopener">
+        <span class="end-name"><svg class="end-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.523 15.341a1 1 0 1 1 0-1.999 1 1 0 0 1 0 2m-11.046 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2m11.405-6.02l1.997-3.459a.416.416 0 0 0-.72-.415l-2.022 3.503A12.3 12.3 0 0 0 12 7.851c-1.853 0-3.590.393-5.137 1.099L4.841 5.447a.416.416 0 0 0-.72.415l1.997 3.459C2.689 11.187.343 14.659 0 18.761h24c-.344-4.102-2.689-7.574-6.118-9.440"/></svg><b class="wide">Android <span class="end-tag">Alpha</span></b></span>
+        <span class="end-fact">Android 8.0 or later</span>
+        <span class="btn s end-pill">APK from GitHub</span>
+        <span class="end-phones" aria-hidden="true"><img src="img/home/phone-lyrics-393.webp" srcset="img/home/phone-lyrics-393.webp 393w, img/home/phone-lyrics-786.webp 786w" sizes="(max-width: 899px) 34vw, 11.4vw" alt="" width="786" height="1690" loading="lazy" decoding="sync"><img src="img/home/phone-playing-447.webp" srcset="img/home/phone-playing-447.webp 447w, img/home/phone-playing-894.webp 894w" sizes="(max-width: 899px) 34vw, 11.4vw" alt="" width="894" height="1920" loading="lazy" decoding="sync"></span>
       </a>
     </div>
-    <p class="dl__small">Every platform also has a portable download. Aeri updates itself on all of them. <a href="https://github.com/grapedjuice/aeri/releases/latest" rel="noopener">All downloads</a></p>
-
-    <div class="build">
-      <div class="build__head"><span>Linux, one line</span><button type="button" class="copy" data-copy="#linux-cmd">Copy</button></div>
-      <pre><code><span class="c-p">$</span> <span id="linux-cmd">curl -fsSL https://raw.githubusercontent.com/grapedjuice/aeri/main/linux/install.sh | sh</span></code></pre>
-      <p>Installs for your user in <code>~/.local/lib/ytm-rs</code>, with a <code>ytm-rs</code> command and an app menu entry. <a href="https://github.com/grapedjuice/aeri#building-from-source" rel="noopener">Build from source</a></p>
+    <p class="note end-intel">On an Intel Mac? <a href="https://github.com/grapedjuice/aeri/releases/latest" data-intel rel="noopener">Download the Intel version</a></p>
+    <details class="fold">
+      <summary>Linux and portable versions</summary>
+      <div class="term">
+        <div class="term-head"><h3>Linux, one line</h3><button type="button" class="chip" data-copy="#linux-cmd" aria-live="polite">Copy</button></div>
+        <pre tabindex="0"><code id="linux-cmd">curl -fsSL https://raw.githubusercontent.com/grapedjuice/aeri/main/linux/install.sh | sh</code></pre>
+        <p>Installs for your user in <code>~/.local/lib/ytm-rs</code>, with a <code>ytm-rs</code> command and an app menu entry. <a href="https://github.com/grapedjuice/aeri#building-from-source" rel="noopener">Build from source</a></p>
+        <p>Every desktop version also has a portable download. The installed app, the portable app and the AppImage update themselves; the .deb, .rpm and Arch packages tell you when a new version is out. macOS needs version 11 or later. Linux builds are x86_64, plus an AppImage for ARM. <a href="https://github.com/grapedjuice/aeri/releases/latest" rel="noopener">All desktop downloads</a></p>
+      </div>
+    </details>
+    <div class="kofi">
+      <h3>Support Aeri</h3>
+      <p>Aeri is free, and made with help from <a href="https://github.com/grapedjuice/aeri/graphs/contributors" rel="noopener">its contributors</a>. If you like it, you can chip in.</p>
+      <a class="btn s g" href="https://ko-fi.com/grapedjuice" rel="noopener">Support on Ko-fi</a>
     </div>
+  </section>
 
-    <div class="support">
-      <p>Aeri is free and made by one person. If you like it, you can chip in.</p>
-      <a class="btn btn--ghost kofi" href="https://ko-fi.com/grapedjuice" rel="noopener">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M4 5h13v2h1.5a3.5 3.5 0 0 1 0 7H17a5 5 0 0 1-5 4H9a5 5 0 0 1-5-5zm13 4v3h1.5a1.5 1.5 0 0 0 0-3z"/><path class="kofi__heart" d="M10.5 14.4l-3-2.9a1.8 1.8 0 0 1 2.6-2.6l.4.4.4-.4a1.8 1.8 0 0 1 2.6 2.6z"/></svg>
-        Support on Ko-fi
-      </a>
+  <section class="sec end-faq" id="faq" aria-labelledby="faq-title">
+    <h2 class="wide l f" id="faq-title">Questions, <br>answered.</h2>
+    <div class="end-qs">
+      <details class="fold" name="faq"><summary>Is Aeri free?</summary><p>Yes. Aeri is free and open source under the GPL-3.0 license. The app has no ads, accounts or paid tiers of its own.</p></details>
+      <details class="fold" name="faq"><summary>Is this the same app as ytm-rs?</summary><p>Yes. Aeri used to be called ytm-rs. The command and some file names still use the old name.</p></details>
+      <details class="fold" name="faq"><summary>Is it an official YouTube Music app?</summary><p>No. Aeri is an unofficial client built by an independent developer. It talks to the same services music.youtube.com uses, so changes on YouTube's side can occasionally affect playback, sign-in or lyrics.</p></details>
+      <details class="fold" name="faq"><summary>Do I need YouTube Premium?</summary><p>No. You can browse, search and play without signing in. Signing in unlocks your home feed, library, likes and history. If your account has Premium, Premium-only songs play natively and songs play at about 256 kbps. Without it they play at about 130 kbps.</p></details>
+      <details class="fold" name="faq"><summary>Does it run on macOS or Linux?</summary><p>Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and Linux builds: a one-line installer, .deb, .rpm, Arch package and AppImage. Each platform also has a portable download. The macOS app isn't notarized, so macOS blocks it the first time you open it. On macOS 15 or later, go to System Settings › Privacy &amp; Security and click Open Anyway. On macOS 14 or earlier, right-click the app and pick Open.</p></details>
+      <details class="fold" name="faq"><summary>How does signing in work?</summary><p>Open Settings › Account and choose Sign in with Google. Google's own sign-in page opens in a temporary system webview window (WebView2 on Windows), and the session stays on your computer, in Credential Manager, the Keychain or your keyring. The player itself never runs in a webview.</p></details>
+      <details class="fold" name="faq"><summary>Where do the lyrics come from?</summary><p>Synced lyrics come from every source the Better Lyrics extension uses: Better Lyrics, Unison, LRCLib and others. If one has nothing for a song, the next takes over. Translations come from the lyrics when they include them, otherwise from Unison or Google Translate. Romanization works the same way. Japanese is the exception: Aeri reads it on your computer with a dictionary it downloads once, and only goes online for lines with a word it doesn't know. Machine translations and romanization can have rough spots.</p></details>
+      <details class="fold" name="faq"><summary>How does it update?</summary><p>The installed app, the portable app and the Linux AppImage check GitHub for new releases, download them in the background and install when you close the app. Choose Restart to update to install right away, or turn updates off in Settings › About › Updates. If you installed the .deb, .rpm or Arch package, Aeri tells you when a new version is out and links to it.</p></details>
+      <details class="fold" name="faq"><summary>Is there a phone app?</summary><p>Yes, for Android 8.0 or later on an ARM phone. It's in public alpha, so expect bugs. To install it, open the <a href="https://github.com/grapedjuice/aeri-mobile/releases" rel="noopener">releases page</a> on your phone, download the APK that ends in arm64-v8a, open it and tap Install. The first time, Android asks you to allow installs from your browser. Older phones that run 32-bit Android need the armeabi-v7a file instead. The app isn't on Google Play, and it updates itself. There isn't an iPhone app.</p></details>
     </div>
-  </div>
-</section>
-
-<!-- ============ FAQ ============ -->
-<section class="section faq" id="faq" aria-labelledby="faq-title">
-  <div class="section__head">
-    <p class="eyebrow">FAQ</p>
-    <h2 id="faq-title">Questions, answered.</h2>
-  </div>
-  <div class="faq__list">
-    <details open><summary>Is Aeri free?</summary><div class="faq__a"><p>Yes. Aeri is free and open source under the GPL-3.0 license. The app has no ads, accounts or paid tiers of its own.</p></div></details>
-    <details><summary>Is this the same app as ytm-rs?</summary><div class="faq__a"><p>Yes. Aeri used to be called ytm-rs. Some file names still use the old name.</p></div></details>
-    <details><summary>Is it an official YouTube Music app?</summary><div class="faq__a"><p>No. Aeri is an unofficial client built by an independent developer. It talks to the same services music.youtube.com uses, so changes on YouTube's side can occasionally affect playback, sign-in or lyrics.</p></div></details>
-    <details><summary>Do I need YouTube Premium?</summary><div class="faq__a"><p>No. You can browse, search and play without signing in. Signing in unlocks your home feed, library, likes and history. If your account has Premium, Premium-only songs play natively and everything plays at 256 kbps.</p></div></details>
-    <details><summary>Does it run on macOS or Linux?</summary><div class="faq__a"><p>Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and Linux builds: a one-line installer, .deb, .rpm, Arch package and AppImage. Each platform also has a portable download. The macOS app isn't notarized yet, so the first time, right-click it and choose Open.</p></div></details>
-    <details><summary>How does signing in work?</summary><div class="faq__a"><p>Open Settings → Sign in with Google. Google's own sign-in page opens in a temporary system webview window (WebView2 on Windows), and the session stays on your computer, in Credential Manager, the Keychain or your keyring. The player itself never runs in a webview.</p></div></details>
-    <details><summary>Where do the lyrics come from?</summary><div class="faq__a"><p>Synced lyrics come from every source the Better Lyrics extension uses: Better Lyrics, Unison, LRCLib and others. If one has nothing for a song, the next takes over. Romanization and translations come from the lyrics when they include them, otherwise from Unison or Google Translate. Machine translations can have rough spots.</p></div></details>
-    <details><summary>How does it update?</summary><div class="faq__a"><p>The installed app checks GitHub for new releases, downloads them in the background and installs when you close it. Choose Restart to update to install right away, or turn updates off in Settings → Updates.</p></div></details>
-  </div>
-</section>
+  </section>
 
 </main>
 
-<footer class="footer">
-  <div class="footer__inner">
-    <div class="footer__brand">
-      <img src="icon-192.png" alt="" width="32" height="32" loading="lazy">
-      <div><b>Aeri</b><span>YouTube Music, without the browser.</span></div>
-    </div>
-    <nav class="footer__links" aria-label="Project links">
+<footer class="end-foot">
+  <span class="old" id="finale"></span>
+  <div class="end-go">
+    <a class="btn" href="#download" data-os-label data-end-os>Download</a>
+    <nav aria-label="Project links">
       <a href="https://github.com/grapedjuice/aeri" rel="noopener">GitHub</a>
-      <a href="https://github.com/grapedjuice/aeri/releases" rel="noopener">Releases</a>
-      <a href="https://themes.aerimusic.app/">Theme marketplace</a>
-      <a href="https://github.com/grapedjuice/aeri/issues" rel="noopener">Report a bug</a>
       <a href="https://discord.gg/wj9ycNgHV6" rel="noopener">Discord</a>
-      <a href="https://ko-fi.com/grapedjuice" rel="noopener">Support on Ko-fi</a>
+      <a href="https://github.com/grapedjuice/aeri/issues" rel="noopener">Report a bug</a>
       <a href="https://github.com/grapedjuice/aeri/blob/main/LICENSE" rel="noopener">GPL-3.0</a>
     </nav>
-    <p class="footer__fine">Aeri is an independent, unofficial client. It isn't affiliated with or endorsed by YouTube or Google. Themes are adapted from the <a href="https://github.com/better-lyrics/themes" rel="noopener">Better Lyrics theme store</a>, with credit to each creator. Album art in screenshots belongs to its owners.</p>
   </div>
+  <div class="end-mark" data-mark aria-hidden="true">
+    <span class="end-l"><i></i><i></i></span><span class="end-l"><i></i><i></i></span><span class="end-l"><i></i><i></i></span><span class="end-l"><i></i><i></i></span>
+    <svg viewBox="0 0 419 100" preserveAspectRatio="none"><path class="end-rim" d="M0 100 49.17 0H82.08L131.25 100H99.21L91.65 83.98H38L30.52 100ZM47.91 62.29H81.74L72.63 41.97Q72.07 40.6 71.04 38.11Q70.02 35.61 68.91 32.78Q67.8 29.94 66.87 27.5Q65.94 25.06 65.48 23.89H64.39Q63.33 26.56 61.92 30.02Q60.53 33.49 59.25 36.74Q57.95 40 57.01 42.03ZM139.95 100V0H244.2V21.95H169.64V38.75H234.91V59.98H169.64V78.05H245.36V100ZM259.65 100V0H342.88Q353.81 0 360.97 4.49Q368.13 8.98 371.72 16.31Q375.29 23.64 375.29 32.3Q375.29 41.8 370.8 49.58Q366.29 57.37 357.24 61.89L377.69 100H344.28L327.7 66.74H289.26V100ZM289.26 44.85H333.21Q338.55 44.85 341.75 41.64Q344.94 38.44 344.94 33.13Q344.94 29.54 343.49 27.04Q342.05 24.53 339.44 23.24Q336.85 21.95 333.21 21.95H289.26ZM389.39 100V0H419V100Z"/><path class="end-cover" d="M-4-4H423V104H-4ZM0 100 49.17 0H82.08L131.25 100H99.21L91.65 83.98H38L30.52 100ZM47.91 62.29H81.74L72.63 41.97Q72.07 40.6 71.04 38.11Q70.02 35.61 68.91 32.78Q67.8 29.94 66.87 27.5Q65.94 25.06 65.48 23.89H64.39Q63.33 26.56 61.92 30.02Q60.53 33.49 59.25 36.74Q57.95 40 57.01 42.03ZM139.95 100V0H244.2V21.95H169.64V38.75H234.91V59.98H169.64V78.05H245.36V100ZM259.65 100V0H342.88Q353.81 0 360.97 4.49Q368.13 8.98 371.72 16.31Q375.29 23.64 375.29 32.3Q375.29 41.8 370.8 49.58Q366.29 57.37 357.24 61.89L377.69 100H344.28L327.7 66.74H289.26V100ZM289.26 44.85H333.21Q338.55 44.85 341.75 41.64Q344.94 38.44 344.94 33.13Q344.94 29.54 343.49 27.04Q342.05 24.53 339.44 23.24Q336.85 21.95 333.21 21.95H289.26ZM389.39 100V0H419V100Z"/></svg>
+    <span class="end-ghost"><img src="icon-512.png" alt="" width="512" height="512" loading="lazy" decoding="async"></span>
+  </div>
+  <p class="end-legal">Aeri is an independent, unofficial client. It isn't affiliated with or endorsed by YouTube or Google. Many themes are adapted from the <a href="https://github.com/better-lyrics/themes" rel="noopener">Better Lyrics theme store</a>, with credit to each creator. The lyrics renderer and the Kawarp backdrop are ported from Better Lyrics too. Album art in screenshots belongs to its owners.</p>
 </footer>
 
-<script src="vendor/lenis.min.js?v=__V__" defer></script>
-<script src="main.js?v=__V__" defer></script>
+<script src="home.js?v=__V__" onerror="aeriPlain()" data-three="vendor/three.min.js?v=__V__" data-scene="scene.js?v=__V__" data-lenis="vendor/lenis.min.js?v=__V__" defer></script>
+<script src="demo.js?v=__V__" defer></script>
+<script src="ending.js?v=__V__" defer></script>
 </body>
 </html>

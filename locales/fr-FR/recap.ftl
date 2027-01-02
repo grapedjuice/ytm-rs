@@ -16,6 +16,7 @@ recap-this-computer = Tout le monde sur ce PC
 recap-play-story = Lancer la story
 recap-share-card = Carte à partager
 recap-error = Impossible de lire l’historique d’écoute
+recap-history-updating = L’historique d’écoute est en cours de mise à jour. Réessayez dans un instant.
 recap-empty = Aucune écoute sur cette période pour l’instant
 recap-empty-all = Aucune écoute pour l’instant
 recap-empty-desc = Votre Récap se remplit au fil de vos écoutes sur cet ordinateur. Un titre d’au moins 30 secondes compte comme une écoute une fois lu à moitié, ou pendant 4 minutes.

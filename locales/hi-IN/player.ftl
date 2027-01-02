@@ -103,6 +103,12 @@ player-sleep-minutes = { $minutes } मि
 player-sleep-song-end = गाने का अंत
 player-search-lyrics = बोल खोजें…
 player-reset-lyrics = अपने आप वाले बोल पर लौटें
+np-look-theme = कवर
+np-look-record = रिकॉर्ड
+np-look-poster = पोस्टर
+np-look-words = केवल बोल
+np-look-previous = पिछला रूप
+np-look-next = अगला रूप
 # Sing: turns the singer down so you can sing along
 sing = साथ गाएँ
 sing-tip = साथ गाएँ: गायक की आवाज़ कम करें

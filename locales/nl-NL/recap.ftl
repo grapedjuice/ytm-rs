@@ -16,6 +16,7 @@ recap-this-computer = Iedereen op deze pc
 recap-play-story = Verhaal afspelen
 recap-share-card = Kaart delen
 recap-error = Kan luistergeschiedenis niet lezen
+recap-history-updating = De luistergeschiedenis wordt bijgewerkt. Probeer het over een moment opnieuw.
 recap-empty = Nog niets afgespeeld in deze periode
 recap-empty-all = Nog niets afgespeeld
 recap-empty-desc = Je Recap vult zich terwijl je op deze computer luistert. Een nummer van 30 seconden of langer telt als afgespeeld zodra je de helft of 4 minuten hebt gehoord.

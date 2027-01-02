@@ -4,6 +4,9 @@ dialog-clear-cache-title = 清除快取？
 dialog-cache-freed-size = 將釋放 { $size }。
 dialog-clear-history-title = 清除聆聽紀錄？
 dialog-clear-history-body = 這台電腦上記下的每次播放都會刪除，涵蓋所有帳戶。這項操作無法復原。
+dialog-clear-recognized-title = 清除已辨識歌曲？
+dialog-clear-recognized-body = 你辨識過的歌曲清單會從這台電腦中刪除。這項操作無法復原。
+dialog-clear-recognized = 清除已辨識歌曲
 dialog-cache-frees-space = 這將會釋放出一些空間。
 dialog-delete-playlist-title = 刪除播放清單？
 dialog-delete-playlist = 刪除播放清單
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] 如果手機沒有列出這台電腦，請在那裡輸入這個位址：{ $address }
        *[other] 如果手機沒有列出這台電腦，請在那裡輸入其中一個位址：{ $address }
     }
+dialog-pair-phone-firewall = 如果手機連不上，可能是這部電腦的防火牆擋住了。請允許來自你網路的 TCP 連接埠 { $port }。

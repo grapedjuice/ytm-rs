@@ -27,6 +27,11 @@ themes-installed = مثبّتة
 themes-remove = إزالة
 themes-update-available = يتوفر تحديث
 themes-import = استيراد ملف سمة
+themes-community = سمات من المجتمع
+themes-popular = الشائعة
+themes-new = الجديدة
+themes-show-more = عرض المزيد
+themes-all-installed = لديك كل هذه السمات بالفعل.
 themes-browse = تصفّح كل السمات
 themes-downloads = { $count ->
     [zero] { $count } تنزيل
@@ -37,6 +42,45 @@ themes-downloads = { $count ->
    *[other] { $count } تنزيل
     }
 themes-by-and-downloads = بواسطة { $name } · { $downloads }
+themes-by-and-age = بواسطة { $name } · { $age }
+themes-age-today = اليوم
+themes-age-yesterday = أمس
+themes-age-days =
+    { $count ->
+        [zero] منذ { $count } يوم
+        [one] منذ يوم واحد
+        [two] منذ يومين
+        [few] منذ { $count } أيام
+        [many] منذ { $count } يوماً
+       *[other] منذ { $count } يوم
+    }
+themes-age-weeks =
+    { $count ->
+        [zero] منذ { $count } أسبوع
+        [one] منذ أسبوع واحد
+        [two] منذ أسبوعين
+        [few] منذ { $count } أسابيع
+        [many] منذ { $count } أسبوعاً
+       *[other] منذ { $count } أسبوع
+    }
+themes-age-months =
+    { $count ->
+        [zero] منذ { $count } شهر
+        [one] منذ شهر واحد
+        [two] منذ شهرين
+        [few] منذ { $count } أشهر
+        [many] منذ { $count } شهراً
+       *[other] منذ { $count } شهر
+    }
+themes-age-years =
+    { $count ->
+        [zero] منذ { $count } سنة
+        [one] منذ سنة واحدة
+        [two] منذ سنتين
+        [few] منذ { $count } سنوات
+        [many] منذ { $count } سنة
+       *[other] منذ { $count } سنة
+    }
 themes-link-install = تثبيت هذه السمة
 themes-applied = طُبّقت السمة { $name }
 themes-installed-toast = تم تثبيت { $name }

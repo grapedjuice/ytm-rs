@@ -100,6 +100,12 @@ player-sleep-minutes = { $minutes } นาที
 player-sleep-song-end = จบเพลง
 player-search-lyrics = ค้นหาเนื้อเพลง…
 player-reset-lyrics = รีเซ็ตเป็นเนื้อเพลงอัตโนมัติ
+np-look-theme = ปกอัลบั้ม
+np-look-record = แผ่นเสียง
+np-look-poster = โปสเตอร์
+np-look-words = เฉพาะเนื้อเพลง
+np-look-previous = รูปแบบก่อนหน้า
+np-look-next = รูปแบบถัดไป
 # Sing: turns the singer down so you can sing along
 sing = ร้องตาม
 sing-tip = ร้องตาม: ลดเสียงนักร้อง

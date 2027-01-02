@@ -35,6 +35,7 @@ mod mini;
 mod move_downloads;
 mod notes;
 mod presence;
+mod np_controls;
 mod nowplaying;
 mod offline_playlists;
 mod pace;
@@ -42,6 +43,7 @@ mod pages;
 mod palette;
 mod playback;
 mod pointer_hide;
+mod prefetch;
 mod queue;
 mod ratings;
 mod recap;
@@ -78,13 +80,12 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
-use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
 use crate::link::Link;
 use crate::lyrics::LyricsSet;
-use crate::media::Media;
+use crate::media::{ForWindow, Media};
 use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
@@ -451,6 +452,16 @@ enum Trim {
     Done,
 }
 
+impl Trim {
+    /// Where it starts, once the pictures are forgotten. The frame painted for it is blank,
+    /// and minimized or covered, the last one painted can show first when the window is back.
+    /// Minimized, it also leaves the driver's buffers at that tiny size, and the next frame
+    /// can come out cut to it and stretched. The textures go with the next frame drawn instead.
+    fn start(minimized: bool, occluded: bool) -> Self {
+        if minimized || occluded { Self::Page } else { Self::Paint }
+    }
+}
+
 enum Unlike {
     Track(Track),
     Versions(Track, Track),
@@ -628,7 +639,7 @@ pub struct ListenAgainState {
 pub struct Channels {
     pub resp_rx: Receiver<Resp>,
     pub audio_rx: Receiver<AudioEvent>,
-    pub media_rx: Receiver<MediaControlEvent>,
+    pub media_rx: Receiver<ForWindow>,
 }
 
 /// Settings › Network's connection test: not run (`None`), running (`Some(None)`), or
@@ -662,6 +673,7 @@ pub struct App {
     remote_enabled: bool,
     /// Separate opt-in allowing remote clients to list and add to editable playlists.
     remote_playlists_enabled: bool,
+    remote_lyrics: integrations::RemoteLyrics,
     /// Aeri Link, the paired phones' connection. Off until Connections enables it.
     phones: aerilink::Phones,
     link_enabled: bool,
@@ -886,6 +898,10 @@ pub struct App {
     rating_settings: ratings::Settings,
     selection: Selection,
     find: find::ListFind,
+    /// The history's change count the Most played sort's plays were last read at.
+    play_counts_at: Option<u64>,
+    /// The plays the Most played sort goes by, read off the UI thread.
+    play_counts: playback::PlayCounts,
     account_name: Option<String>,
     account_avatar: Option<String>,
     /// The signed-in account's channels and which one is used, once Settings asked.
@@ -931,6 +947,8 @@ pub struct App {
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
+    /// Autoplay goes on with related songs, one at a time, rather than the song's radio.
+    autoplay_related: bool,
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
     queue_up_next: bool,
@@ -971,7 +989,13 @@ pub struct App {
     video_quality: u32,
     /// The video on show or on its way, by id. Its lookup goes on while the `Arc` is here.
     video: Option<(String, Option<crate::video::Player>, std::sync::Arc<()>)>,
+    /// The video switched from to its song, resting so that switching back is quick: the
+    /// song's id, the video's, and its player.
+    resting_video: Option<(String, String, crate::video::Player)>,
     video_frame: Option<egui::TextureHandle>,
+    /// The size of the latest video looked up, by id: its place has the video's shape before
+    /// the first picture is here, and when it's switched back to.
+    video_size: Option<(String, egui::Vec2)>,
     /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
     /// The video's picture inside those bars, as a fraction of the frame, widened frame by
@@ -991,6 +1015,8 @@ pub struct App {
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
+    /// Search results in the order YouTube Music picks for the account. Off by default.
+    personal_search: bool,
     /// Show music videos and video shelves in the Home feed.
     home_videos: bool,
     /// Render Home music video cards in 16:9 widescreen instead of 1:1 square.
@@ -1111,6 +1137,25 @@ pub struct App {
     lyrics_hide_bar: bool,
     bar_away: f32,
     bar_held: f64,
+    /// How Now playing shows the song, as picked, and as shown: it goes over to a new one
+    /// through a fade (`np_controls::settle_look`), this far through it.
+    np_look: np_controls::Look,
+    np_look_shown: np_controls::Look,
+    np_look_fade: f32,
+    /// Settings › Appearance: Now playing's controls leave once nothing moves.
+    np_rest: bool,
+    /// How much of them shows (`np_controls::rest`).
+    np_controls: f32,
+    /// The same with full screen's own way counted in: what its header, and the buttons over
+    /// its lists, fade by (`nowplaying::body`).
+    np_shown: f32,
+    /// The room they leave above and below the panel, as they go.
+    np_room: [f32; 2],
+    /// Where its tabs are, at the top. `None`: there's no room for them there, and they're
+    /// among the header's buttons.
+    np_tabs: Option<egui::Rect>,
+    /// Now playing's cover goes without the song's title and artist while lyrics show.
+    lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
     np_beside_fits: bool,
     reactive_bg: bool,
@@ -1283,6 +1328,9 @@ pub struct App {
     lyrics_full_rate: bool,
     /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
     full_rate_frame: bool,
+    /// A song plays and something on screen has the window past a still page's frame rate:
+    /// the sidebar's bars move along, without asking for that rate themselves.
+    quick_frames: bool,
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
@@ -1442,6 +1490,8 @@ pub struct App {
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
     sidebar_collapsed: bool,
+    /// While the window is too narrow for the open sidebar: whether it was opened there by hand.
+    narrow_sidebar: Option<bool>,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
@@ -1539,6 +1589,8 @@ struct LyricsExtras {
     asked_target: String,
     target: String,
     extras: crate::translate::Extras,
+    /// The request this answers (`App::lyrics_extras_gen`).
+    generation: u64,
 }
 
 impl App {
@@ -1635,7 +1687,10 @@ impl App {
         backend.set_music_premium(music_premium);
         // On unless turned off: it's only shared with a phone that's switched on for it. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
-        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
+        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays(), {
+            let b = backend.clone();
+            Arc::new(move || b.wake())
+        });
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
         backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
@@ -1688,6 +1743,7 @@ impl App {
             remote: crate::remote::Remote::new(),
             remote_enabled,
             remote_playlists_enabled,
+            remote_lyrics: Default::default(),
             phones: aerilink::Phones::new(link_stamp),
             link_enabled,
             lastfm_user: crate::lastfm::user(),
@@ -1804,6 +1860,8 @@ impl App {
             rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),
             find: Default::default(),
+            play_counts_at: None,
+            play_counts: Default::default(),
             account_name: None,
             account_avatar: None,
             channels: None,
@@ -1831,6 +1889,7 @@ impl App {
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
+            autoplay_related: get("autoplay_related").is_some_and(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             queue_up_next: get("queue_up_next").is_some_and(|v| v == "1"),
             keep_queued_on_play: get("keep_queued_on_play").is_some_and(|v| v == "1"),
@@ -1856,7 +1915,9 @@ impl App {
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
+            resting_video: None,
             video_frame: None,
+            video_size: None,
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
             video_content: None,
             video_content_at: 0.0,
@@ -1867,6 +1928,7 @@ impl App {
             album_asked: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
+            personal_search: get("personal_search").is_some_and(|v| v == "1"),
             home_videos,
             home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
             hide_explicit,
@@ -1932,6 +1994,7 @@ impl App {
             trim: Trim::No,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            narrow_sidebar: None,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -2006,8 +2069,17 @@ impl App {
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
             np_playlist: get("np_playlist").is_some_and(|v| v == "1"),
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
+            np_look: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
+            np_look_shown: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
+            np_look_fade: 1.0,
+            np_rest: get("np_rest").is_none_or(|v| v == "1"),
+            np_controls: 1.0,
+            np_shown: 1.0,
+            np_room: [0.0; 2],
+            np_tabs: None,
             bar_away: 0.0,
             bar_held: 0.0,
+            lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
             np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
@@ -2105,6 +2177,7 @@ impl App {
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
+            quick_frames: false,
             lyric_prefs: {
                 // Downloaded files' lyrics follow the same source order and picks.
                 let p = lyric_prefs::Prefs::load(&get);
@@ -2597,7 +2670,7 @@ impl App {
 
     /// The request for a search of everything: the Spotify import's own query goes signed out.
     fn search_req(&self, q: &str) -> Req {
-        if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }
+        if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned(), self.personal_search) }
     }
 
     /// The search tab shown for the search `q`: the one picked on it, while signed in.
@@ -2668,6 +2741,11 @@ impl App {
         crate::preset::active()
     }
 
+    /// The theme as Now playing draws it: with the look picked there over it.
+    fn np_look(&self) -> &'static crate::preset::Preset {
+        self.np_look_shown.over(self.look())
+    }
+
     fn sync_look(&self) {
         if crate::preset::active().id != self.theme_id {
             crate::preset::set_active(&self.theme_id);
@@ -2734,8 +2812,16 @@ impl App {
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
 
+    /// How far the player bar has left the window, 0 to 1: faded out with Now playing's controls,
+    /// or slid away on the lyrics.
+    fn bar_gone(&self) -> f32 {
+        let faded = if self.np_controls <= 0.02 { 1.0 } else { 1.0 - self.np_controls };
+        self.bar_away.max(faded)
+    }
+
     /// What now playing leaves the player bar at its bottom.
     fn np_bar_height(&self) -> f32 {
+        // Fading out with the other controls it leaves its place empty: nothing moves for it.
         if self.fullscreen { 0.0 } else { self.bar_height() * (1.0 - self.bar_away) }
     }
 
@@ -3142,11 +3228,22 @@ impl eframe::App for App {
         if self.window_hidden || self.mini.busy() {
             self.drop_cover_clip(now);
         }
+        // Another song, or nowhere to switch back: it's let go.
+        let current = self.current_id();
+        if self.resting_video.as_ref().is_some_and(|(song, ..)| current != Some(song) || !self.np_open || self.window_hidden || self.mini.busy()) {
+            self.resting_video = None;
+        }
         // Picture in picture goes on with the video, on the way there and back included.
-        if (self.window_hidden || (self.mini.busy() && !mini::video_active())) && self.video.take().is_some() {
-            self.video_frame = None;
+        if self.window_hidden || (self.mini.busy() && !mini::video_active()) {
+            // On its own: it outlasts the video while it fades out.
             self.glow = None;
-            self.restore_art();
+            if self.video.take().is_some() {
+                self.video_frame = None;
+                self.restore_art();
+            }
+        } else if self.mini.busy() && self.shown_video().is_none() {
+            // Come to a song in there: nothing draws the light, so it wouldn't fade out.
+            self.glow = None;
         }
         self.sync_remote(ctx);
         self.sync_phones(ctx);
@@ -3157,7 +3254,7 @@ impl eframe::App for App {
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
         self.sync_scrobbles();
-        self.sync_history();
+        self.sync_history(ctx);
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         self.tick_themes(ctx, now);
@@ -3209,6 +3306,11 @@ impl eframe::App for App {
         let playing = self.playing();
         // Not with nothing to show (a jam's empty room): it would be opening forever.
         let np_shown = self.np_open && self.current().is_some();
+        // Here, not where the microphone is drawn: that isn't there in every frame.
+        sing::settle_download(self, ctx, np_shown);
+        if crate::sing::take_fell_back() {
+            self.toast(crate::tr!("toast-sing-on-cpu"));
+        }
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",
@@ -3217,6 +3319,7 @@ impl eframe::App for App {
         )
         .min(1.0);
         let np_transition = (np_shown && np_progress < 1.0) || (!np_shown && np_progress > 0.0);
+        self.quick_frames = false;
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
@@ -3226,7 +3329,9 @@ impl eframe::App for App {
             }
         } else if np_transition || playing {
             let still = !np_transition && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self);
-            pace::repaint_after(ctx, pace::playback_gap(self.high_refresh, still));
+            let gap = pace::playback_gap(self.high_refresh, still);
+            self.quick_frames = playing && gap < pace::STILL_GAP;
+            pace::repaint_after(ctx, gap);
         } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -3406,8 +3511,13 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
+        np_controls::rest(self, &ctx, now);
+        np_controls::settle_look(self, &ctx, now);
         nowplaying::tuck_bar(self, &ctx, now);
-        let tucked = egui::vec2(0.0, self.bar_height() * self.bar_away);
+        // Sinking a little as it fades, and out of the window once it's gone: a tap where a
+        // button was only brings it back.
+        let faded = if self.np_controls <= 0.02 { self.bar_height() } else { 12.0 * (1.0 - self.np_controls) };
+        let tucked = egui::vec2(0.0, (self.bar_height() * self.bar_away).max(faded));
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
         let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
@@ -3448,6 +3558,7 @@ impl eframe::App for App {
                         Some(layer) => {
                             let r = ui.max_rect().translate(tucked);
                             let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                            bar.multiply_opacity(self.np_controls);
                             bar.painter().add(frame.paint(r));
                             bar_layer_state(&ctx, layer, r);
                             shell::player_bar(self, &mut bar, now)
@@ -3457,6 +3568,8 @@ impl eframe::App for App {
                 });
             theme::set_mode(&ctx, pages);
         }
+        // With the sidebar out of sight too: the window can get wide and narrow again meanwhile.
+        self.narrow_sidebar = shell::narrow_sidebar(self.narrow_sidebar, screen.width());
         self.queue_float = None;
         if self.fullscreen || covered {
             shell::sidebar_resize_settle(self, &ctx);
@@ -3615,6 +3728,7 @@ impl eframe::App for App {
             }
             let mut bar = ui.new_child(builder);
             bar.set_clip_rect(screen);
+            bar.multiply_opacity(self.np_controls);
             let pages = theme::set_mode(&ctx, bar_light);
             if bar_light != light {
                 bar.style_mut().visuals = ctx.global_style().visuals.clone();
@@ -3650,12 +3764,12 @@ impl eframe::App for App {
             nowplaying::overlay(self, &ctx, now);
         } else {
             nowplaying::note_beside_room(self, &ctx);
+            self.glow = None;
             if self.cover_clip.is_some() || self.video.is_some() {
                 // Now playing's closed, and its own cleanup only runs while it's drawn.
                 self.drop_cover_clip(now);
                 self.video = None;
                 self.video_frame = None;
-                self.glow = None;
                 self.restore_art();
             }
         }
@@ -3686,13 +3800,26 @@ impl eframe::App for App {
         // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
         // Last, so it wins over whatever pointer a hover asked for.
-        pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
+        pointer_hide::after_frame(&ctx, self.fullscreen, self.dialog.is_some(), self.autoscroll.active(), now);
+        // The pointer goes with Now playing's controls.
+        if self.np_controls <= 0.02 && ctx.input(|i| i.pointer.hover_pos().is_some()) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.zoom = ctx.zoom_factor();
+        if self.mini.showing() {
+            let z = ctx.zoom_factor();
+            if (z - self.mini.scale).abs() > 0.001 {
+                self.mini.set_scale(z);
+                ctx.set_zoom_factor(self.mini.scale);
+            }
+        } else if !self.mini.switching() {
+            self.zoom = ctx.zoom_factor();
+            self.mini.seed_scale_from_main(self.zoom);
+        }
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
             && self.mini.clicks_activate()
@@ -3759,6 +3886,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        crate::destination::quit();
         self.listening.quit();
         self.phones.quit(self.backend.data_dir());
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
@@ -3823,6 +3951,7 @@ impl App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
+        storage.set_string("autoplay_related", b(self.autoplay_related));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("queue_up_next", b(self.queue_up_next));
         storage.set_string("keep_queued_on_play", b(self.keep_queued_on_play));
@@ -3863,6 +3992,7 @@ impl App {
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
+        storage.set_string("personal_search", b(self.personal_search));
         storage.set_string("home_videos", b(self.home_videos));
         storage.set_string("home_video_widescreen", b(self.home_video_widescreen));
         storage.set_string("hide_explicit", b(self.hide_explicit));
@@ -3979,6 +4109,9 @@ impl App {
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
         storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
+        storage.set_string("np_look", self.np_look.key().to_owned());
+        storage.set_string("np_rest", b(self.np_rest));
+        storage.set_string("lyrics_hide_title", b(self.lyrics_hide_title));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
@@ -4181,7 +4314,7 @@ mod home_cache_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let playlist = |id: &str| Target::Playlist(id.into());
         let shelf = |title: &str, ids: &[&str]| {
-            let cards = ids.iter().map(|id| Card { title: (*id).into(), subtitle: String::new(), thumbs: vec![], target: playlist(id), round: false, links: vec![], album: None }).collect();
+            let cards = ids.iter().map(|id| Card { title: (*id).into(), subtitle: String::new(), thumbs: vec![], target: playlist(id), round: false, links: vec![], album: None, album_explicit: false }).collect();
             Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind: ShelfKind::Cards(cards) }
         };
         let chips = vec![Chip { title: "Relax".into(), params: Some("p".into()), selected: false }];
@@ -4370,6 +4503,30 @@ struct SavedGeometry {
     outer_position_pixels: Option<egui::Pos2>,
     scale_factor: f32,
     inner_size_points: egui::Vec2,
+}
+
+impl SavedWindow {
+    /// Its normal place in physical pixels. None in full screen, which is on a monitor
+    /// of its own.
+    fn place(&self, zoom: f32) -> Option<egui::Rect> {
+        let g = &self.normal_geometry;
+        let pos = g.outer_position_pixels.filter(|_| !self.fullscreen)?;
+        Some(egui::Rect::from_min_size(pos, g.inner_size_points * g.scale_factor * zoom))
+    }
+}
+
+/// Before the first frame: a window eframe opened on another monitor than its saved place is
+/// on goes back there. eframe counts the saved size at each monitor's own scale when it looks
+/// for the one the window was on, so a TV at 300% beside it can win (#1580). Nothing where
+/// that monitor is gone, or where the app can't ask (not Windows).
+pub fn open_on_own_monitor(storage: Option<&dyn eframe::Storage>, zoom: f32) {
+    let Some(w) = storage.and_then(|s| eframe::get_value::<SavedWindow>(s, "window")) else { return };
+    let Some(place) = w.place(zoom) else { return };
+    let (Some(area), Some(here)) = (crate::fullscreen::work_area_at(place), crate::fullscreen::work_area()) else { return };
+    if area != here {
+        log::info!("window opened on {here:?}, but its place {place:?} is on {area:?}; moving it there");
+        crate::fullscreen::move_to_monitor(area, place, w.normal_geometry.inner_size_points * zoom, w.maximized);
+    }
 }
 
 /// eframe notes a window's normal place only when it saves, and keeps that one while the
@@ -4783,7 +4940,7 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{centered_in, keep_maximized_on, reset_size, too_big};
+    use super::{SavedWindow, centered_in, keep_maximized_on, reset_size, too_big};
     use eframe::Storage as _;
     use egui::{Rect, pos2, vec2};
 
@@ -4827,6 +4984,20 @@ mod window_tests {
             keep_maximized_on(&mut s, area);
             assert_eq!(s.get_string("window"), Some(window));
         }
+    }
+
+    #[test]
+    fn a_saved_place_is_in_pixels_at_its_own_scale_and_zoom() {
+        let saved = |pos: &str, fullscreen: bool| {
+            let mut s = Strings::default();
+            s.set_string("window", format!("(normal_geometry:(outer_position_pixels:{pos},scale_factor:1.5,inner_size_points:(x:1200.0,y:780.0)),fullscreen:{fullscreen},maximized:false)"));
+            eframe::get_value::<SavedWindow>(&s, "window").unwrap()
+        };
+        let at = "Some((x:-19.0,y:36.0))";
+        assert_eq!(saved(at, false).place(1.0), Some(Rect::from_min_size(pos2(-19.0, 36.0), vec2(1800.0, 1170.0))));
+        assert_eq!(saved(at, false).place(2.0).map(|r| r.size()), Some(vec2(3600.0, 2340.0)));
+        assert_eq!(saved(at, true).place(1.0), None);
+        assert_eq!(saved("None", false).place(1.0), None);
     }
 
     #[test]
@@ -4907,6 +5078,20 @@ mod start_page_tests {
         // On this computer, so signed out too, but only while songs are kept.
         assert_eq!(start_page(&lib(LibTab::Cached), false, false, true), lib(LibTab::Cached));
         assert_eq!(start_page(&lib(LibTab::Cached), true, true, false), Page::Home);
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::Trim;
+
+    #[test]
+    fn no_blank_frame_is_painted_for_a_window_that_shows_its_last_one() {
+        // Minimized, in the tray too or not, and covered.
+        assert_eq!(Trim::start(true, false), Trim::Page);
+        assert_eq!(Trim::start(false, true), Trim::Page);
+        // In the tray alone, it's painted again before it shows.
+        assert_eq!(Trim::start(false, false), Trim::Paint);
     }
 }
 

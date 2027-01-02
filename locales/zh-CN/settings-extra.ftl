@@ -27,6 +27,11 @@ themes-installed = 已安装
 themes-remove = 移除
 themes-update-available = 有可用更新
 themes-import = 导入主题文件
+themes-community = 社区主题
+themes-popular = 热门
+themes-new = 最新
+themes-show-more = 显示更多
+themes-all-installed = 您已拥有全部主题。
 themes-browse = 浏览全部主题
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] { $count } 次下载
     }
 themes-by-and-downloads = 作者 { $name } · { $downloads }
+themes-by-and-age = 作者：{ $name } · { $age }
+themes-age-today = 今天
+themes-age-yesterday = 昨天
+themes-age-days =
+    { $count ->
+        [one] { $count } 天前
+       *[other] { $count } 天前
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } 周前
+       *[other] { $count } 周前
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } 个月前
+       *[other] { $count } 个月前
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } 年前
+       *[other] { $count } 年前
+    }
 themes-link-install = 安装此主题
 themes-applied = 已应用主题 { $name }
 themes-installed-toast = 已安装 { $name }

@@ -2398,7 +2398,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     .flatten()
     .collect();
     if !numbers.is_empty() {
-        ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
+        ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::dim_on_picture(theme::text_dim(), theme::light()));
     }
     ui.add_space(18.0);
     artist_buttons(ui, a, songs(), ids, hidden, subscribing, acts);

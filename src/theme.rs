@@ -430,6 +430,12 @@ pub fn text_dim() -> Color32 {
     Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
+/// `text_dim` over a picture darkened for white text, as an artist's banner is. Light mode's
+/// is dark, for light pages; a theme file's can be light enough in either mode.
+pub fn dim_on_picture(dim: Color32, light: bool) -> Color32 {
+    if light && luma(dim) < luma(TEXT_DIM) { TEXT_DIM } else { dim }
+}
+
 /// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Appearance {
@@ -1974,6 +1980,17 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An artist's banner is darkened in light mode too. Grey 127 is the palest it gets behind
+    /// the subscriber count: a white picture on the lowest banner.
+    #[test]
+    fn dim_text_on_a_picture_is_lighter_than_it_in_light_mode() {
+        assert!(luma(dim_on_picture(TEXT_DIM_LIGHT, true)) > 127.0);
+        assert_eq!(dim_on_picture(Color32::from_gray(153), true), TEXT_DIM, "a theme file's mid grey");
+        // A theme file's light text stays as it is, and so does any in dark mode.
+        assert_eq!(dim_on_picture(Color32::WHITE, true), Color32::WHITE);
+        assert_eq!(dim_on_picture(Color32::from_gray(100), false), Color32::from_gray(100));
+    }
 
     /// A lyrics font the listener chose stays on a line it covers in part; the app font
     /// (and a theme's) still sets such a line in Inter whole.

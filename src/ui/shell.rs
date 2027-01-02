@@ -3344,13 +3344,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     let mresp = named(ui.interact(vi, ui.scope_id().with("mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
     icon_at(ui, vi.center(), vglyph, 18.0, if mresp.hovered() { theme::text() } else { theme::text_dim() });
+    let menu_open = normalization_menu(app, &mresp);
     if compact_vol {
         let pop_id = ui.scope_id().with("vol-pop");
         let pop = Rect::from_center_size(pos2(vi.center().x, full.top() - 30.0), vec2(140.0, 40.0));
         // Stays open across the gap between icon and popup, and while dragging.
         let keep = ui.ctx().pointer_hover_pos().is_some_and(|p| pop.union(vi).expand(4.0).contains(p))
             || ui.input(|i| i.pointer.any_down());
-        let open = mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep);
+        // Not under the right-click menu, which opens over the same spot.
+        let open = !menu_open && (mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep));
         ui.data_mut(|d| d.insert_temp(pop_id, open));
         let a = theme::anim_bool(ui.ctx(), pop_id.with("a"), open, 0.12);
         if a > 0.0 {
@@ -3381,6 +3383,29 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
         }
     }
+}
+
+/// The volume icon's right-click menu: volume normalization, without opening Settings.
+/// Returns whether it's open.
+fn normalization_menu(app: &mut App, icon: &egui::Response) -> bool {
+    use crate::audio::Normalize;
+    let mut picked = None;
+    let shown = widgets::right_click_menu(icon).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        widgets::menu_body(ui, 200.0);
+        let title = egui::RichText::new(crate::tr!("settings-volume-normalization")).font(theme::semibold(12.0)).color(theme::text_dim());
+        ui.label(title);
+        for level in Normalize::ALL {
+            if widgets::menu_choice(ui, level.label(), level == app.normalize) {
+                picked = Some(level);
+                ui.close();
+            }
+        }
+    });
+    if let Some(level) = picked {
+        app.normalize = level;
+        app.audio.set_normalize(level);
+    }
+    shown.is_some()
 }
 
 /// The playing song's menu in the player bar, with Now playing's sleep timer row too.

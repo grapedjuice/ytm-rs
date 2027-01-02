@@ -670,7 +670,7 @@ fn has_namesake(links: &[Link], i: usize) -> bool {
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     // A theme's own icon for it. Most have none.
-    if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color, None)) {
+    if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color)) {
         return;
     }
     let glyph = if glyph == theme::icon::PLAYLIST { theme::icon::LIST_MUSIC } else { glyph };
@@ -712,8 +712,14 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
 /// Heart drawn from its parametric curve: an outline, filled by `fill` (0..1). The
 /// icon font only has the outline, and a liked song needs to read at a glance.
 pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32) {
+    heart_as(ui, center, size, fill, outline, fill_color, fill > 0.0);
+}
+
+/// [`heart`], with whether it's a like that's been given: an empty one in a song row fills too,
+/// under the pointer.
+fn heart_as(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32, liked: bool) {
     let inside = (fill > 0.0).then(|| fill_color.gamma_multiply(fill.min(1.0)));
-    if super::vector::paint_hovered(ui, "like", center, size * 1.2, outline, inside) {
+    if super::vector::paint_rating(ui, "like", center, size * 1.2, outline, inside, liked) {
         return;
     }
     if fill > 0.0 {
@@ -827,7 +833,7 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
 
 /// A font icon turned about its middle.
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
-    if super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color, None)) {
+    if super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color)) {
         return;
     }
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
@@ -2452,7 +2458,7 @@ pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
 
 /// Round button glyph: pause bars while `active` is playing, otherwise a play triangle.
 pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: bool) {
-    if playing && super::vector::paint_hovered(ui, "pause", center, r * 2.7, color, None) {
+    if playing && super::vector::paint_hovered(ui, "pause", center, r * 2.7, color) {
         return;
     }
     if playing {
@@ -2468,7 +2474,7 @@ pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: 
 /// A play triangle `r` tall each way from `center`, with its centroid (not its box) there,
 /// so in a round button it looks centred rather than leaning left.
 pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
-    if super::vector::paint_hovered(ui, "play", center, r * 2.9, color, None) {
+    if super::vector::paint_hovered(ui, "play", center, r * 2.9, color) {
         return;
     }
     let pts = vec![
@@ -2480,7 +2486,7 @@ pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
 }
 
 pub fn pause_bars(ui: &Ui, center: Pos2, r: f32, color: Color32) {
-    if super::vector::paint_hovered(ui, "pause", center, r * 2.7, color, None) {
+    if super::vector::paint_hovered(ui, "pause", center, r * 2.7, color) {
         return;
     }
     for dx in [-r * 0.45, r * 0.45] {
@@ -3135,10 +3141,13 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
                 // The heart itself shows the pointer's on it: an empty one fills grey, as a
                 // ring of colour round it looked like part of the row (#505).
                 let ink = if !highlighted { dim } else if theme::light() { theme::text() } else { Color32::WHITE };
-                let fill = if rating == SongRating::Like { ink } else { theme::text_dim() };
-                // The pointer only: keyboard focus has its ring, and a filled heart would read as liked.
-                let filled = if rating == SongRating::Like || button.hovered() { 1.0 } else { 0.0 };
-                super::ratings::unlike_heart(ui, slot.center(), 14.0, filled, ink, fill, gesture.progress);
+                if rating == SongRating::Like {
+                    super::ratings::unlike_heart(ui, slot.center(), 14.0, 1.0, ink, ink, gesture.progress);
+                } else {
+                    // The pointer only: keyboard focus has its ring, and a filled heart would read as liked.
+                    let filled = if button.hovered() { 1.0 } else { 0.0 };
+                    heart_as(ui, slot.center(), 14.0, filled, ink, theme::text_dim(), false);
+                }
             }
             focus_ring(ui, &button, slot, 13.0);
         }

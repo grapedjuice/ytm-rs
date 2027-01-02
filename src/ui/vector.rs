@@ -301,7 +301,7 @@ const DISLIKE_HAND: &str = "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0
 pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     use std::sync::OnceLock;
 
-    if paint_hovered(ui, "dislike", center, size * 1.1, color, filled.then(|| color.gamma_multiply(0.45))) {
+    if paint_rating(ui, "dislike", center, size * 1.1, color, filled.then(|| color.gamma_multiply(0.45)), filled) {
         return;
     }
 
@@ -462,10 +462,85 @@ impl IconMove {
 /// The longest a theme's gesture plays, in seconds: an icon is never left moving.
 const LONGEST: f32 = 3.0;
 
-/// An icon's path cut at each `M`, a piece each.
-fn pieces(icon: &crate::preset::VectorIcon) -> Vec<crate::preset::VectorIcon> {
-    let starts: Vec<usize> = icon.d.match_indices('M').map(|(i, _)| i).chain([icon.d.len()]).collect();
-    starts.windows(2).map(|w| crate::preset::VectorIcon { d: icon.d[w[0]..w[1]].to_owned(), ..icon.clone() }).collect()
+/// The most pieces an icon is cut into, each with a texture of its own. One with more is a
+/// single piece.
+const MAX_PIECES: usize = 16;
+
+/// An icon as its gesture draws it.
+struct Parts {
+    /// Its pieces, each with the number a theme's moves know it by.
+    pieces: Vec<(usize, crate::preset::VectorIcon)>,
+    /// The inside of its first shape, for a rating that's been given.
+    inside: Option<crate::preset::VectorIcon>,
+}
+
+/// Cuts an icon at each move (`M` or `m`) of its path. In a filled one a hole stays with the
+/// shape it's in: drawn apart, it would be a solid shape over it.
+fn parts(icon: &crate::preset::VectorIcon) -> Parts {
+    let lines = icon.stroke > 0.0;
+    let shapes = flatten_paths(&icon.d, lines);
+    if shapes.len() > MAX_PIECES {
+        let inside = if lines { shape_icon(icon, [&shapes[0]], 0.0) } else { icon.clone() };
+        return Parts { pieces: vec![(0, icon.clone())], inside: Some(inside) };
+    }
+    // A line has no inside to be a hole, unless it ends where it starts.
+    let open = |s: &[[f32; 2]]| s.first().zip(s.last()).is_none_or(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.01);
+    let hole_in: Vec<Option<usize>> = (0..shapes.len()).map(|i| if lines && open(&shapes[i]) { None } else { hole_in(&shapes, i) }).collect();
+    let with_holes = |i: usize| shapes.iter().enumerate().filter(move |&(j, _)| j == i).chain(shapes.iter().enumerate().filter(|&(j, _)| hole_in[j] == Some(i))).map(|(_, s)| s).collect::<Vec<_>>();
+    let inside = (!shapes.is_empty()).then(|| shape_icon(icon, with_holes(0), 0.0));
+    let pieces = if icon.moves.iter().all(|m| m.pieces.is_empty()) {
+        vec![(0, icon.clone())]
+    } else if lines {
+        shapes.iter().enumerate().map(|(i, s)| (i, shape_icon(icon, [s], icon.stroke))).collect()
+    } else {
+        (0..shapes.len()).filter(|&i| hole_in[i].is_none()).map(|i| (i, shape_icon(icon, with_holes(i), 0.0))).collect()
+    };
+    Parts { pieces, inside }
+}
+
+/// An icon of only these of `icon`'s shapes.
+fn shape_icon<'a>(icon: &crate::preset::VectorIcon, shapes: impl IntoIterator<Item = &'a Vec<[f32; 2]>>, stroke: f32) -> crate::preset::VectorIcon {
+    use std::fmt::Write;
+
+    let mut d = String::new();
+    for shape in shapes {
+        for (i, [x, y]) in shape.iter().enumerate() {
+            let _ = write!(d, "{}{x} {y}", if i == 0 { 'M' } else { 'L' });
+        }
+    }
+    crate::preset::VectorIcon { d, stroke, moves: Vec::new(), ..icon.clone() }
+}
+
+/// The shape that `shapes[i]` is a hole in, if it's one: the smallest round it that goes the
+/// other way, where the two cancel out.
+fn hole_in(shapes: &[Vec<[f32; 2]>], i: usize) -> Option<usize> {
+    let at = *shapes[i].first()?;
+    let own = area(&shapes[i]);
+    let turn = if own > 0.0 { 1 } else { -1 };
+    let around: Vec<(usize, i32)> = (0..shapes.len()).filter(|&j| j != i && area(&shapes[j]).abs() > own.abs()).map(|j| (j, winding(&shapes[j], at))).collect();
+    if own == 0.0 || turn + around.iter().map(|&(_, w)| w).sum::<i32>() != 0 {
+        return None;
+    }
+    around.iter().filter(|&&(_, w)| w * turn < 0).map(|&(j, _)| j).min_by(|&a, &b| area(&shapes[a]).abs().total_cmp(&area(&shapes[b]).abs()))
+}
+
+/// A shape's area, negative when it goes round the other way.
+fn area(shape: &[[f32; 2]]) -> f32 {
+    shape.iter().zip(shape.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>() / 2.0
+}
+
+/// How many times a shape goes round a point, with the sign of its [`area`].
+fn winding(shape: &[[f32; 2]], [x, y]: [f32; 2]) -> i32 {
+    let side = |a: &[f32; 2], b: &[f32; 2]| (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
+    shape
+        .iter()
+        .zip(shape.iter().cycle().skip(1))
+        .map(|(a, b)| match (a[1] <= y, b[1] <= y) {
+            (true, false) if side(a, b) > 0.0 => 1,
+            (false, true) if side(a, b) < 0.0 => -1,
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Draws the theme's own icon for this glyph, if it has one, which plays its gesture when `go`
@@ -496,14 +571,23 @@ struct Living {
 }
 
 /// Draws the theme's own icon by this name, if it has one, which plays its gesture when the
-/// pointer comes over it. `fill`: its first piece filled in this colour under the lines.
-pub fn paint_hovered(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, fill: Option<Color32>) -> bool {
+/// pointer comes over it. `fill`: the inside of its first shape in this color. `rated`: it's a
+/// rating that's been given, which a fill alone doesn't say: a song row's empty heart fills
+/// under the pointer.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_rating(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, fill: Option<Color32>, rated: bool) -> bool {
     let Some(icon) = crate::preset::active().app.icons.get(name) else { return false };
+    paint_rated(ui, name, icon, center, size, color, fill, rated);
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_rated(ui: &Ui, name: &str, icon: &crate::preset::VectorIcon, center: Pos2, size: f32, color: Color32, fill: Option<Color32>, rated: bool) {
     let (now, frame) = (ui.input(|i| i.time), ui.ctx().cumulative_frame_nr());
     let on = ui.rect_contains_pointer(Rect::from_center_size(center, Vec2::splat(size + 14.0)));
     if icon.moves.is_empty() && !icon.burst && fill.is_none() {
         paint_icon(ui, name, icon, center, size, color);
-        return true;
+        return;
     }
     let clicked = on && ui.input(|i| i.pointer.primary_clicked());
     let id = egui::Id::unique("living-icons");
@@ -536,23 +620,27 @@ pub fn paint_hovered(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color3
         // the way in: taking one back isn't a party.
         let asked_id = egui::Id::unique(("rating-asked", name != "dislike"));
         if clicked {
-            let asked = fill.is_none().then_some((center, now));
+            let asked = (!rated).then_some((center, now));
             ui.ctx().data_mut(|d| d.insert_temp(asked_id, asked));
         }
         let asked = ui.ctx().data(|d| d.get_temp::<Option<(Pos2, f64)>>(asked_id)).flatten();
-        let rated = rating_landed(asked, center, now, fill.is_some());
-        if rated {
+        let landed = rating_landed(asked, center, now, rated);
+        if landed {
             ui.ctx().data_mut(|d| d.insert_temp(asked_id, None::<(Pos2, f64)>));
         }
-        burst(ui, name != "dislike", rated, center, size, now);
+        burst(ui, name != "dislike", landed, center, size, now);
     }
-    true
+}
+
+/// [`paint_rating`] for an icon that isn't one.
+pub fn paint_hovered(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32) -> bool {
+    paint_rating(ui, name, center, size, color, None, false)
 }
 
 /// Whether the rating `asked` for with a click on the icon at `center` now shows there
-/// (`filled`): soon after, or it's another song's.
-fn rating_landed(asked: Option<(Pos2, f64)>, center: Pos2, now: f64, filled: bool) -> bool {
-    filled && asked.is_some_and(|(at, t)| at.distance(center) <= 12.0 && now - t <= 2.0)
+/// (`rated`): soon after, or it's another song's.
+fn rating_landed(asked: Option<(Pos2, f64)>, center: Pos2, now: f64, rated: bool) -> bool {
+    rated && asked.is_some_and(|(at, t)| at.distance(center) <= 12.0 && now - t <= 2.0)
 }
 
 /// How long a rating's burst takes, in seconds.
@@ -613,7 +701,6 @@ fn gesture_over(moves: &[IconMove], since: f64) -> bool {
 fn draw_living(ui: &Ui, name: &str, icon: &crate::preset::VectorIcon, since: f64, center: Pos2, size: f32, color: Color32, fill: Option<Color32>) {
     use std::sync::Arc;
 
-    type Parts = Arc<(Vec<crate::preset::VectorIcon>, Option<crate::preset::VectorIcon>)>;
     let over = gesture_over(&icon.moves, since);
     if over && fill.is_none() {
         paint_icon(ui, name, icon, center, size, color);
@@ -622,21 +709,25 @@ fn draw_living(ui: &Ui, name: &str, icon: &crate::preset::VectorIcon, since: f64
     if !over {
         ui.ctx().request_repaint();
     }
-    let key = egui::Id::unique(("icon-pieces", icon.d.as_ptr() as usize, icon.d.len()));
-    let parts = ui.ctx().data(|d| d.get_temp::<Parts>(key)).unwrap_or_else(|| {
-        let mut cut = pieces(icon);
-        let first = cut.first().map(|p| crate::preset::VectorIcon { stroke: 0.0, ..p.clone() });
-        // A path with relative moves can't be cut: it moves as one piece.
-        if icon.d.contains('m') {
-            cut = vec![icon.clone()];
-        }
-        let parts = Arc::new((cut, first));
+    let key = egui::Id::unique(("icon-parts", icon.d.as_ptr() as usize, icon.d.len()));
+    let parts = ui.ctx().data(|d| d.get_temp::<Arc<Parts>>(key)).unwrap_or_else(|| {
+        let parts = Arc::new(parts(icon));
         ui.ctx().data_mut(|d| d.insert_temp(key, parts.clone()));
         parts
     });
     let t = since as f32 * crate::theme::anim_speed();
-    let filled = fill.and_then(|c| Some((0, parts.1.as_ref()?, c)));
-    for (i, part, color) in filled.into_iter().chain(parts.0.iter().enumerate().map(|(i, p)| (i, p, color))) {
+    let mut drawn: Vec<(usize, &crate::preset::VectorIcon, Color32)> = Vec::new();
+    if over {
+        drawn.push((0, icon, color));
+    } else {
+        drawn.extend(parts.pieces.iter().map(|(i, p)| (*i, p, color)));
+    }
+    if let (Some(inside), Some(fill)) = (&parts.inside, fill) {
+        // Under the lines of an icon that's drawn in lines, and over one that's solid already.
+        let at = if icon.stroke > 0.0 { 0 } else { drawn.len() };
+        drawn.insert(at, (0, inside, fill));
+    }
+    for (i, part, color) in drawn {
         let mut corners = [[0.0f32, 0.0f32], [24.0, 0.0], [24.0, 24.0], [0.0, 24.0]];
         let mut shown = 1.0;
         // The last ones first: an eye blinks, then tilts with its mask.
@@ -731,6 +822,95 @@ mod tests {
         assert!(!rating_landed(None, at, 1.1, true));
         assert!(!rating_landed(Some((at, 1.0)), at, 9.0, true));
         assert!(!rating_landed(Some((at, 1.0)), pos2(50.0, 90.0), 1.1, true));
+    }
+
+    /// An icon that moves its first piece.
+    fn moving(d: &str, stroke: f32) -> crate::preset::VectorIcon {
+        let moves = serde_json::from_str(r#"[{"pieces": [0], "how": "turn", "keys": [0, 9, 0], "secs": 1}]"#).unwrap();
+        crate::preset::VectorIcon { stroke, moves, ..icon(d) }
+    }
+
+    /// How much of the middle of an icon 10 wide is covered.
+    fn middle(icon: &crate::preset::VectorIcon) -> u8 {
+        rasterize(icon, 20).pixels[10 * 20 + 10].a()
+    }
+
+    /// A path of thousands of shapes isn't thousands of textures.
+    #[test]
+    fn an_icon_is_cut_into_a_few_pieces_at_most() {
+        assert_eq!(parts(&moving(&"M1 1H2".repeat(MAX_PIECES), 1.0)).pieces.len(), MAX_PIECES);
+        for stroke in [0.0, 1.0] {
+            let many = parts(&moving(&"M1 1H2V2Z".repeat(2_000), stroke));
+            assert_eq!(many.pieces.len(), 1);
+            assert!(many.inside.is_some());
+        }
+        // And its holes stay.
+        let ring = parts(&moving(&format!("M0 0H10V10H0ZM3 3V7H7V3Z{}", "M1 1H2V2Z".repeat(MAX_PIECES)), 0.0));
+        assert_eq!(middle(ring.inside.as_ref().unwrap()), 0);
+    }
+
+    /// A hole stays one while its icon moves, and once it's filled for a rating.
+    #[test]
+    fn a_hole_stays_with_its_shape() {
+        let ring = "M0 0H10V10H0ZM3 3V7H7V3Z";
+        let cut = parts(&moving(&format!("{ring}M1 1H2V2Z"), 0.0));
+        // The last one goes round the same way as the outside, so it's solid and no hole.
+        assert_eq!(cut.pieces.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(middle(&cut.pieces[0].1), 0);
+        assert_eq!(middle(cut.inside.as_ref().unwrap()), 0);
+        // Drawn in lines, its pieces are its lines, and only the inside has the hole.
+        let cut = parts(&moving(ring, 1.0));
+        assert_eq!(cut.pieces.len(), 2);
+        assert_eq!(middle(cut.inside.as_ref().unwrap()), 0);
+        // A dot in a hole is a shape of its own.
+        let target = parts(&moving("M0 0H10V10H0ZM2 2V8H8V2ZM4 4H6V6H4Z", 0.0));
+        assert_eq!(target.pieces.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 2]);
+    }
+
+    /// A line across a shape is no hole in it.
+    #[test]
+    fn a_line_over_a_shape_leaves_its_inside_whole() {
+        let cut = parts(&moving("M0 0H10V10H0ZM5 1L3 5H7L5 9", 1.0));
+        assert_eq!(middle(cut.inside.as_ref().unwrap()), 255);
+    }
+
+    /// Relative moves cut a path as absolute ones do, from the first.
+    #[test]
+    fn a_path_of_relative_moves_is_cut_and_filled() {
+        for (relative, absolute) in [("m1 1h8v8h-8z", "M1 1H9V9H1Z"), ("m1 1h8v8h-8zm2 2v2h2z", "M1 1H9V9H1ZM3 3V5H5Z")] {
+            let (a, b) = (parts(&moving(relative, 1.0)), parts(&moving(absolute, 1.0)));
+            let paths = |p: &Parts| p.pieces.iter().map(|(i, p)| (*i, p.d.clone())).collect::<Vec<_>>();
+            assert_eq!(paths(&a), paths(&b));
+            assert_eq!(a.inside.unwrap().d, b.inside.unwrap().d);
+        }
+        assert_eq!(middle(parts(&moving("m1 1h8v8h-8z", 1.0)).inside.as_ref().unwrap()), 255);
+    }
+
+    /// A song row's empty heart fills under the pointer: clicked there, it still gets its
+    /// confetti once the like shows. One that was liked already gets none.
+    #[test]
+    fn a_heart_filled_on_hover_still_bursts_once_liked() {
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+
+        let heart = crate::preset::VectorIcon { burst: true, ..icon("M0 0H10V10H0Z") };
+        let at = pos2(50.0, 50.0);
+        let click = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for liked_before in [false, true] {
+            let ctx = egui::Context::default();
+            let mut time = 0.0;
+            let mut frame = |events, rated| {
+                time += 0.1;
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0))), time: Some(time), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| paint_rated(ui, "like", &heart, at, 16.0, Color32::WHITE, Some(Color32::GRAY), rated));
+                out.textures_delta.clear();
+                out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Path(_))).count()
+            };
+            frame(vec![Event::PointerMoved(at)], liked_before);
+            frame(vec![click(true)], liked_before);
+            assert_eq!(frame(vec![click(false)], liked_before), 0);
+            frame(vec![], true);
+            assert_eq!(frame(vec![], true) > 0, !liked_before);
+        }
     }
 
     /// An icon with no moves is still, and one with a move that never ends stops anyway.

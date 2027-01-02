@@ -470,6 +470,14 @@ impl App {
         self.eq_profiles.fallback = global;
         self.eq_came_in.fallback = global;
         self.apply_eq_profile();
+        self.sync_output_eq_profiles();
+    }
+
+    fn sync_output_eq_profiles(&self) {
+        let song = (self.song_sound.is_own() && !self.sound_waits()).then_some(
+            crate::audio::eq_profiles::Profile { on: self.eq_on, gains: self.eq_gains },
+        );
+        self.audio.set_eq_profiles(&self.eq_profiles, song);
     }
 
     /// The global equalizer, the only one paired phones share.
@@ -493,6 +501,7 @@ impl App {
             return;
         }
         self.active_eq_device = active;
+        self.eq_output_due = true;
         // The editor moves to the new output with the sound.
         self.eq_profile_pick = None;
         self.apply_eq_profile();
@@ -512,6 +521,27 @@ impl App {
 
     pub(super) fn set_edited_eq_profile(&mut self, profile: crate::audio::eq_profiles::Profile) {
         let editing = self.editing_eq();
+        if let Editing::Device(id) = &editing
+            && !self.eq_profiles.can_set_device(id)
+        {
+            self.toast(crate::tr!("settings-eq-profile-limit"));
+            return;
+        }
+        if !self.song_sound.is_own() {
+            match &editing {
+                Editing::Global
+                    if self.eq_profiles.applied_device(self.active_eq_device.as_deref()).is_some() =>
+                {
+                    self.eq_came_in.fallback = self.eq_profiles.fallback;
+                    self.eq_song_changed_global = false;
+                }
+                Editing::Device(id) if self.active_eq_device.as_deref() != Some(id) => {
+                    self.eq_came_in.restore_device(&self.eq_profiles, id);
+                    self.eq_song_changed_devices.remove(id);
+                }
+                _ => {}
+            }
+        }
         match &editing {
             Editing::Global
                 if !self.song_sound.is_own()
@@ -530,15 +560,21 @@ impl App {
             Editing::Song => {
                 (self.eq_on, self.eq_gains) = (profile.on, profile.gains);
                 self.set_eq();
+                self.sync_output_eq_profiles();
                 return;
             }
             Editing::Global => self.eq_profiles.fallback = profile,
             Editing::Device(id) => {
                 let name = self.eq_profile_devices.iter().find(|device| device.id == id).map(|device| device.name.clone());
+                let name = name.or_else(|| {
+                    (self.destination.is_remote() && self.destination.key().as_str() == id.as_str())
+                        .then(|| super::pages::destination_label(self))
+                });
                 self.eq_profiles.set_device_named(id, profile, name.as_deref());
             }
         }
         self.apply_eq_profile();
+        self.sync_output_eq_profiles();
     }
 
     /// Back to the global profile for output `id`.
@@ -548,6 +584,7 @@ impl App {
         self.eq_song_changed_devices.remove(id);
         self.eq_profile_pick = None;
         self.apply_eq_profile();
+        self.sync_output_eq_profiles();
     }
 
     /// Every frame, before the sound goes to the engine: the song playing's own sound goes
@@ -569,12 +606,16 @@ impl App {
             self.eq_song_changed_global = false;
         }
         self.song_sound = songs;
-        let Some(Sound { eq, tempo }) = sound else { return };
+        let Some(Sound { eq, tempo }) = sound else {
+            self.sync_output_eq_profiles();
+            return;
+        };
         self.set_tempo(tempo);
         if eq != live.eq {
             (self.eq_on, self.eq_gains) = (eq.on, eq.gains);
             self.song_sound.eq_due = true;
         }
+        self.sync_output_eq_profiles();
     }
 
     /// Whether the equalizer and reverb of the song before are still wanted: it plays on until
@@ -623,16 +664,16 @@ impl App {
         let Sound { eq, tempo } = live;
         let tempo = self.tempo_in_use().then_some(tempo);
         let song = Saved { id: track.id.clone(), title: track.title.clone(), artist: track.artist_line(), eq, tempo };
-        for id in std::mem::take(&mut self.eq_song_changed_devices) {
-            self.eq_profiles.restore_device(&self.eq_came_in, &id);
-        }
-        if std::mem::take(&mut self.eq_song_changed_global) {
-            self.eq_profiles.fallback = self.eq_came_in.fallback;
-        }
+        self.eq_profiles.restore_song_changes(
+            &self.eq_came_in,
+            &std::mem::take(&mut self.eq_song_changed_devices),
+            std::mem::take(&mut self.eq_song_changed_global),
+        );
         let usual = self.eq_profiles.resolve(self.active_eq_device.as_deref());
         self.song_sound.set_usual_eq(Eq { on: usual.on, gains: usual.gains });
         self.song_sound.remember(song, live);
         self.eq_profile_pick = None;
+        self.sync_output_eq_profiles();
     }
 
     /// Forgets songs `ids`, in the order they're kept, with an Undo. One playing goes back to the usual sound.

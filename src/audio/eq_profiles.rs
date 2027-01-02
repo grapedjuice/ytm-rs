@@ -63,7 +63,7 @@ impl Profiles {
         else {
             return profiles;
         };
-        for (id, value) in entries.into_iter().take(MAX_PROFILES) {
+        for (id, value) in entries {
             if id.is_empty() || id.len() > MAX_ID_BYTES {
                 continue;
             }
@@ -129,19 +129,18 @@ impl Profiles {
 
     /// Undoes what changed in the profile `active` is heard with since `came_in`: those
     /// changes turned out to be for one song only.
-    #[cfg(test)]
-    pub fn take_back(&mut self, came_in: &Self, active: Option<&str>) {
-        let Some(id) =
-            active.filter(|id| self.has_device(id) || came_in.has_device(id))
-        else {
-            self.fallback = came_in.fallback;
-            return;
-        };
-        if !came_in.devices.contains_key(id) {
-            // Made during the song: the global profile was heard until then.
+    pub fn restore_song_changes(
+        &mut self,
+        came_in: &Self,
+        changed_devices: &std::collections::BTreeSet<String>,
+        global_changed: bool,
+    ) {
+        for id in changed_devices {
+            self.restore_device(came_in, id);
+        }
+        if global_changed {
             self.fallback = came_in.fallback;
         }
-        self.restore_device(came_in, id);
     }
 
     pub fn has_device(&self, id: &str) -> bool {
@@ -158,8 +157,8 @@ impl Profiles {
         self.devices.keys().map(String::as_str)
     }
 
-    pub fn set_device_named(&mut self, id: String, profile: Profile, name: Option<&str>) {
-        if !id.is_empty() && id.len() <= MAX_ID_BYTES {
+    pub fn set_device_named(&mut self, id: String, profile: Profile, name: Option<&str>) -> bool {
+        if self.can_set_device(&id) {
             let name = name
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
@@ -172,7 +171,16 @@ impl Profiles {
                     name,
                 },
             );
+            true
+        } else {
+            false
         }
+    }
+
+    pub fn can_set_device(&self, id: &str) -> bool {
+        !id.is_empty()
+            && id.len() <= MAX_ID_BYTES
+            && (self.devices.contains_key(id) || self.devices.len() < MAX_PROFILES)
     }
 }
 
@@ -343,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn a_device_can_go_back_to_the_global_profile() {
+    fn a_device_can_go_back_to_the_global_profile_and_song_created_profiles_roll_back() {
         let mut profiles = Profiles {
             fallback: profile(1.0, true),
             ..Profiles::default()
@@ -353,45 +361,53 @@ mod tests {
         assert!(!profiles.has_device("usb"));
         assert_eq!(profiles.resolve(Some("usb")), profile(1.0, true));
 
-        let mut came_in = Profiles::default();
-        came_in.set_device_named("usb".into(), profile(5.0, true), Some("USB"));
-        let mut profiles = came_in.clone();
-        profiles.remove_device("usb");
-        came_in.remove_device("usb");
-        profiles.take_back(&came_in, Some("usb"));
-        assert!(!profiles.has_device("usb"), "remembering must not recreate a removed profile");
-    }
-
-    #[test]
-    fn a_change_kept_for_one_song_leaves_the_global_profile_as_it_was() {
         let came_in = Profiles::default();
         let mut profiles = came_in.clone();
-        profiles.fallback = profile(6.0, true);
-        profiles.take_back(&came_in, None);
-        assert_eq!(profiles, came_in);
-        profiles.fallback = profile(6.0, true);
-        profiles.take_back(&came_in, Some("no-profile"));
-        assert_eq!(profiles, came_in);
+        profiles.set_device_named("usb".into(), profile(5.0, true), Some("USB"));
+        profiles.restore_song_changes(&came_in, &["usb".to_owned()].into(), false);
+        assert!(!profiles.has_device("usb"), "a device profile created for an unremembered song is temporary");
     }
 
     #[test]
-    fn a_change_kept_for_one_song_leaves_the_device_profile_as_it_was() {
-        let mut came_in = Profiles::default();
+    fn remembering_a_song_restores_only_profiles_changed_while_active() {
+        let mut came_in = Profiles {
+            fallback: profile(-1.0, false),
+            ..Profiles::default()
+        };
         came_in.set_device_named("usb".into(), profile(2.0, true), Some("USB"));
+        came_in.set_device_named("hdmi".into(), profile(4.0, true), Some("HDMI"));
         let mut profiles = came_in.clone();
+        profiles.fallback = profile(3.0, true);
         profiles.set_device_named("usb".into(), profile(9.0, true), None);
-        // Global was picked and changed on purpose, while not heard: it stays.
-        profiles.fallback = profile(-3.0, true);
-        profiles.take_back(&came_in, Some("usb"));
-        assert_eq!(profiles.resolve(Some("usb")), profile(2.0, true));
-        assert_eq!(profiles.fallback, profile(-3.0, true));
+        profiles.set_device_named("hdmi".into(), profile(8.0, true), None);
 
-        // A device profile made during the song goes, with the global change before it.
-        let came_in = Profiles::default();
-        let mut profiles = came_in.clone();
-        profiles.fallback = profile(4.0, true);
-        profiles.set_device_named("usb".into(), profile(7.0, true), None);
-        profiles.take_back(&came_in, Some("usb"));
-        assert_eq!(profiles, came_in);
+        profiles.restore_song_changes(&came_in, &["usb".to_owned()].into(), true);
+
+        assert_eq!(profiles.fallback, came_in.fallback);
+        assert_eq!(profiles.resolve(Some("usb")), profile(2.0, true));
+        assert_eq!(profiles.resolve(Some("hdmi")), profile(8.0, true));
+    }
+
+    #[test]
+    fn profiles_beyond_the_creation_limit_round_trip_without_loss() {
+        let entries = (0..=MAX_PROFILES)
+            .map(|n| {
+                (
+                    format!("device-{n:03}"),
+                    StoredProfile {
+                        profile: profile(n as f32, true).within_limits(),
+                        name: None,
+                    },
+                )
+            })
+            .collect();
+        let profiles = Profiles {
+            fallback: Profile::default(),
+            devices: entries,
+        };
+        let loaded = Profiles::load(Some(&profiles.save_devices()), Profile::default());
+        assert_eq!(loaded.device_ids().count(), MAX_PROFILES + 1);
+        assert!(loaded.set_device_named("device-000".into(), Profile::default(), None));
+        assert!(!loaded.set_device_named("new".into(), Profile::default(), None));
     }
 }

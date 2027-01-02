@@ -6698,9 +6698,12 @@ fn eq_preset_message(name: &str) -> Option<&'static str> {
 /// Settings › Playback › Equalizer.
 fn settings_equalizer(app: &mut App, ui: &mut Ui) {
     use crate::audio::eq;
-    if let Some(devices) = app.eq_profile_devices_result.lock().unwrap().take() {
-        app.eq_profile_devices = devices;
+    if let Some(result) = app.eq_profile_devices_result.lock().unwrap().take() {
         app.eq_profile_devices_pending = false;
+        match result {
+            Ok(devices) => app.eq_profile_devices = devices,
+            Err(error) => log::warn!("equalizer: couldn't enumerate output devices: {error}"),
+        }
     }
     if !app.eq_profile_devices_pending
         && app.eq_profile_devices_checked.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5))
@@ -6709,16 +6712,32 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
         app.eq_profile_devices_checked = Some(std::time::Instant::now());
         let result = app.eq_profile_devices_result.clone();
         let ctx = ui.ctx().clone();
-        std::thread::spawn(move || {
-            *result.lock().unwrap() = Some(crate::audio::eq_profile_devices());
-            ctx.request_repaint();
-        });
+        let hide_disconnected = app.hide_disconnected_outputs;
+        let picked = app.active_eq_device.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("eq-profile-devices".into())
+            .spawn(move || {
+                let enumerated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::audio::eq_profile_devices(picked.as_deref(), hide_disconnected)
+                }));
+                let enumerated = match enumerated {
+                    Ok(Ok(devices)) => Ok(devices),
+                    Ok(Err(error)) => Err(format!("{error:#}")),
+                    Err(_) => Err("output device enumeration panicked".to_owned()),
+                };
+                *result.lock().unwrap() = Some(enumerated);
+                ctx.request_repaint();
+            })
+        {
+            app.eq_profile_devices_pending = false;
+            log::warn!("equalizer: couldn't start output device enumeration: {error}");
+        }
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
 
     let active_id = app.active_eq_device.clone();
     let active_name = active_id.as_deref().map_or_else(
-        || tr!("settings-eq-no-active-device").to_owned(),
+        || tr!("settings-eq-output-identity-unavailable").to_owned(),
         |id| {
             if app.destination.is_remote() && app.destination.key() == id {
                 destination_label(app)
@@ -6729,11 +6748,8 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
     );
     let active_profile = active_id.as_deref().filter(|id| app.eq_profiles.has_device(id))
         .map_or_else(|| tr!("settings-eq-global-profile").to_owned(), |id| eq_profile_device_label(app, id));
-    let applied_profile = if app.song_sound.is_own() { tr!("settings-eq-song-profile").to_owned() } else { active_profile.clone() };
-
     settings_section(ui, tr!("settings-equalizer"), None, None, |ui| {
         setting_row(ui, tr!("settings-eq-active-output"), Some(active_name.as_str()), |ui| {
-            ui.label(tr!("settings-eq-applied-profile", profile = applied_profile.as_str()));
             ui.label(tr!("settings-eq-output-profile", profile = active_profile.as_str()));
         });
         divider(ui);
@@ -6796,14 +6812,13 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
         });
         if let crate::audio::eq_profiles::Editing::Device(id) = app.editing_eq()
             && app.eq_profiles.has_device(&id)
+            && filter_show(ui, tr!("settings-eq-use-global"))
         {
-            divider(ui);
             if ui.button(tr!("settings-eq-use-global")).clicked() {
                 app.remove_eq_profile(&id);
             }
         }
-        if app.song_sound.is_own() {
-            divider(ui);
+        if app.song_sound.is_own() && filter_show(ui, tr!("settings-eq-song-override")) {
             ui.label(tr!("settings-eq-song-override"));
         }
         divider(ui);

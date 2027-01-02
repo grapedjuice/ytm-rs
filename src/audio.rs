@@ -158,6 +158,12 @@ fn now_ms() -> u64 {
 }
 
 #[derive(Default)]
+struct EqProfileSettings {
+    profiles: eq_profiles::Profiles,
+    song: Option<eq_profiles::Profile>,
+}
+
+#[derive(Default)]
 pub struct AudioStatus {
     pub position_ms: AtomicU64,
     /// When `position_ms` was sampled (ms since EPOCH), for smooth extrapolation.
@@ -226,6 +232,8 @@ pub struct AudioStatus {
     cast_clock: AtomicBool,
     /// How the network speakers picked are doing, for "Play on" to show.
     remote: std::sync::Mutex<RemoteState>,
+    /// Settings the output thread uses before it starts sending samples to a new device.
+    eq_profiles: std::sync::Mutex<EqProfileSettings>,
     /// The stable identity of the endpoint actually receiving the mix, not the output
     /// selector's "System default" sentinel. Read and written outside the audio callback.
     active_output: Arc<std::sync::Mutex<Option<String>>>,
@@ -281,9 +289,24 @@ pub struct AudioStatus {
 }
 
 impl AudioStatus {
+    fn apply_output_eq(&self, id: Option<&str>) {
+        let settings = self.eq_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let profile = settings.song.unwrap_or_else(|| settings.profiles.resolve(id));
+        self.eq.set_profile(profile.on, &profile.gains);
+    }
+
     /// The endpoint currently receiving audio, if its identity could be resolved.
     pub fn active_output(&self) -> Option<String> {
         self.active_output.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn output_changed(&self, told: &mut Option<String>) -> bool {
+        let output_now = self.active_output();
+        if output_now == *told {
+            return false;
+        }
+        *told = output_now;
+        true
     }
 
     /// A song at the mixer's rate, including one prepared ahead for gapless playback.
@@ -1037,6 +1060,12 @@ impl AudioHandle {
         self.status.eq.set_over(on, gains, no_clip, over);
     }
 
+    /// Keeps the output thread's first samples in step with the UI's current profiles.
+    pub fn set_eq_profiles(&self, profiles: &eq_profiles::Profiles, song: Option<eq_profiles::Profile>) {
+        *self.status.eq_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            EqProfileSettings { profiles: profiles.clone(), song };
+    }
+
     /// Takes effect at once, gliding there.
     pub fn set_stereo(&self, s: stereo::Settings) {
         self.status.stereo.set(s);
@@ -1708,6 +1737,7 @@ impl Output {
         };
         let bridge = Bridge::new(source, self.slot.clone(), status, kind.rate(), true);
         let volume = session.volume();
+        status.apply_output_eq(self.device.as_deref());
         match session.play(bridge, has_track, self.reporter(tx)) {
             Ok(stream) => {
                 self.speaker_level = volume;
@@ -1836,6 +1866,7 @@ impl Output {
         sink.log_on_drop(false);
         // A mono device would keep only the left of what it's given: balanced right, nothing.
         let stereo = sink.config().channel_count().get() >= 2;
+        status.apply_output_eq(profile_id.as_deref());
         sink.mixer().add(Bridge::new(source, self.slot.clone(), status, sink.config().sample_rate(), stereo));
         // The position counts samples handed to the device; it plays them a buffer later
         // (rodio asks for ~50 ms), plus the shared-mode device period (~10 ms) and the
@@ -2190,19 +2221,29 @@ pub fn output_devices_filtered(picked: Option<&str>, hide_disconnected: bool) ->
 
 /// Connected outputs with a stable profile identity. Where a backend has no ID, a
 /// backend-qualified normalized name is used only when it is unambiguous.
-pub fn eq_profile_devices() -> Vec<EqProfileDevice> {
+pub fn eq_profile_devices(picked: Option<&str>, hide_disconnected: bool) -> anyhow::Result<Vec<EqProfileDevice>> {
     let host = rodio::cpal::default_host();
-    let Ok(all) = host.output_devices() else { return Vec::new() };
+    let all = host
+        .output_devices()
+        .map_err(|e| anyhow::anyhow!("couldn't enumerate output devices: {e}"))?;
     let all: Vec<_> = all.collect();
+    let visible_ids: std::collections::HashSet<_> = output_devices_filtered(picked, hide_disconnected)
+        .into_iter()
+        .map(|device| device.id)
+        .collect();
     let host_name = host.id().name().to_lowercase();
     let names: Vec<_> = all.iter().map(output_name).collect();
     let mut out: Vec<_> = all.iter().enumerate().filter_map(|(i, d)| {
         let name = names[i].as_ref()?;
-        let id = device_id(d).or_else(|| fallback_eq_profile_id(&host_name, name, &names))?;
+        let id = match device_id(d) {
+            Some(id) if visible_ids.contains(&id) => id,
+            Some(_) => return None,
+            None => fallback_eq_profile_id(&host_name, name, &names)?,
+        };
         Some(EqProfileDevice { id, name: name.clone() })
     }).collect();
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
-    out
+    Ok(out)
 }
 
 fn normalized_device_name(name: &str) -> String {
@@ -2643,9 +2684,7 @@ fn run(
     loop {
         // The app picks the output's equalizer profile, and with its window hidden only
         // looks when woken.
-        let output_now = status.active_output();
-        if output_now != told_output {
-            told_output = output_now;
+        if status.output_changed(&mut told_output) {
             wake();
         }
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
@@ -3621,6 +3660,31 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_output_applies_its_profile_before_its_samples_start() {
+        let (audio, _rx) = AudioHandle::unplayed();
+        let fallback = eq_profiles::Profile { on: false, gains: [0.0; 10] };
+        let device = eq_profiles::Profile { on: true, gains: [5.0; 10] };
+        let mut profiles = eq_profiles::Profiles { fallback, ..Default::default() };
+        profiles.set_device_named("headphones".into(), device, Some("Headphones"));
+        audio.set_eq_profiles(&profiles, None);
+
+        audio.status.apply_output_eq(Some("headphones"));
+
+        assert_eq!(audio.status.eq.requested(), (true, device.gains, false));
+    }
+
+    #[test]
+    fn an_output_switch_wakes_the_app_even_when_it_is_not_rendering() {
+        let status = AudioStatus::default();
+        let mut told = None;
+        assert!(!status.output_changed(&mut told));
+        *status.active_output.lock().unwrap() = Some("headphones".into());
+        assert!(status.output_changed(&mut told));
+        assert_eq!(told.as_deref(), Some("headphones"));
+        assert!(!status.output_changed(&mut told));
+    }
 
     #[test]
     fn only_playing_on_counts_as_listened() {

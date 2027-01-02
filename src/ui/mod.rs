@@ -1211,11 +1211,12 @@ pub struct App {
     /// Active-profile edits made during this song are captured by Remember, then rolled back.
     eq_song_changed_devices: std::collections::BTreeSet<String>,
     eq_song_changed_global: bool,
+    eq_output_due: bool,
     /// The profile chosen to edit ("" is the global one); None follows what is heard.
     eq_profile_pick: Option<String>,
     eq_profile_devices: Vec<crate::audio::EqProfileDevice>,
     eq_profile_devices_checked: Option<std::time::Instant>,
-    eq_profile_devices_result: Arc<std::sync::Mutex<Option<Vec<crate::audio::EqProfileDevice>>>>,
+    eq_profile_devices_result: Arc<std::sync::Mutex<Option<Result<Vec<crate::audio::EqProfileDevice>, String>>>>,
     eq_profile_devices_pending: bool,
     /// The endpoint the audio engine actually opened, or a stable remote destination key.
     active_eq_device: Option<String>,
@@ -2132,6 +2133,7 @@ impl App {
             eq_came_in: eq_profiles.clone(),
             eq_song_changed_devices: Default::default(),
             eq_song_changed_global: false,
+            eq_output_due: false,
             eq_profiles,
             eq_profile_pick: None,
             eq_profile_devices: Vec::new(),
@@ -2375,6 +2377,7 @@ impl App {
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
+        app.audio.set_eq_profiles(&app.eq_profiles, None);
         app.audio.set_stereo(app.stereo);
         // The entry starts the copy that wrote it: point it at this one, in case it moved.
         if app.autostart != crate::autostart::Start::Off

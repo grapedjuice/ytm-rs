@@ -242,7 +242,7 @@ struct Texture {
     bytes: usize,
     last_used: u64,
     /// When it was last drawn.
-    drawn: Instant,
+    drawn: Option<Instant>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -294,7 +294,7 @@ impl TextureLoader for Textures {
             let key = TextureKey::new(uri, size_hint);
             if let Some(t) = state.cache.get_mut(&key).filter(|t| t.options == options) {
                 t.last_used = pass;
-                t.drawn = Instant::now();
+                t.drawn = Some(Instant::now());
                 return Ok(TexturePoll::Ready { texture: SizedTexture::new(t.handle.id(), t.size) });
             }
         }
@@ -322,7 +322,7 @@ impl TextureLoader for Textures {
                 }
                 let mut state = self.state.lock().unwrap();
                 let last_used = state.pass;
-                if let Some(previous) = state.cache.insert(TextureKey::new(uri, size_hint), Texture { handle, options, size, bytes, last_used, drawn: Instant::now() }) {
+                if let Some(previous) = state.cache.insert(TextureKey::new(uri, size_hint), Texture { handle, options, size, bytes, last_used, drawn: Some(Instant::now()) }) {
                     state.total_bytes -= previous.bytes;
                 }
                 state.total_bytes += bytes;
@@ -356,7 +356,7 @@ impl TextureLoader for Textures {
         if pass_index.is_multiple_of(TEXTURE_SWEEP_PASSES) {
             let mut removed = 0usize;
             state.cache.retain(|_, t| {
-                let unused_for = t.drawn.elapsed();
+                let unused_for = t.drawn.map_or(std::time::Duration::MAX, |drawn| drawn.elapsed());
                 let keep = if t.bytes >= BIG { unused_for < BIG_UNUSED } else { unused_for < UNUSED };
                 if !keep { removed += t.bytes; }
                 keep
@@ -400,7 +400,7 @@ mod cache_tests {
         let size = egui::Vec2::splat(1.0);
         let mut state = textures.state.lock().unwrap();
         state.total_bytes += bytes;
-        state.cache.insert(key(name), Texture { handle, options: TextureOptions::LINEAR, size, bytes, last_used, drawn: Instant::now() - super::BIG_UNUSED - std::time::Duration::from_secs(1) });
+        state.cache.insert(key(name), Texture { handle, options: TextureOptions::LINEAR, size, bytes, last_used, drawn: None });
     }
 
     #[test]
@@ -429,8 +429,8 @@ mod cache_tests {
         let textures = Textures::default();
         insert(&textures, &ctx, "stale-small", 32 * 32 * 4, 0);
         insert(&textures, &ctx, "recent-small", 32 * 32 * 4, 59);
-        textures.state.lock().unwrap().cache.get_mut(&key("stale-small")).unwrap().drawn =
-            Instant::now() - super::UNUSED - std::time::Duration::from_secs(1);
+        textures.state.lock().unwrap().cache.get_mut(&key("stale-small")).unwrap().drawn = None;
+        textures.state.lock().unwrap().cache.get_mut(&key("recent-small")).unwrap().drawn = Some(Instant::now());
         let expected = 2 * 32 * 32 * 4;
         assert_eq!(TextureLoader::byte_size(&textures), expected);
 
@@ -463,7 +463,7 @@ mod cache_tests {
         for _ in 0..1_000 {
             let state = textures.state.lock().unwrap();
             let total = state.cache.values().map(|t| {
-                black_box(t.drawn.elapsed() < super::BIG_UNUSED);
+                black_box(t.drawn.is_some_and(|drawn| drawn.elapsed() < super::BIG_UNUSED));
                 black_box(t.handle.byte_size())
             }).sum::<usize>();
             black_box(total);
@@ -562,7 +562,7 @@ mod downscale_tests {
             let key = TextureKey::new(uri, hint);
             let handle = ctx.load_texture(uri, ColorImage::filled([1, 1], Color32::WHITE), TextureOptions::LINEAR);
             state.total_bytes += 4;
-            state.cache.insert(key, Texture { handle, options: TextureOptions::LINEAR, size: Vec2::splat(1.0), bytes: 4, last_used: 0, drawn: Instant::now() });
+            state.cache.insert(key, Texture { handle, options: TextureOptions::LINEAR, size: Vec2::splat(1.0), bytes: 4, last_used: 0, drawn: Some(Instant::now()) });
         }
         drop(state);
 

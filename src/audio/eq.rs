@@ -222,9 +222,23 @@ pub struct EqParams {
 }
 
 impl EqParams {
+    /// Applies a newly selected output's profile immediately, preserving the clipping setting.
+    pub fn set_profile(&self, on: bool, gains: &Gains) {
+        self.set_over(on, gains, self.no_clip.load(Ordering::Relaxed), 0);
+    }
+
     #[cfg(test)]
     pub fn set(&self, on: bool, gains: &Gains, no_clip: bool) {
         self.set_over(on, gains, no_clip, 0);
+    }
+
+    #[cfg(test)]
+    pub fn requested(&self) -> (bool, Gains, bool) {
+        (
+            self.on.load(Ordering::Relaxed),
+            std::array::from_fn(|i| f32::from_bits(self.gains[i].load(Ordering::Relaxed))),
+            self.no_clip.load(Ordering::Relaxed),
+        )
     }
 
     pub fn set_over(&self, on: bool, gains: &Gains, no_clip: bool, over: u32) {

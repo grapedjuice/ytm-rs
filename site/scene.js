@@ -2,7 +2,8 @@
    fringing, vignette, dust), a dive onto one of them, and that window changing theme in slices.
    Loaded by home.js right after the first paint, with three.js r159 as window.THREE. home.js decides which theme is on
    (look) and moves the page (drive); this file only draws. */
-window.aeriScene = async ({ canvas, looks, look, at, caption, drive, dock, arrive, bitmap, pics, onLost }) => {
+window.aeriScene = async ({ canvas, looks, look, at, caption, drive, dock, arrive, bitmap, pics, signal, onLost }) => {
+  if (signal.aborted) throw new Error("too late");
   const T = window.THREE;
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), mix = (a, b, k) => a + (b - a) * k;
   const part = (p, a, b) => { const k = clamp((p - a) / (b - a)); return k * k * (3 - 2 * k); };
@@ -18,6 +19,7 @@ window.aeriScene = async ({ canvas, looks, look, at, caption, drive, dock, arriv
     let im;
     try { im = await (pics[url] || bitmap(url)); }
     catch { im = new Image(); im.src = url; await im.decode(); }
+    if (dead) { if (im.close) im.close(); throw new Error("stopped"); }
     const t = new T.Texture(im); t.flipY = im instanceof Image; if (close && im.close) t.onUpdate = () => { t.onUpdate = null; im.close(); };
     t.colorSpace = T.NoColorSpace; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.needsUpdate = true;
     return t;
@@ -211,7 +213,7 @@ window.aeriScene = async ({ canvas, looks, look, at, caption, drive, dock, arriv
 
   const say = document.querySelector(".say"), copy = document.querySelector(".hero-copy");
   const eased = { y: scrollY, mx: 0, my: 0, dive: at(scrollY).dive }, mouse = { x: 0, y: 0 };
-  addEventListener("pointermove", (e) => { mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = 1 - e.clientY / innerHeight * 2; }, { passive: true });
+  addEventListener("pointermove", (e) => { mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = 1 - e.clientY / innerHeight * 2; }, { passive: true, signal });
 
   const frame = (t) => {
     const p = caption(eased.y, eased.dive), d = p.dive ** 1.5, up1 = way === "fly" ? part(t, 0, FLY + 0.2) : 1; // the lens comes up as the windows fly in
@@ -240,7 +242,7 @@ window.aeriScene = async ({ canvas, looks, look, at, caption, drive, dock, arriv
     dust.rotation.y = t * 0.01 + d * 0.3; dust.position.z = d * 5;
     // one window, one song, four themes, cut in slices
     const h = wins[0].u, hg = wins[0].g;
-    if (swap && look.k > 0) { tex[swap.l] = swap.t; swap = null; h.ff.value = 0; }
+    if (swap && (look.k > 0 || look.from !== swap.l)) { tex[swap.l] = swap.t; swap = null; h.ff.value = 0; }
     h.map.value = tex[look.from] || tex[0]; h.map2.value = tex[look.to] || tex[0]; hg.map.value = dim[look.from] || dim[0]; hg.map2.value = dim[look.to] || dim[0]; h.k.value = look.k; h.dir.value = look.dir; hg.k.value = part(look.k, 0, 1);
     // the lens is for the hero: over the theme on show it lets go of the picture
     const lens = lensM.uniforms, lit = aura.material.uniforms;
@@ -286,24 +288,39 @@ window.aeriScene = async ({ canvas, looks, look, at, caption, drive, dock, arriv
     raf = requestAnimationFrame(loop);
   };
   const wake = () => { if (!raf && wanted()) { document.documentElement.classList.remove("gl-off"); if (Math.abs(seen - scrollY) > innerHeight * 2) { seen = scrollY; lag = 0; aim = eased.dive = at(scrollY).dive; } raf = requestAnimationFrame(loop); } };
-  const stop = () => { dead = true; cancelAnimationFrame(raf); raf = 0; say.style.opacity = copy.style.opacity = copy.style.filter = wordEl.style.opacity = ""; };
-  addEventListener("scroll", wake, { passive: true });
-  document.addEventListener("visibilitychange", wake);
-  addEventListener("resize", () => { if (!dead) { size(); fit(); wake(); clearTimeout(settle); settle = setTimeout(sharpen, 800); } });
-  canvas.addEventListener("webglcontextlost", () => { stop(); onLost(); });
+  // For good: the graphics card gets everything back. That waits until the shaders are built, because three.js keeps asking
+  // about them until then. It is done once, also when the graphics card has dropped the page by itself.
+  let built = false, freed = false;
+  const free = () => {
+    if (freed || !built) return;
+    freed = true;
+    const held = [...Object.values(small), ...tex, ...dim, ...ready.map((n) => n.t), swap && swap.t, word.material.map, front.material.map, dust.material.map, ...wins.flatMap((w) => [w.u.map.value, w.u.fine.value, w.next && w.next.t])];
+    for (const t of new Set(held)) if (t) { t.dispose(); if (t.image && t.image.close) t.image.close(); }
+    scene.traverse((o) => { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } });
+    for (const x of [quad.geometry, blurM, lensM, A, B, C, r]) x.dispose();
+    canvas.width = canvas.height = 1;
+  };
+  const stop = () => { dead = true; cancelAnimationFrame(raf); raf = 0; clearTimeout(settle); say.style.opacity = copy.style.opacity = copy.style.filter = wordEl.style.opacity = ""; free(); };
+  signal.addEventListener("abort", stop, { once: true }); // and the listeners go by themselves
+  addEventListener("scroll", wake, { passive: true, signal });
+  document.addEventListener("visibilitychange", wake, { signal });
+  addEventListener("resize", () => { if (!dead) { size(); fit(); wake(); clearTimeout(settle); settle = setTimeout(sharpen, 800); } }, { signal });
+  canvas.addEventListener("webglcontextlost", () => { stop(); onLost(); }, { signal });
 
   size();
   // the shaders are built while the pictures load, away from the main thread where the browser can
   const build = (s, c) => (gl.getExtension("KHR_parallel_shader_compile") ? r.compileAsync(s, c) : r.compile(s, c));
   quad.material = blurM; const passes = [build(qs, qc)]; quad.material = lensM; passes.push(build(qs, qc), build(scene, cam));
+  Promise.allSettled(passes).then(() => { built = true; if (dead) free(); });
   await Promise.all([enough, ...passes]);
+  if (dead) return { running: () => false };
   word.material.map = front.material.map = wordTex("AERI"); fit();
   // One picture goes up per frame, so that starting never holds the page still. Flying in, they do so on the way.
-  if (arrive() !== "fly") while (come.length) { join(come.shift(), -FLY); await new Promise((ok) => (document.hidden ? setTimeout(ok) : requestAnimationFrame(ok))); }
+  if (arrive() !== "fly") while (come.length && !dead) { join(come.shift(), -FLY); await new Promise((ok) => (document.hidden ? setTimeout(ok) : requestAnimationFrame(ok))); }
   way = arrive();
-  if (dead) return { running: () => false, stop };
+  if (dead) return { running: () => false };
   frame(0);
   wake();
   setTimeout(sharpen, way === "there" ? 0 : 1500);
-  return { running: () => raf !== 0, stop };
+  return { running: () => raf !== 0 };
 };

@@ -231,7 +231,12 @@
     mark();
 
     let over = false; // gone to the still version, for good
-    const plain = () => { over = true; if (scene) scene.stop(); scene = null; still(); crisp(); };
+    const leave = new AbortController(); // stops the scene, however far it has come, and lets go of what it holds
+    const plain = () => {
+      over = true; leave.abort(); scene = null;
+      Object.values(pics).forEach((p) => p.then((im) => im.close(), () => {}));
+      still(); crisp();
+    };
     // ten seconds in front of the reader without a scene is a stall
     const stall = () => new Promise((_, no) => {
       let left = 10;
@@ -245,8 +250,7 @@
     const pics = {};
     $$(".orbit img").forEach((el) => { const url = el.getAttribute("src"); (pics[url] = bitmap(url)).catch(() => {}); });
     const start = () => {
-      const made = load(me.dataset.three).then(() => load(me.dataset.scene)).then(() => window.aeriScene({ canvas: $("#gl"), looks, look, at, caption, drive, dock, arrive, bitmap, pics, onLost: plain }));
-      made.then((s) => { if (over) s.stop(); }, () => {}); // too late
+      const made = load(me.dataset.three).then(() => load(me.dataset.scene)).then(() => window.aeriScene({ canvas: $("#gl"), looks, look, at, caption, drive, dock, arrive, bitmap, pics, signal: leave.signal, onLost: plain }));
       Promise.race([made, stall()]).then((s) => { if (over) return; scene = s; root.classList.add("gl-on"); }).catch(() => { if (!over) plain(); });
     };
     requestAnimationFrame(() => setTimeout(() => { if (!over) start(); })); // right after the first paint
@@ -256,6 +260,7 @@
     const quit = () => { if (!over && (small.matches || reduced.matches)) plain(); };
     small.addEventListener("change", quit);
     reduced.addEventListener("change", quit);
+    quit(); // it may have happened before this file was here
     addEventListener("resize", () => {
       if (over) return;
       if (small.matches) quit();
@@ -265,7 +270,7 @@
   addEventListener("resize", () => { wide = innerWidth; tall = innerHeight; if (!root.classList.contains("gl")) still(); count(); });
 
   /* ---------------- one Home page in strips ---------------- */
-  // the strip under the pointer, or the one tapped, opens and says whose theme it is
+  // the strip under the pointer, or the one tapped or chosen with the keyboard, opens and says whose theme it is
   const cut = $("[data-cut]"), slices = $$(".slice", cut), cutNow = $("[data-cut-now]");
   const narrow = matchMedia("(max-width: 899px)");
   const open = (n) => {
@@ -274,11 +279,19 @@
     slices.slice(1).forEach((_, i) => { x += n < 0 ? 100 / slices.length : i === n ? wide : thin; cut.style.setProperty(`--b${i + 1}`, `${x.toFixed(2)}%`); });
     const { name, by } = n < 0 ? {} : slices[n].dataset;
     cutNow.textContent = !name ? "" : by ? `${name} by ${by}` : `${name}, the default look`;
+    shown = n;
+    slices.forEach((s, i) => s.setAttribute("aria-pressed", i === n));
   };
-  let tapped = -1;
-  slices.forEach((s, i) => {
+  let shown = -1;
+  const toggle = (i) => open(shown === i ? -1 : i);
+  slices.forEach((s, i) => { // buttons, named by their pictures; without this file they are only pictures
+    s.tabIndex = 0; s.setAttribute("role", "button"); s.setAttribute("aria-pressed", "false");
     s.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") open(i); });
-    s.addEventListener("click", (e) => { if (e.pointerType !== "mouse") open(tapped = tapped === i ? -1 : i); });
+    s.addEventListener("click", (e) => { if (e.pointerType !== "mouse") toggle(i); });
+    s.addEventListener("keydown", (e) => {
+      if ((e.key !== "Enter" && e.key !== " ") || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault(); if (!e.repeat) toggle(i);
+    });
   });
   cut.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") open(-1); });
 
@@ -358,7 +371,22 @@
   }).catch(() => {});
 
   // ending.js failed: the name in the footer is dressed by home.css, as it is without scripts
-  addEventListener("load", () => { if (!window.aeriEnding) root.classList.add("no-ending"); if (!$(".lyr")) root.classList.add("no-demo"); }, { once: true });
+  addEventListener("load", () => { if (!window.aeriEnding) root.classList.add("no-ending"); }, { once: true });
+
+  // demo.js is late or failed: a still picture stands in for the lyrics demo, until the demo says that it is ready
+  let demo = false;
+  const stand = (on) => {
+    if (on === root.classList.contains("no-demo")) return;
+    if (lenis && lenis.isSmooth) lenis.reset(); // it would go on to where the page was before the change
+    const names = [...root.classList].filter((c) => c !== "no-demo");
+    const top = (s) => $(s).getBoundingClientRect().top, past = top(on ? ".player" : ".lyr-still") < 80, below = top(".lyrics .after");
+    window.aeriShow([...names, ...(on ? ["no-demo"] : [])].join(" "));
+    if (past) scrollBy(0, top(".lyrics .after") - below); // it starts above the screen, or under the header: what follows it stays in place
+  };
+  const wait = () => { if (!demo) stand(true); };
+  window.aeriDemo = () => { demo = true; stand(false); };
+  setTimeout(wait, 2000);
+  addEventListener("load", wait, { once: true });
 
   window.aeriReady = true; // the head script leaves the page alone from here
 })();

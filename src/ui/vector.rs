@@ -543,11 +543,17 @@ fn winding(shape: &[[f32; 2]], [x, y]: [f32; 2]) -> i32 {
         .sum()
 }
 
+/// The theme's own icon by this name. A playlist without one takes the queue's, as the two
+/// share an icon everywhere else.
+fn themed<'a>(icons: &'a std::collections::HashMap<String, crate::preset::VectorIcon>, name: &str) -> Option<&'a crate::preset::VectorIcon> {
+    icons.get(name).or_else(|| icons.get("up_next").filter(|_| name == "playlist"))
+}
+
 /// Draws the theme's own icon for this glyph, if it has one, which plays its gesture when `go`
 /// turns on (the pointer comes over its row). `id` keeps when it did.
 pub fn paint_living(ui: &Ui, id: egui::Id, go: bool, glyph: char, center: Pos2, size: f32, color: Color32) -> bool {
     let Some(name) = name_of(glyph) else { return false };
-    let Some(icon) = crate::preset::active().app.icons.get(name) else { return false };
+    let Some(icon) = themed(&crate::preset::active().app.icons, name) else { return false };
     let now = ui.input(|i| i.time);
     let id = id.with("gesture");
     let (was, mut start) = ui.ctx().data(|d| d.get_temp::<(bool, f64)>(id)).unwrap_or((false, f64::NEG_INFINITY));
@@ -576,7 +582,7 @@ struct Living {
 /// under the pointer.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_rating(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, fill: Option<Color32>, rated: bool) -> bool {
-    let Some(icon) = crate::preset::active().app.icons.get(name) else { return false };
+    let Some(icon) = themed(&crate::preset::active().app.icons, name) else { return false };
     paint_rated(ui, name, icon, center, size, color, fill, rated);
     true
 }
@@ -920,6 +926,17 @@ mod tests {
         let long: IconMove = serde_json::from_str(r#"{"how": "turn", "keys": [0, 360], "secs": 1e9}"#).unwrap();
         assert!(!gesture_over(std::slice::from_ref(&long), 0.1));
         assert!(gesture_over(&[long], 600.0));
+    }
+
+    /// A theme that only has the queue's icon keeps it on playlists, and nowhere else.
+    #[test]
+    fn a_playlist_falls_back_to_the_queues_icon() {
+        let mut icons = std::collections::HashMap::from([("up_next".to_owned(), icon("M1 1H2"))]);
+        let d = |icons: &_, name| themed(icons, name).map(|i| i.d.clone());
+        assert_eq!(d(&icons, "playlist").as_deref(), Some("M1 1H2"));
+        assert_eq!(d(&icons, "album"), None);
+        icons.insert("playlist".into(), icon("M3 3H4"));
+        assert_eq!(d(&icons, "playlist").as_deref(), Some("M3 3H4"));
     }
 
     /// Every page in the sidebar takes the theme's own icon.

@@ -69,6 +69,9 @@ pub struct Track {
     pub title: String,
     pub artists: Vec<Link>,
     pub album: Option<Link>,
+    /// Release year, from watch-panel or album metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u16>,
     /// Seconds; unknown for some home-feed items until playback reports it.
     pub duration: Option<u32>,
     pub thumbs: Vec<Thumb>,

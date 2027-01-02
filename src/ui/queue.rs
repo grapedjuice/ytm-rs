@@ -354,6 +354,16 @@ impl Queue {
         named
     }
 
+    /// `year` for every copy of song `id` that has none. Whether any took it.
+    pub fn set_year(&mut self, id: &str, year: u16) -> bool {
+        let mut named = false;
+        for e in self.entries.iter_mut().filter(|e| e.track.id == id && e.track.year.is_none()) {
+            e.track.year = Some(year);
+            named = true;
+        }
+        named
+    }
+
     /// Clears cached live/station badges on every copy of `id` once playback confirms it is no
     /// longer a live broadcast.
     pub fn clear_live(&mut self, id: &str) -> bool {
@@ -1885,6 +1895,19 @@ mod tests {
         assert!(!q.name_album("a", &album("Other")));
         assert!(!q.name_album("gone", &album("Found")));
         assert_eq!(q.current().and_then(|t| t.album.as_ref()).map(|a| a.name.as_str()), Some("Found"));
+    }
+
+    #[test]
+    fn a_song_without_a_year_takes_the_one_looked_up() {
+        let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
+        q.entries[1].track.year = Some(2020);
+        assert!(q.set_year("a", 2022));
+        let years: Vec<_> = q.entries.iter().map(|e| e.track.year).collect();
+        assert_eq!(years, [Some(2022), Some(2020), Some(2022)]);
+        assert!(!q.set_year("b", 2022));
+        assert!(!q.set_year("a", 2024));
+        assert!(!q.set_year("gone", 2022));
+        assert_eq!(q.current().and_then(|t| t.year), Some(2022));
     }
 
     #[test]

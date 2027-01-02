@@ -973,7 +973,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let takes = matches!(&c.target, Target::Playlist(id) if id.starts_with("PL") || id == "LM");
                 let over = if takes { row_drag::target(ui, &mut app.row_drag, rect) } else { None };
                 if let (Some(row_drag::Over::Dropped(t)), Target::Playlist(id)) = (&over, &c.target) {
-                    dropped = Some((id.clone(), t.clone()));
+                    dropped = Some((id.clone(), (**t).clone()));
                 }
                 let mut resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if collapsed {
@@ -2714,22 +2714,39 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let disliked = show_dislike && app.heard_disliked();
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
     // How wide the longer of the title and byline really is, buttons excluded: without the
-    // album that follows the artists (see below), and with it when they leave room for some.
-    let (plain_text, album_text) = track.as_ref().map_or((0.0, 0.0), |t| {
+    // album and release year that follow the artists (see below), and with each when there is room.
+    let (plain_text, album_text, year_text) = track.as_ref().map_or((0.0, 0.0, 0.0), |t| {
         let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
         let byline = theme::regular(chrome.bar_byline_px);
+        let sep_w = width(" \u{2022} ".to_owned(), byline.clone());
         let artists = width(t.artist_line(), byline.clone());
         let plain = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(artists);
-        let album = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or(plain, |a| {
-            let before = if t.artists.is_empty() { 0.0 } else { artists + width(" \u{2022} ".to_owned(), byline.clone()) };
-            if before + ALBUM_MIN_W > title_w(f32::INFINITY) { plain } else { plain.max(before + width(a.name.clone(), byline)) }
+        let has_album = t.album.as_ref().is_some_and(|a| !a.name.trim().is_empty());
+        let (album, album_end, album_included) = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or((plain, artists, false), |a| {
+            let before = if t.artists.is_empty() { 0.0 } else { artists + sep_w };
+            if before + ALBUM_MIN_W > title_w(f32::INFINITY) {
+                (plain, artists, false)
+            } else {
+                let end = before + width(a.name.clone(), byline.clone());
+                (plain.max(end), end, true)
+            }
         });
-        (plain, album)
+        let year = t.year.map(|y| y.to_string()).map_or(album, |y| {
+            let yw = width(y, byline.clone());
+            if has_album {
+                let need = sep_w + yw;
+                if !album_included || album_end + need > title_w(f32::INFINITY) { album } else { album.max(album_end + need) }
+            } else {
+                let need = if t.artists.is_empty() { yw } else { sep_w + yw };
+                if artists + need > title_w(f32::INFINITY) { album } else { album.max(artists + need) }
+            }
+        });
+        (plain, album, year)
     });
     // The quality pill beside the title (Settings › Appearance) counts as the song's text:
     // the block holds it, and the title gives up its width where it's drawn.
     let pill_w = track.as_ref().and_then(|t| super::nowplaying::quality_badge_width(app, ui, t)).map_or(0.0, |w| w + 6.0);
-    let (plain_text, album_text) = (plain_text + pill_w, album_text + pill_w);
+    let (plain_text, album_text, year_text) = (plain_text + pill_w, album_text + pill_w, year_text + pill_w);
     let right_button_step = 40.0;
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
@@ -2785,8 +2802,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let (tight, compact_vol, free) = fits(song_end, fold);
         (tight, compact_vol, free >= if compact_vol { 36.0 } else { 140.0 } + time_w)
     };
-    let album_fits = room_at(place(album_text, fold).3) == room_at(place(plain_text, fold).3);
-    let (art_x, song_x, middle_room, song_end) = place(if album_fits { album_text } else { plain_text }, fold);
+    let base_room = room_at(place(plain_text, fold).3);
+    let album_fits = room_at(place(album_text, fold).3) == base_room;
+    let year_fits = album_fits && room_at(place(year_text, fold).3) == base_room;
+    let chosen_text = if year_fits { year_text } else if album_fits { album_text } else { plain_text };
+    let (art_x, song_x, middle_room, song_end) = place(chosen_text, fold);
     let (tight, compact_vol, time_fits) = room_at(song_end);
     let half = transport_half(tight, fold, spread);
     let mid = transport_at(fold).2;
@@ -2963,11 +2983,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     break;
                 }
             }
-            // Then the album, as on the website, when the artists leave room for some of it;
-            // it opens the album (#491). Most videos and episodes have none.
+            // Then the album and release year, when the artists leave room for them;
+            // the album opens its page (#491). Most videos and episodes have neither.
+            let bullet = " \u{2022} ";
+            let bullet_w = ui.painter().layout_no_wrap(bullet.to_owned(), byline_font.clone(), byline_color).size().x;
+            let year = t.year.filter(|_| year_fits && !cut).map(|y| y.to_string());
+            let has_album = t.album.as_ref().is_some_and(|a| !a.name.trim().is_empty());
+            let mut drew_album = false;
+            let mut show_year = !has_album && year.is_some();
             if let Some(album) = t.album.as_ref().filter(|a| album_fits && !cut && !a.name.trim().is_empty()) {
-                let sep = if t.artists.is_empty() { "" } else { " \u{2022} " };
-                let sep_w = ui.painter().layout_no_wrap(sep.to_owned(), byline_font.clone(), byline_color).size().x;
+                let sep = if t.artists.is_empty() { "" } else { bullet };
+                let sep_w = if sep.is_empty() { 0.0 } else { bullet_w };
                 let room = x + w - ax - sep_w;
                 if room >= ALBUM_MIN_W {
                     ui.painter().text(pos2(ax, cy + 2.0), Align2::LEFT_TOP, sep, byline_font.clone(), byline_color);
@@ -2986,6 +3012,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     } else if elided {
                         ui.interact(r, ui.scope_id().with("album-tip"), Sense::hover()).on_hover_text(&album.name);
                     }
+                    ax = r.right();
+                    drew_album = true;
+                    show_year = !elided;
+                }
+            }
+            if show_year && let Some(year) = year {
+                let sep = if !t.artists.is_empty() || drew_album { bullet } else { "" };
+                let tail = format!("{sep}{year}");
+                let tail_w = ui.painter().layout_no_wrap(tail.clone(), byline_font.clone(), byline_color).size().x;
+                if ax + tail_w <= x + w + 0.5 {
+                    let r = ui.painter().text(pos2(ax, cy + 2.0), Align2::LEFT_TOP, tail, byline_font.clone(), byline_color);
                     ax = r.right();
                 }
             }

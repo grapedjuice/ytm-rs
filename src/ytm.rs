@@ -988,6 +988,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
     let year = words.iter().rev().find(|w| is_year(w)).cloned();
     let artists = links(&h["straplineTextOne"]);
     let names = artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+    let track_year = year.as_deref().and_then(parse_year);
     let subtitle = [Some(kind), (!names.is_empty()).then_some(names), year].into_iter().flatten().collect::<Vec<_>>().join(" • ");
     let thumbs = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]);
     let link = Link { name: title.clone(), id: Some(id.to_owned()) };
@@ -995,7 +996,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
     let rows = sections.iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]));
     let rows: Vec<(Track, bool)> = rows.filter_map(|i| Some((list_item(&i["musicResponsiveListItemRenderer"])?, is_video(i)))).collect();
     let videos = rows.iter().enumerate().filter(|(_, (_, video))| *video).map(|(i, _)| i).collect();
-    let tracks = rows.into_iter().map(|(t, _)| album_song(t, &thumbs, &artists, &link)).collect();
+    let tracks = rows.into_iter().map(|(t, _)| album_song(t, &thumbs, &artists, &link, track_year)).collect();
     // The album's playlist ID, which saving it to the library needs.
     let save_id = arr(&h["buttons"]).iter().find_map(|b| {
         let play = &b["musicPlayButtonRenderer"]["playNavigationEndpoint"];
@@ -1040,7 +1041,7 @@ fn other_album_versions(sections: &[Value]) -> Vec<Card> {
 }
 
 /// An album's row, with what it leaves out because the header already says it.
-fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link) -> Track {
+fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link, year: Option<u16>) -> Track {
     if t.thumbs.is_empty() {
         t.thumbs = thumbs.to_vec();
     }
@@ -1050,6 +1051,9 @@ fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link) ->
         fill_artist_profiles(&mut t.artists, artists);
     }
     t.album.get_or_insert_with(|| album.clone());
+    if t.year.is_none() {
+        t.year = year;
+    }
     t
 }
 
@@ -2385,10 +2389,10 @@ pub async fn uploads(api: &Api) -> anyhow::Result<Vec<Track>> {
 /// the account sees it, so it's asked for as the account.
 async fn upload_album(api: &Api, id: &str) -> anyhow::Result<Collection> {
     let v = api.call_signed_in("browse", json!({ "browseId": id })).await?;
-    let (mut a, token) = parse_upload_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
+    let (mut a, year, token) = parse_upload_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
     let link = Link { name: a.title.clone(), id: Some(id.to_owned()) };
     for t in more_uploads(api, token).await? {
-        let t = album_song(t, &a.thumbs, &a.artists, &link);
+        let t = album_song(t, &a.thumbs, &a.artists, &link, year);
         a.tracks.push(t);
     }
     Ok(a)
@@ -2465,12 +2469,17 @@ pub fn upload_entity(video_id: &str) -> Option<String> {
 
 /// "2020", or with the mark some languages write after it ("2020年", "2020년").
 fn is_year(s: &str) -> bool {
-    s.get(..4).is_some_and(|y| y.bytes().all(|b| b.is_ascii_digit())) && matches!(&s[4..], "" | "年" | "년")
+    parse_year(s).is_some()
+}
+
+fn parse_year(s: &str) -> Option<u16> {
+    let digits = s.get(..4).filter(|y| y.bytes().all(|b| b.is_ascii_digit()))?;
+    matches!(&s[4..], "" | "年" | "년").then(|| digits.parse().ok()).flatten()
 }
 
 /// An uploaded album and the token for more of its songs. Its header is the one albums had
 /// before 2024 ("Album • Artist • 2020" under the title), or the one they have now.
-fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>)> {
+fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<u16>, Option<String>)> {
     let h = std::iter::once(&v["header"]["musicDetailHeaderRenderer"]).chain(header(&v["contents"]["twoColumnBrowseResultsRenderer"])).find(|h| !h.is_null())?;
     let title = text(&h["title"])?;
     let mut parts = links(&h["subtitle"]);
@@ -2478,16 +2487,17 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         Some(p) if p.id.is_none() && !is_year(&p.name) => parts.remove(0).name,
         _ => "Album".to_owned(),
     };
-    let year = parts.iter().position(|p| is_year(&p.name)).map(|i| parts.remove(i).name);
+    let year = parts.iter().rposition(|p| p.id.is_none() && is_year(&p.name)).map(|i| parts.remove(i).name);
     let strapline = links(&h["straplineTextOne"]);
     let artists = if strapline.is_empty() { parts } else { strapline };
     let names = artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+    let track_year = year.as_deref().and_then(parse_year);
     let subtitle = [Some(kind), (!names.is_empty()).then_some(names), year].into_iter().flatten().collect::<Vec<_>>().join(" • ");
     let thumb = &h["thumbnail"];
     let thumbs = thumbs(if thumb["croppedSquareThumbnailRenderer"].is_null() { &thumb["musicThumbnailRenderer"] } else { &thumb["croppedSquareThumbnailRenderer"] });
     let link = Link { name: title.clone(), id: Some(id.to_owned()) };
     let shelf = upload_shelf(v);
-    let tracks = shelf.map(upload_rows).unwrap_or_default().into_iter().map(|t| album_song(t, &thumbs, &artists, &link)).collect();
+    let tracks = shelf.map(upload_rows).unwrap_or_default().into_iter().map(|t| album_song(t, &thumbs, &artists, &link, track_year)).collect();
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
@@ -2509,7 +2519,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         sorts: Vec::new(),
         suggestions_token: None,
     };
-    Some((a, shelf.and_then(continuation)))
+    Some((a, track_year, shelf.and_then(continuation)))
 }
 
 /// An uploaded artist's page and the token for more of its songs: their name, and your
@@ -3476,6 +3486,7 @@ fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link], e
             title: title.to_owned(),
             artists: artists.to_vec(),
             album: None,
+            year: None,
             duration: None,
             thumbs: thumbs.to_vec(),
             track_nr: None,
@@ -3595,6 +3606,7 @@ fn two_row(r: &Value) -> Option<Card> {
             title: title.clone(),
             artists: artists_or_show(&r["subtitle"]),
             album: None,
+            year: None,
             duration: None,
             thumbs: thumbs.clone(),
             track_nr: None,
@@ -3843,7 +3855,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
-    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), live: live_badge(&r["badges"]), stands_for })
+    Some(Track { id, title, artists, album, year: None, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), live: live_badge(&r["badges"]), stands_for })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -3873,12 +3885,14 @@ fn panel_item(r: &Value) -> Option<Track> {
     let album = runs(byline)
         .find(|run| page_type(run) == Some("MUSIC_PAGE_TYPE_ALBUM"))
         .map(|run| Link { name: run["text"].as_str().unwrap_or_default().to_owned(), id: browse_id(run) });
+    let year = byline_year(byline);
     note_library_toggle(&id, &r["menu"]);
     Some(Track {
         id,
         title,
         artists,
         album,
+        year,
         duration: text(&r["lengthText"]).as_deref().and_then(parse_duration),
         thumbs: thumbs(r),
         track_nr: None,
@@ -3889,6 +3903,19 @@ fn panel_item(r: &Value) -> Option<Track> {
         live: live_badge(&r["badges"]),
         stands_for: None,
     })
+}
+
+/// Release year from a watch panel byline ("Artist • Album • 2022"), after the first "•"
+/// and unlinked so an artist or album named like a year is not taken for one.
+fn byline_year(byline: &Value) -> Option<u16> {
+    let all = arr(&byline["runs"]);
+    let after = all.iter().position(|r| r["text"].as_str().is_some_and(|t| t.trim() == "\u{2022}"))?;
+    all[after + 1..]
+        .iter()
+        .rev()
+        .filter(|r| r["navigationEndpoint"].is_null())
+        .filter_map(|r| r["text"].as_str().map(str::trim))
+        .find_map(parse_year)
 }
 
 /// The artists linked in a line of text, or the show when there are none: an episode names
@@ -5017,7 +5044,8 @@ mod tests {
     #[test]
     fn uploaded_album_page_lists_its_songs() {
         let id = "FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIOZ2hvc3Qgc3Rvcmllcw";
-        let (a, token) = parse_upload_album(&upload_album_page(), id).unwrap();
+        let (a, year, token) = parse_upload_album(&upload_album_page(), id).unwrap();
+        assert_eq!(year, Some(2014));
         assert_eq!((a.title.as_str(), a.subtitle.as_str(), a.is_album, a.save_id.as_deref()), ("Ghost Stories", "Album • Coldplay • 2014", true, None));
         assert_eq!(a.artists[0].id.as_deref(), Some("FEmusic_library_privately_owned_artist_detaila_po_CICr2crg7OWpchIIY29sZHBsYXk"));
         assert_eq!(a.thumbs.len(), 1);
@@ -5040,8 +5068,36 @@ mod tests {
             }}]}}}}],
             "secondaryContents": {"sectionListRenderer": {"contents": [shelf]}},
         }}});
-        let (a, _) = parse_upload_album(&v, "FEmusic_library_privately_owned_release_detailb").unwrap();
-        assert_eq!((a.subtitle.as_str(), a.tracks.len()), ("Album • Coldplay • 2014", 2));
+        let (a, year, _) = parse_upload_album(&v, "FEmusic_library_privately_owned_release_detailb").unwrap();
+        assert_eq!((a.subtitle.as_str(), year, a.tracks.len()), ("Album • Coldplay • 2014", Some(2014), 2));
+    }
+
+    #[test]
+    fn uploaded_album_does_not_mistake_numeric_artist_for_year() {
+        let mut old = upload_album_page();
+        old["header"]["musicDetailHeaderRenderer"]["subtitle"]["runs"] = json!([
+            {"text": "Album"},
+            {"text": " • "},
+            {"text": "1975", "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_library_privately_owned_artist_detaila_1975"}}},
+            {"text": " • "},
+            {"text": "2022"}
+        ]);
+        let (a, year, _) = parse_upload_album(&old, "FEmusic_library_privately_owned_release_detailb_old").unwrap();
+        assert_eq!(year, Some(2022));
+        assert!(a.tracks.iter().all(|t| t.year == Some(2022)));
+
+        let shelf = old["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0].clone();
+        let newer = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {
+                "title": {"runs": [{"text": "No Year"}]},
+                "subtitle": {"runs": [{"text": "Album"}]},
+                "straplineTextOne": {"runs": [{"text": "1975"}]},
+            }}]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"contents": [shelf]}},
+        }}});
+        let (a, year, _) = parse_upload_album(&newer, "FEmusic_library_privately_owned_release_detailb_new").unwrap();
+        assert_eq!(year, None);
+        assert!(a.tracks.iter().all(|t| t.year.is_none()));
     }
 
     #[test]
@@ -5146,6 +5202,49 @@ mod tests {
         let t = panel_item(&v["playlistPanelVideoRenderer"]).unwrap();
         assert!(!t.id.is_empty() && !t.title.is_empty());
         assert!(!t.artists.is_empty() && t.album.is_some() && t.duration.is_some());
+        assert_eq!(t.year, Some(2014));
+    }
+
+    #[test]
+    fn byline_year_handles_linked_titles_and_suffixes() {
+        let byline = |runs: Value| json!({ "runs": runs });
+        let linked_album = |name: &str| json!({
+            "text": name,
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_test", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}
+        });
+        assert_eq!(
+            byline_year(&byline(json!([{"text": "MIN"}, {"text": " • "}, linked_album("50/50"), {"text": " • "}, {"text": "2022"}]))),
+            Some(2022)
+        );
+        assert_eq!(
+            byline_year(&byline(json!([{"text": "Taylor Swift"}, {"text": " • "}, linked_album("1989")]))),
+            None
+        );
+        assert_eq!(
+            byline_year(&byline(json!([{"text": "Taylor Swift"}, {"text": " • "}, linked_album("1989"), {"text": " • "}, {"text": "2014"}]))),
+            Some(2014)
+        );
+        assert_eq!(byline_year(&byline(json!([{"text": "1975"}]))), None);
+        assert_eq!(byline_year(&byline(json!([{"text": "Artist"}, {"text": " • "}, {"text": "2022"}]))), Some(2022));
+        assert_eq!(byline_year(&byline(json!([{"text": "Artist"}, {"text": " • "}, {"text": "Album"}, {"text": " • "}, {"text": "2022年"}]))), Some(2022));
+        assert_eq!(byline_year(&byline(json!([{"text": "Artist"}, {"text": " • "}, {"text": "Album"}, {"text": " • "}, {"text": "2022년"}]))), Some(2022));
+    }
+
+    #[test]
+    fn album_page_sets_year_on_tracks() {
+        let v = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {
+                "title": {"runs": [{"text": "50/50"}]},
+                "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "2022"}]},
+                "straplineTextOne": {"runs": [{"text": "MIN", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCmin"}}}]}
+            }}]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": [
+                {"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Anh Qua Đây Đi", "navigationEndpoint": {"watchEndpoint": {"videoId": "Ro6L28szwWY"}}}]}}}], "playlistItemData": {"videoId": "Ro6L28szwWY"}}}
+            ]}}]}}
+        }}});
+        let (album, _) = parse_album(&v, "MPREb_5050").unwrap();
+        assert_eq!(album.tracks.len(), 1);
+        assert_eq!(album.tracks[0].year, Some(2022));
     }
 
     #[test]

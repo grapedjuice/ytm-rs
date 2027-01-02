@@ -59,3 +59,4 @@ recognize-cancel = キャンセル
 recognize-dismiss = 閉じる
 toast-lyrics-saved = 歌詞を保存しました
 toast-lyrics-reset-failed = 歌詞の自動取得に戻せませんでした
+toast-sing-on-cpu = グラフィックカードで Sing を実行できませんでした。CPU に切り替えたため、処理が遅くなります。

@@ -7,6 +7,8 @@ player-time-show-length = { $time }。曲の長さを表示
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }、露骨な表現を含む曲
 player-live = ライブ
+# Shown in place of the song length or progress bar while an artist live station is playing.
+player-station = ステーション
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全画面表示
@@ -131,6 +133,8 @@ sing-vocals = ボーカル
 sing-preparing = ボーカルを分離中…
 sing-full = ボーカル音量は元のまま（処理なし）
 sing-failed = Sing が停止しました：{ $error }
+sing-on-cpu = グラフィックカードで Sing を実行できなかったため、CPU で実行しています。処理が遅くなり、メモリの使用量も増えます。
+sing-try-gpu = グラフィックカードでもう一度試す
 sing-out-of-step = 分離したボーカルのタイミングが曲と合わなかったため、元の音源を再生します。
 sing-jam = この効果は自分にのみ適用され、一緒に聴いている他の参加者には影響しません。
 sing-model = 除去するボーカル

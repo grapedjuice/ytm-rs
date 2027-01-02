@@ -664,6 +664,18 @@ pub struct Query<'a> {
     pub main_artist: &'a str,
 }
 
+/// Whether stale lyrics kept from the disk cache (see `lyrics_cache::DiskCache::load`)
+/// should show in place of a fresh look: whenever the look is incomplete, since a
+/// partial answer must not show worse lyrics than the kept ones already cover —
+/// unless it found usable LRCLib word-timed lyrics, which show for this play even
+/// then. Those are not kept: an incomplete look is never stored (`cacheable`), so the
+/// stale entry stays on disk for the next play. Judged by the lines' own timing
+/// (`sync`) and `usable`, not the provider name alone.
+fn keeps_stale_lyrics(fresh: &LyricsSet) -> bool {
+    fresh.incomplete
+        && !fresh.sources.iter().any(|l| l.provider == Provider::LrclibWord && l.sync == Sync::Word && usable(l))
+}
+
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
@@ -704,12 +716,20 @@ impl Client {
         .await
         .ok()
         .flatten();
-        if let Some(set) = kept {
-            log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            self.remember(q.video_id, netease_on, &set);
-            return Ok(set);
+        let mut stale_kept = None;
+        if let Some((set, stale)) = kept {
+            if !stale {
+                log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
+                self.remember(q.video_id, netease_on, &set);
+                return Ok(set);
+            }
+            // Shown only if the look below does not complete: the entry stays on
+            // disk either way, so trying loses nothing.
+            log::info!("lyrics cache: stale for {} ({} sources), looking again", q.video_id, set.sources.len());
+            stale_kept = Some(set);
+        } else {
+            log::info!("lyrics cache: miss for {}", q.video_id);
         }
-        log::info!("lyrics cache: miss for {}", q.video_id);
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
@@ -775,14 +795,29 @@ impl Client {
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let set = LyricsSet::new(sources, !all_ok);
-        if crate::lyrics_cache::cacheable(all_ok, q.duration) {
+        Ok(self.finish_look(q, netease_on, stale_kept, set))
+    }
+
+    /// What a finished look settles: which lyrics show, whether they are kept on disk
+    /// and remembered for replays. Split from the network gathering in `fetch` so this
+    /// decision can be tested against a real disk cache without asking any source.
+    fn finish_look(&self, q: &Query<'_>, netease_on: bool, stale_kept: Option<LyricsSet>, set: LyricsSet) -> LyricsSet {
+        // An incomplete look keeps the stale lyrics, unless it found usable LRCLib
+        // word-timed ones: those show below but are not kept, the entry staying on
+        // disk for the next play (see `keeps_stale_lyrics`).
+        if keeps_stale_lyrics(&set) && let Some(old) = stale_kept {
+            log::info!("lyrics cache: look incomplete for {}, keeping the older lyrics", q.video_id);
+            self.remember(q.video_id, netease_on, &old);
+            return old;
+        }
+        if crate::lyrics_cache::cacheable(!set.incomplete, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
         self.remember(q.video_id, netease_on, &set);
-        Ok(set)
+        set
     }
 
     /// Keeps a song's lyrics for replays, unless there are none or a source failed: like
@@ -2871,6 +2906,157 @@ mod incomplete_tests {
         assert!(!kept("none"));
         client.remember("whole", false, &LyricsSet::new(sources, false));
         assert!(kept("whole"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn incomplete_looks_keep_stale_lyrics_unless_they_found_lrclib_word_timed_ones() {
+        use super::{keeps_stale_lyrics, parse_plain, Lyrics, Provider, Sync};
+
+        let line = Lyrics::new(Provider::LrclibSynced, parse_plain("a line"), None, vec![]).unwrap();
+        // LRCLib word-timed lyrics worth showing: the lines' own timing is word-timed.
+        let mut lrclib_word = Lyrics::new(Provider::LrclibWord, parse_plain("a line"), None, vec![]).unwrap();
+        lrclib_word.sync = Sync::Word;
+        // LRCLib's name alone, with only line-timed lines behind it.
+        let mut line_timed_lrclib = Lyrics::new(Provider::LrclibWord, parse_plain("a line"), None, vec![]).unwrap();
+        line_timed_lrclib.sync = Sync::Line;
+        // Word-timed, but nobody sings the lines.
+        let mut unusable_word = lrclib_word.clone();
+        unusable_word.lines[0].instrumental = true;
+        // Another provider's word-timed lyrics.
+        let mut rich_word = Lyrics::new(Provider::BLyricsRich, parse_plain("a line"), None, vec![]).unwrap();
+        rich_word.sync = Sync::Word;
+        // Complete: the fresh look shows, and may be kept, `cacheable` willing.
+        assert!(!keeps_stale_lyrics(&LyricsSet::new(vec![line.clone()], false)));
+        assert!(!keeps_stale_lyrics(&LyricsSet::new(vec![lrclib_word.clone()], false)));
+        // Incomplete with usable LRCLib word-timed lyrics: those show for this play...
+        assert!(!keeps_stale_lyrics(&LyricsSet::new(vec![lrclib_word], true)));
+        // ...but are not kept: incomplete (`all_ok` false) is never cacheable, so the
+        // stale entry stays on disk for the next play.
+        assert!(!crate::lyrics_cache::cacheable(false, Some(200)));
+        // Incomplete without them: the stale lyrics show instead.
+        assert!(keeps_stale_lyrics(&LyricsSet::new(vec![line], true)));
+        assert!(keeps_stale_lyrics(&LyricsSet::new(vec![], true)));
+        assert!(keeps_stale_lyrics(&LyricsSet::new(vec![line_timed_lrclib], true)));
+        assert!(keeps_stale_lyrics(&LyricsSet::new(vec![unusable_word], true)));
+        assert!(keeps_stale_lyrics(&LyricsSet::new(vec![rich_word], true)));
+    }
+
+    /// A client with `old` kept in its disk cache: the cache file's path and its bytes
+    /// as stored, so a test can say whether a look left the entry alone.
+    fn stale_setup(name: &str) -> (super::Client, std::path::PathBuf, std::path::PathBuf, LyricsSet, Vec<u8>) {
+        use super::{parse_plain, Lyrics, Provider};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-finish-{name}-{}", std::process::id()));
+        let client = super::Client::new(reqwest::Client::new(), &dir);
+        let old = LyricsSet::new(vec![Lyrics::new(Provider::LrclibSynced, parse_plain("old line"), None, vec![]).unwrap()], false);
+        client.disk.store("finish-id", false, &old, crate::unix_secs());
+        let file = dir.join("lyrics_cache").join("finish-id-0.json.gz");
+        let before = std::fs::read(&file).unwrap();
+        (client, dir, file, old, before)
+    }
+
+    fn finish_query(duration: Option<u32>) -> super::Query<'static> {
+        super::Query { video_id: "finish-id", song: "Song", artist: "Artist", album: None, duration, bare_song: "Song", main_artist: "Artist" }
+    }
+
+    fn word_timed_lrclib(text: &str) -> super::Lyrics {
+        use super::{parse_plain, Lyrics, Provider, Sync};
+        let mut l = Lyrics::new(Provider::LrclibWord, parse_plain(text), None, vec![]).unwrap();
+        l.sync = Sync::Word;
+        l
+    }
+
+    fn recent_has(client: &super::Client) -> bool {
+        client.recent.lock().unwrap().iter().any(|(k, _, _)| k == "finish-id")
+    }
+
+    /// The decision tail of `fetch` (`finish_look`), against a real disk cache: only
+    /// the network gathering above it is not exercised here.
+    #[tokio::test]
+    async fn an_incomplete_look_with_lrclib_word_timed_shows_fresh_but_keeps_the_disk_entry() {
+        let (client, dir, file, old, before) = stale_setup("word");
+        let fresh = LyricsSet::new(vec![word_timed_lrclib("fresh line")], true);
+        let shown = client.finish_look(&finish_query(Some(200)), false, Some(old), fresh);
+        assert_eq!(shown.sources[0].lines[0].text, "fresh line");
+        assert_eq!(shown.sources[0].provider, super::Provider::LrclibWord);
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the disk entry is untouched");
+        assert!(!recent_has(&client), "an incomplete look is not remembered");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_look_without_lrclib_word_timed_shows_and_remembers_the_stale_entry() {
+        use super::{parse_plain, Lyrics, Provider};
+        let (client, dir, file, old, before) = stale_setup("stale");
+        let fresh = LyricsSet::new(vec![Lyrics::new(Provider::LrclibSynced, parse_plain("fresh line"), None, vec![]).unwrap()], true);
+        let shown = client.finish_look(&finish_query(Some(200)), false, Some(old), fresh);
+        assert_eq!(shown.sources[0].lines[0].text, "old line");
+        assert!(recent_has(&client), "the stale entry is remembered for replays");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the disk entry is untouched");
+        assert_eq!(client.disk.load("finish-id", false, crate::unix_secs()).unwrap().0.sources[0].lines[0].text, "old line");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_complete_look_shows_fresh_and_stores_it_over_the_stale_entry() {
+        let (client, dir, file, old, before) = stale_setup("complete");
+        let fresh = LyricsSet::new(vec![word_timed_lrclib("fresh line")], false);
+        let shown = client.finish_look(&finish_query(Some(200)), false, Some(old), fresh);
+        assert_eq!(shown.sources[0].lines[0].text, "fresh line");
+        assert!(recent_has(&client));
+        // Storing runs on a blocking thread: poll the disk entry until it is replaced.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if client.disk.load("finish-id", false, crate::unix_secs()).is_some_and(|(got, _)| got.sources[0].lines[0].text == "fresh line") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the fresh look was not stored");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_ne!(std::fs::read(&file).unwrap(), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Boundary cases of the same decision, against the same real disk cache.
+    #[tokio::test]
+    async fn an_incomplete_look_with_unusable_lrclib_word_timed_shows_the_stale_entry() {
+        let (client, dir, file, old, before) = stale_setup("unusable");
+        let mut unusable = word_timed_lrclib("fresh line");
+        unusable.lines[0].instrumental = true;
+        let fresh = LyricsSet::new(vec![unusable], true);
+        let shown = client.finish_look(&finish_query(Some(200)), false, Some(old), fresh);
+        assert_eq!(shown.sources[0].lines[0].text, "old line");
+        assert!(recent_has(&client), "the stale entry is remembered for replays");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the disk entry is untouched");
+        assert_eq!(client.disk.load("finish-id", false, crate::unix_secs()).unwrap().0.sources[0].lines[0].text, "old line");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_look_with_another_providers_word_timed_shows_the_stale_entry() {
+        use super::{parse_plain, Lyrics, Provider, Sync};
+        let (client, dir, file, old, before) = stale_setup("other-provider");
+        let mut rich = Lyrics::new(Provider::BLyricsRich, parse_plain("fresh line"), None, vec![]).unwrap();
+        rich.sync = Sync::Word;
+        let fresh = LyricsSet::new(vec![rich], true);
+        let shown = client.finish_look(&finish_query(Some(200)), false, Some(old), fresh);
+        assert_eq!(shown.sources[0].lines[0].text, "old line");
+        assert!(recent_has(&client), "the stale entry is remembered for replays");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the disk entry is untouched");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_complete_look_without_a_length_shows_fresh_but_stores_nothing() {
+        let (client, dir, file, old, before) = stale_setup("no-length");
+        let fresh = LyricsSet::new(vec![word_timed_lrclib("fresh line")], false);
+        // No known length: complete, but not cacheable, so the disk entry stays and
+        // only the replay memory takes the fresh lyrics, as `remember` has always done.
+        let shown = client.finish_look(&finish_query(None), false, Some(old), fresh);
+        assert_eq!(shown.sources[0].lines[0].text, "fresh line");
+        assert!(recent_has(&client));
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the disk entry is untouched");
+        assert_eq!(client.disk.load("finish-id", false, crate::unix_secs()).unwrap().0.sources[0].lines[0].text, "old line");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

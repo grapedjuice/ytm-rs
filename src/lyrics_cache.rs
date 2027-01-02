@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lyrics::{LyricsSet, Provider, SyncKind};
+use crate::lyrics::{LyricsSet, Provider, Sync, SyncKind};
 
-/// Bumped when what an entry holds changes, so old entries read as misses (`Entry::current`).
-const VERSION: u32 = 2;
+/// Bumped when what an entry holds changes, so old entries are judged by `Entry` again
+/// (`Entry::servable`, `Entry::stale`).
+const VERSION: u32 = 3;
 /// Custom lyrics are the user's own data, not a disposable cache: they get their own
 /// version, so bumping the cache's never touches them.
 const CUSTOM_VERSION: u32 = 1;
@@ -34,11 +35,25 @@ struct Entry {
 }
 
 impl Entry {
-    /// Version 1 is from before YouTube Music's own lyrics came with times. Only a song that
-    /// shows no synced lyrics (`shown` says which source does) is looked up again for them,
-    /// to spare the lyrics service.
-    fn current(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> bool {
-        self.version == VERSION || self.version == 1 && shown(&self.video_id, &self.set).is_some_and(|p| p.sync() != SyncKind::Unsynced)
+    /// Whether the entry may still be served at all. The current version always may.
+    /// Version 2, from before LRCLib's word-timed lyrics were a source, may too: it is
+    /// kept, and replaced on disk only by a complete, `cacheable` fresh look (see
+    /// `stale`). Version 1 is from before YouTube Music's own lyrics came with times:
+    /// only a song that shows synced lyrics (`shown` says which source does) keeps it, to
+    /// spare the lyrics service.
+    fn servable(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> bool {
+        self.version == VERSION
+            || self.version == 2
+            || self.version == 1 && shown(&self.video_id, &self.set).is_some_and(|p| p.sync() != SyncKind::Unsynced)
+    }
+
+    /// A version-2 entry with no word-timed lyrics worth showing: a fresh look may find
+    /// LRCLib's, so the caller tries one and keeps these until a complete, `cacheable`
+    /// look is stored over them. Word-timed lyrics from any source are enough to stay
+    /// current and spare the lyrics service; judging by the lines' own timing (`sync`),
+    /// not the provider, also catches rich sources that came back only line-timed.
+    fn stale(&self) -> bool {
+        self.version == 2 && !self.set.sources.iter().any(|l| l.sync == Sync::Word && crate::lyrics::usable(l))
     }
 }
 
@@ -130,12 +145,16 @@ impl DiskCache {
     }
 
     /// The kept lyrics (`Some(empty)` for a kept "no lyrics"), unless there are none, they've
-    /// expired or the file can't be read. Blocking IO: call from `spawn_blocking`.
-    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<LyricsSet> {
+    /// expired or the file can't be read. The `bool` says the entry is stale (see
+    /// `Entry::stale`): it may be shown, but a fresh look should replace it on disk when
+    /// one completes and is `cacheable`. A stale entry stays on disk either way, so a
+    /// failed look loses nothing.
+    /// Blocking IO: call from `spawn_blocking`.
+    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<(LyricsSet, bool)> {
         let path = self.file(video_id, netease)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode::<Entry>(&bytes) {
-            Some(e) if e.current(crate::downloads::chosen_source) && e.video_id == video_id && e.netease == netease => e,
+            Some(e) if e.servable(crate::downloads::chosen_source) && e.video_id == video_id && e.netease == netease => e,
             // A file of another version or that doesn't read is no use to anyone.
             _ => {
                 log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
@@ -151,7 +170,8 @@ impl DiskCache {
         }
         // Its modified time is when it was last used, which is what the sweep trims by.
         crate::cache::touch(&path);
-        Some(entry.set)
+        let stale = entry.stale();
+        Some((entry.set, stale))
     }
 
     /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
@@ -179,7 +199,7 @@ impl DiskCache {
         let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |path, _| {
             std::fs::read(path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
-                !en.current(crate::downloads::chosen_source) || now.saturating_sub(en.saved) >= ttl
+                !en.servable(crate::downloads::chosen_source) || now.saturating_sub(en.saved) >= ttl
             })
         });
         if evicted > 0 {
@@ -225,11 +245,30 @@ mod tests {
         &s.sources[0].lines[0].text
     }
 
+    fn set_with(provider: Provider, sync: Sync) -> LyricsSet {
+        let mut set = set("x");
+        set.sources[0].provider = provider;
+        set.sources[0].sync = sync;
+        set
+    }
+
+    fn entry(version: u32, id: &str, set: LyricsSet) -> Entry {
+        Entry { version, saved: 0, video_id: id.to_owned(), netease: false, set }
+    }
+
+    /// Write `entry` as `id`'s cache file, as a store from an older version would have.
+    fn keep(c: &DiskCache, id: &str, entry: Entry) {
+        std::fs::create_dir_all(&c.dir).unwrap();
+        std::fs::write(c.file(id, false).unwrap(), encode(&entry).unwrap()).unwrap();
+    }
+
     #[test]
     fn stores_then_loads() {
         let c = cache("roundtrip");
         c.store("abc_DEF-123", false, &set("hello"), 10);
-        assert_eq!(text(&c.load("abc_DEF-123", false, 20).unwrap()), "hello");
+        let (got, stale) = c.load("abc_DEF-123", false, 20).unwrap();
+        assert_eq!(text(&got), "hello");
+        assert!(!stale, "just stored, at the current version");
         // Another NetEase setting is another entry.
         assert!(c.load("abc_DEF-123", true, 20).is_none());
         assert!(c.load("other", false, 20).is_none());
@@ -254,7 +293,7 @@ mod tests {
     fn no_lyrics_is_served_within_its_ttl() {
         let c = cache("negative");
         c.store("none", false, &LyricsSet::default(), 0);
-        let got = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'");
+        let got = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'").0;
         assert!(got.sources.is_empty());
         // The longer wait is for lyrics that were found, not for these.
         assert!(c.load("none", false, NONE + 1).is_none());
@@ -310,7 +349,102 @@ mod tests {
         c.sweep_to(1, u64::MAX);
         assert!(c.file("synced", false).unwrap().exists() && !c.file("plain", false).unwrap().exists());
         // Synced lyrics the listener puts after plain ones aren't what shows.
-        assert!(!entry("both", Provider::BLyricsSynced).current(|_, _| Some(Provider::YoutubePlain)));
+        assert!(!entry("both", Provider::BLyricsSynced).servable(|_, _| Some(Provider::YoutubePlain)));
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// Version 2 is from before LRCLib's word-timed lyrics were a source: without any
+    /// word-timed lyrics of its own it is stale, but kept on disk until a complete
+    /// fresh look replaces it.
+    #[test]
+    fn version_2_without_word_timed_lyrics_is_stale_but_kept() {
+        let c = cache("version-2-stale");
+        // Line-timed LRCLib lyrics: a fresh look may find its word-timed ones.
+        keep(&c, "line", entry(2, "line", set_with(Provider::LrclibSynced, Sync::Line)));
+        let (got, stale) = c.load("line", false, 1).unwrap();
+        assert!(stale);
+        assert_eq!(text(&got), "x");
+        // Kept, so a failed fresh look loses nothing and the next load is stale again.
+        assert!(c.file("line", false).unwrap().exists());
+        assert!(c.load("line", false, 2).unwrap().1);
+        // A rich source whose lyrics came back line-timed is stale too: the lines' own
+        // timing decides, not the provider.
+        keep(&c, "rich-line", entry(2, "rich-line", set_with(Provider::BLyricsRich, Sync::Line)));
+        assert!(c.load("rich-line", false, 1).unwrap().1);
+        // Plain lyrics likewise.
+        keep(&c, "plain", entry(2, "plain", set_with(Provider::YoutubePlain, Sync::None)));
+        assert!(c.load("plain", false, 1).unwrap().1);
+        // Word-timed lyrics already there, from any source: not stale.
+        keep(&c, "rich-word", entry(2, "rich-word", set_with(Provider::BLyricsRich, Sync::Word)));
+        assert!(!c.load("rich-word", false, 1).unwrap().1);
+        keep(&c, "lrclib-word", entry(2, "lrclib-word", set_with(Provider::LrclibWord, Sync::Word)));
+        assert!(!c.load("lrclib-word", false, 1).unwrap().1);
+        // Word-timed lines nobody sings are no use to anyone: still stale.
+        let mut unusable = set_with(Provider::BLyricsRich, Sync::Word);
+        unusable.sources[0].lines[0].instrumental = true;
+        keep(&c, "instrumental", entry(2, "instrumental", unusable));
+        assert!(c.load("instrumental", false, 1).unwrap().1);
+        // Version 1 is judged as before, and never stale.
+        keep(&c, "v1", entry(1, "v1", set_with(Provider::BLyricsSynced, Sync::Line)));
+        assert!(!c.load("v1", false, 1).unwrap().1);
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// A stale entry expires like any other, by the found/no-lyrics TTL its contents earn.
+    #[test]
+    fn stale_entries_expire_and_empty_ones_by_the_shorter_ttl() {
+        let c = cache("version-2-expiry");
+        keep(&c, "line", entry(2, "line", set_with(Provider::LrclibSynced, Sync::Line)));
+        assert!(c.load("line", false, FOUND - 1).unwrap().1);
+        assert!(c.load("line", false, FOUND).is_none());
+        assert!(!c.file("line", false).unwrap().exists());
+        keep(&c, "none", entry(2, "none", LyricsSet::default()));
+        let (got, stale) = c.load("none", false, NONE - 1).unwrap();
+        assert!(got.sources.is_empty() && stale);
+        assert!(c.load("none", false, NONE).is_none());
+        assert!(!c.file("none", false).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// The sweep keeps a stale entry until it expires, then drops it like any other:
+    /// `load` and the sweep judge an entry the same way.
+    #[test]
+    fn sweep_keeps_stale_entries_until_they_expire() {
+        let c = cache("version-2-sweep");
+        keep(&c, "line", entry(2, "line", set_with(Provider::LrclibSynced, Sync::Line)));
+        keep(&c, "word", entry(2, "word", set_with(Provider::LrclibWord, Sync::Word)));
+        keep(&c, "none", entry(2, "none", LyricsSet::default()));
+        c.sweep_to(1, u64::MAX);
+        assert!(c.file("line", false).unwrap().exists() && c.file("word", false).unwrap().exists());
+        // The empty entry goes by the shorter no-lyrics TTL.
+        c.sweep_to(NONE, u64::MAX);
+        assert!(!c.file("none", false).unwrap().exists() && c.file("line", false).unwrap().exists());
+        c.sweep_to(FOUND, u64::MAX);
+        assert!(!c.file("line", false).unwrap().exists() && !c.file("word", false).unwrap().exists());
+        // A version from the future is no use to anyone, sweep included.
+        keep(&c, "future", entry(VERSION + 1, "future", set("x")));
+        c.sweep_to(1, u64::MAX);
+        assert!(!c.file("future", false).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// Stale only spares an entry the version check: over the cap, the least recently
+    /// used still go, stale or not.
+    #[test]
+    fn sweep_evicts_stale_entries_over_the_cap() {
+        let c = cache("version-2-cap");
+        for (i, id) in ["oldest", "newest"].into_iter().enumerate() {
+            let mut set = set_with(Provider::LrclibSynced, Sync::Line);
+            set.sources[0].lines[0].text = "x".repeat(2000 + i);
+            keep(&c, id, entry(2, id, set));
+            // Used one a minute apart, in this order.
+            let f = std::fs::File::options().write(true).open(c.file(id, false).unwrap()).unwrap();
+            f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + 60 * i as u64)).unwrap();
+        }
+        let newest = std::fs::metadata(c.file("newest", false).unwrap()).unwrap().len();
+        c.sweep_to(1, newest);
+        assert!(!c.file("oldest", false).unwrap().exists());
+        assert!(c.file("newest", false).unwrap().exists());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 

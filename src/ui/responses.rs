@@ -44,7 +44,12 @@ impl App {
                         self.queue.clear_live(&id);
                     }
                 }
-                AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => self.listening.end(crate::history::End::Done),
+                // A guest's copy of the room's song played out (it plays ahead of the host):
+                // the jam's sync starts it again while the host is still on that song.
+                AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {
+                    self.jam.finished = true;
+                    self.listening.end(crate::history::End::Done);
+                }
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();
                     self.sleep_at_song_end();

@@ -679,12 +679,10 @@ impl App {
             Resp::Lyrics { video_id, lyrics, custom, edit } => {
                 self.lyrics_ask.got(&video_id);
                 // A look already on its way when custom lyrics were saved or reset comes
-                // back from before: it must not replace what the user picked or reset. Nor may
-                // one from before a service was switched on replace the lyrics asked for since.
-                let own = custom || self.lyrics_custom;
-                if super::lyrics_ask::outdated(&lyrics, &video_id, self.lyrics.as_ref(), own, crate::lyrics::switched_off()) {
-                    log::info!("lyrics: an older answer for {video_id} left out, a service switched on since wasn't asked");
-                } else if self.playing_id() == Some(video_id.as_str()) && self.lyric_edits.current(&video_id, edit) {
+                // back from before: it must not replace what the user picked or reset.
+                if self.playing_id() == Some(video_id.as_str()) && self.lyric_edits.current(&video_id, edit) {
+                    let own = custom || self.lyrics_custom;
+                    let lyrics = super::lyrics_ask::joined(lyrics, &video_id, self.lyrics.take(), own, crate::lyrics::switched_off());
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();

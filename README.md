@@ -164,7 +164,7 @@ Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS 
 
 The [flake](flake.nix) builds Aeri from source on x86_64 and aarch64 Linux. It has three packages:
 
-- `aeri`: the newest stable release. This is the default. `ytm-rs`, the package's old name, still works and is the same package.
+- `aeri`: the newest stable release. This is the default. `ytm-rs`, the package's old name, still works and is the same package, but Nix shows a warning that tells you to use `aeri`.
 - `aeri-nightly`: the newest nightly release.
 - `aeri-edge`: the commit the flake is at (`main`, or the branch or tag you point it at).
 

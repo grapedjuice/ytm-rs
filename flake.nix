@@ -39,8 +39,9 @@
       packages = forAllSystems (system: {
         # Newest stable release, built from the stable branch.
         aeri = packageOf system aeri-stable;
-        # The package's name before the app was renamed: the same as aeri.
-        ytm-rs = self.packages.${system}.aeri;
+        # The package's name before the app was renamed: the same as aeri,
+        # with a warning to switch to aeri.
+        ytm-rs = (pkgs system).lib.warn "ytm-rs is now aeri: use packages.${system}.aeri (or default) in the future" self.packages.${system}.aeri;
         # Newest nightly, built from the nightly branch.
         aeri-nightly = packageOf system aeri-nightly;
         # This checkout: main, or the commit the flake is at.
@@ -56,10 +57,7 @@
           type = "app";
           program = "${self.packages.${system}.aeri}/bin/ytm-rs";
         };
-        ytm-rs = {
-          type = "app";
-          program = "${self.packages.${system}.ytm-rs}/bin/ytm-rs";
-        };
+        ytm-rs = (pkgs system).lib.warn "ytm-rs is now aeri: use apps.${system}.aeri (or default) in the future" self.apps.${system}.aeri;
         aeri-nightly = {
           type = "app";
           program = "${self.packages.${system}.aeri-nightly}/bin/ytm-rs";

@@ -316,8 +316,8 @@ pub enum Action {
     /// Re-shuffle the upcoming songs in the queue without turning shuffle off.
     Reshuffle,
     Play(Vec<Track>, usize),
-    /// The songs a list was narrowed to: they stay the whole queue, however much more of
-    /// the list comes in.
+    /// A list in a local sort order, or a search's Songs Play button: the songs given stay
+    /// the whole queue, rather than taking the page's row order or pages still to come.
     PlayFound(Vec<Track>, usize),
     PlayOffline(Vec<Track>, usize),
     /// A song shelf's Play all button: its visible songs in order, replacing the queue.

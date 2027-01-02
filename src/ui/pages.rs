@@ -296,9 +296,18 @@ fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, start: impl F
 
 /// A list's Play button: all of it from the top, in the order it's sorted on `page`.
 fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
+    play_from(find, page, tracks, None)
+}
+
+/// Queue all of `tracks` in `page`'s sort order — narrowing with the find box only changes
+/// which rows are on screen — from the top (`None`) or from `tracks[row]`.
+fn play_from(find: &ListFind, page: &Page, tracks: &[Track], row: Option<usize>) -> Action {
     match find.sorted(page, tracks) {
-        Some(order) => Action::PlayFound(order.iter().map(|&i| tracks[i].clone()).collect(), 0),
-        None => Action::Play(tracks.to_vec(), 0),
+        Some(order) => {
+            let at = row.and_then(|i| order.iter().position(|&r| r == i)).unwrap_or(0);
+            Action::PlayFound(order.iter().map(|&r| tracks[r].clone()).collect(), at)
+        }
+        None => Action::Play(tracks.to_vec(), row.unwrap_or(0)),
     }
 }
 
@@ -435,8 +444,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let dur_w = widgets::list_dur_w(ui, tracks);
     // Only the whole list in its own order has an order to change. Hidden explicit songs
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
-    let reordered = find.reordered(page);
-    let movable = movable && !selecting && !find.searching(page) && !reordered;
+    let movable = movable && !selecting && !find.searching(page) && !find.reordered(page);
     let n = shown.as_ref().map_or(tracks.len(), |s| s.len());
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
@@ -478,13 +486,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             // A run of picks is of the rows on show, in their order on screen.
             let click = widgets::row_click(ui, &resp, rows.transfer_pick, selecting, sel.active);
             if sel.click(page, i, shown.as_deref(), click) {
-                if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
-                    // What's on show plays, in its order. (Hidden explicit songs alone: the queue
-                    // leaves those out.)
-                    acts.push(rows.play(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k)));
-                } else {
-                    acts.push(rows.play(Action::Play(tracks.to_vec(), i)));
-                }
+                acts.push(rows.play(play_from(find, page, tracks, Some(i))));
             }
         });
     });
@@ -8557,5 +8559,268 @@ mod shortcut_table_tests {
         assert_eq!(find_combo(&other, crate::tr!("settings-shortcut-shuffle")), ["S"]);
         assert!(find_combo(&other, crate::tr!("settings-shortcut-open-settings")).is_empty());
         assert!(zoom_desc(false).contains(crate::tr!("settings-ctrl")));
+    }
+}
+
+#[cfg(test)]
+mod list_play_tests {
+    use std::collections::HashSet;
+
+    use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+    use super::{ListCtx, ListFind, Page, Rows, Selection, Sort, list, play_all, play_from};
+    use crate::model::{Link, Track};
+    use crate::ui::{Action, LibTab, actions::picked_track, widgets};
+
+    fn track(title: &str, artist: &str) -> Track {
+        Track {
+            id: title.to_owned(),
+            title: title.to_owned(),
+            artists: vec![Link { name: artist.to_owned(), id: None }],
+            ..Track::default()
+        }
+    }
+
+    /// Long enough (`>= 12`) for `ListFind` to show its search box, with `tracks[0]` sorting
+    /// last by title so sorted index `0` differs from `tracks[0]`'s sorted position.
+    fn songs() -> Vec<Track> {
+        vec![
+            track("Zulu", "Daft Punk"),
+            track("Bravo", "Angèle"),
+            track("Echo", "Dua Lipa"),
+            track("Alpha", "Daft Punk"),
+            track("Delta", "Other"),
+            track("Foxtrot", "Other"),
+            track("Golf", "Other"),
+            track("Hotel", "Other"),
+            track("India", "Other"),
+            track("Juliet", "Other"),
+            track("Kilo", "Other"),
+            track("Lima", "Other"),
+        ]
+    }
+
+    fn rows(transfer_pick: bool) -> Rows {
+        Rows {
+            current: widgets::PlayingSong::default(),
+            playing: false,
+            accent: Color32::WHITE,
+            now: 0.0,
+            hide_explicit: false,
+            hiding: Default::default(),
+            replays: false,
+            transfer_pick,
+            artist_column: false,
+        }
+    }
+
+    fn find_with_query(page: &Page, tracks: &[Track], query: &str) -> ListFind {
+        let ctx = egui::Context::default();
+        let mut find = ListFind::default();
+        let screen = Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+        let focus = Modifiers::COMMAND | Modifiers::SHIFT;
+        ctx.run_ui(
+            RawInput {
+                screen_rect: screen,
+                events: vec![
+                    Event::ModifiersChanged(focus),
+                    Event::Key { key: Key::F, physical_key: None, pressed: true, repeat: false, modifiers: focus },
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                find.show(ui, page, tracks, 260.0);
+            },
+        )
+        .textures_delta
+        .clear();
+        ctx.run_ui(
+            RawInput {
+                screen_rect: screen,
+                events: vec![Event::ModifiersChanged(Modifiers::NONE), Event::Text(query.to_owned())],
+                ..Default::default()
+            },
+            |ui| {
+                find.show(ui, page, tracks, 260.0);
+            },
+        )
+        .textures_delta
+        .clear();
+        assert!(find.searching(page), "find query {query:?} did not stick");
+        find
+    }
+
+    fn ids(tracks: &[Track]) -> Vec<&str> {
+        tracks.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn unsorted_list_with_find_active_queues_all_tracks_at_full_list_index() {
+        let page = Page::Playlist("PL1".into());
+        let tracks = songs();
+        let find = find_with_query(&page, &tracks, "daft");
+        let shown = find.rows(&page, &tracks).expect("narrowed by query");
+        assert_eq!(&*shown, &[0, 3]);
+
+        // Clicking the second visible match (`k = 1` -> `i = 3`, "Alpha") emits `Action::Play`
+        // with the full underlying list and full-list index `3`, preserving the active query.
+        let act = play_from(&find, &page, &tracks, Some(shown[1]));
+        assert!(find.searching(&page));
+        assert_eq!(picked_track(&act).unwrap().id, "Alpha");
+        match &act {
+            Action::Play(queued, at) => {
+                assert_eq!(*at, 3);
+                assert_eq!(ids(queued), ids(&tracks));
+                assert_eq!(queued[*at].id, "Alpha");
+            }
+            _ => panic!("expected Action::Play"),
+        }
+    }
+
+    #[test]
+    fn sorted_list_with_find_active_queues_full_sorted_order_at_clicked_position() {
+        let tracks = songs();
+
+        // Title sort: "Alpha" (3) is first (`0`), "Zulu" (0) is last (`11`).
+        let playlist = Page::Playlist("PL1".into());
+        let mut by_title = find_with_query(&playlist, &tracks, "daft");
+        by_title.set_sort(&playlist, Sort::Title);
+        let shown = by_title.rows(&playlist, &tracks).expect("narrowed and sorted");
+        assert_eq!(&*shown, &[3, 0]);
+
+        // Clicking `i = 0` ("Zulu", visible row `k = 1`) must resolve its sorted position (`11`),
+        // not sorted index `0` ("Alpha"), and queue all 12 songs in Title order.
+        let act = play_from(&by_title, &playlist, &tracks, Some(shown[1]));
+        assert!(by_title.searching(&playlist));
+        assert_eq!(picked_track(&act).unwrap().id, "Zulu");
+        match &act {
+            Action::PlayFound(queued, at) => {
+                assert_eq!(queued.len(), tracks.len());
+                assert_eq!(*at, 11);
+                assert_eq!(queued[0].id, "Alpha");
+                assert_eq!(queued[*at].id, "Zulu");
+            }
+            _ => panic!("expected Action::PlayFound"),
+        }
+
+        // Reversed sort on a Library song tab: `tracks` reversed in full, starting at "Alpha" (`8`).
+        let history = Page::Library(LibTab::History);
+        let mut reversed = find_with_query(&history, &tracks, "daft");
+        reversed.set_sort(&history, Sort::Reversed);
+        let shown = reversed.rows(&history, &tracks).expect("narrowed and reversed");
+        assert_eq!(&*shown, &[3, 0]);
+
+        let act = play_from(&reversed, &history, &tracks, Some(shown[0]));
+        assert_eq!(picked_track(&act).unwrap().id, "Alpha");
+        match &act {
+            Action::PlayFound(queued, at) => {
+                let expected: Vec<&str> = tracks.iter().rev().map(|t| t.id.as_str()).collect();
+                assert_eq!(ids(queued), expected);
+                assert_eq!(*at, 8);
+                assert_eq!(queued[*at].id, "Alpha");
+            }
+            _ => panic!("expected Action::PlayFound"),
+        }
+    }
+
+    #[test]
+    fn play_all_with_find_active_starts_at_top_of_full_or_sorted_list() {
+        let page = Page::Playlist("PL1".into());
+        let tracks = songs();
+        // Query matches only "Echo" (`tracks[2]`), neither index `0` ("Zulu") nor sorted `0` ("Alpha").
+        let mut find = find_with_query(&page, &tracks, "echo");
+        assert_eq!(find.rows(&page, &tracks).as_deref(), Some(&[2][..]));
+
+        let unsorted = play_all(&find, &page, &tracks);
+        assert_eq!(picked_track(&unsorted).unwrap().id, "Zulu");
+        match &unsorted {
+            Action::Play(queued, at) => {
+                assert_eq!(*at, 0);
+                assert_eq!(ids(queued), ids(&tracks));
+                assert_eq!(queued[0].id, "Zulu");
+            }
+            _ => panic!("expected Action::Play"),
+        }
+
+        find.set_sort(&page, Sort::Title);
+        let sorted = play_all(&find, &page, &tracks);
+        assert_eq!(picked_track(&sorted).unwrap().id, "Alpha");
+        match &sorted {
+            Action::PlayFound(queued, at) => {
+                assert_eq!(*at, 0);
+                assert_eq!(queued.len(), tracks.len());
+                assert_eq!(queued[0].id, "Alpha");
+            }
+            _ => panic!("expected Action::PlayFound"),
+        }
+    }
+
+    #[test]
+    fn clicking_filtered_list_row_plays_full_list_and_keeps_query_and_transfer_pick() {
+        let page = Page::Playlist("PL1".into());
+        let tracks = songs();
+        let liked = HashSet::new();
+        let plain = |_: usize, _: &Track| None;
+
+        for (sort, transfer_pick, expected_id, expected_at) in [
+            (Sort::Default, false, "Alpha", 3),
+            (Sort::Title, false, "Zulu", 11),
+            (Sort::Title, true, "Zulu", 11),
+        ] {
+            let mut find = find_with_query(&page, &tracks, "daft");
+            find.set_sort(&page, sort);
+            let ctx = egui::Context::default();
+            let rows_ctx = rows(transfer_pick);
+            let mut sel = Selection::default();
+            let mut drag = None;
+            let mut acts = Vec::new();
+            let (mut top, mut row_h) = (0.0, 56.0);
+
+            let screen = Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+            // Initial layout pass, then press and release on the second visible match (`k = 1`).
+            ctx.run_ui(RawInput { screen_rect: screen, ..Default::default() }, |ui| {
+                top = ui.cursor().top();
+                row_h = widgets::row_height(ui);
+                list(ui, &rows_ctx, &liked, &tracks, true, plain, ListCtx { sel: &mut sel, find: &find, drag: &mut drag, movable: false, page: &page, own: false, album: None, playlist_numbers: false }, &mut acts);
+            })
+            .textures_delta
+            .clear();
+
+            let target = pos2(120.0, top + row_h + 14.0);
+            for events in [
+                vec![Event::PointerMoved(target), Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }],
+                vec![Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }],
+            ] {
+                ctx.run_ui(RawInput { screen_rect: screen, events, ..Default::default() }, |ui| {
+                    list(ui, &rows_ctx, &liked, &tracks, true, plain, ListCtx { sel: &mut sel, find: &find, drag: &mut drag, movable: false, page: &page, own: false, album: None, playlist_numbers: false }, &mut acts);
+                })
+                .textures_delta
+                .clear();
+            }
+
+            assert!(find.searching(&page));
+            assert_eq!(acts.len(), 1);
+            if transfer_pick {
+                match &acts[0] {
+                    Action::TransferPick(t) => assert_eq!(t.id, expected_id),
+                    _ => panic!("expected Action::TransferPick"),
+                }
+            } else {
+                assert_eq!(picked_track(&acts[0]).unwrap().id, expected_id);
+                match (&acts[0], sort) {
+                    (Action::Play(queued, at), Sort::Default) => {
+                        assert_eq!(*at, expected_at);
+                        assert_eq!(queued.len(), tracks.len());
+                        assert_eq!(queued[*at].id, expected_id);
+                    }
+                    (Action::PlayFound(queued, at), Sort::Title) => {
+                        assert_eq!(*at, expected_at);
+                        assert_eq!(queued.len(), tracks.len());
+                        assert_eq!(queued[*at].id, expected_id);
+                    }
+                    _ => panic!("unexpected action variant for {sort:?}"),
+                }
+            }
+        }
     }
 }

@@ -916,7 +916,14 @@ fn sync(app: &mut App) {
         return;
     }
     if tick.playing != app.playing() {
-        app.audio.send(if tick.playing { AudioCmd::Resume } else { AudioCmd::Pause });
+        if tick.playing {
+            app.resume_play();
+            if app.buffering {
+                return;
+            }
+        } else {
+            app.audio.send(AudioCmd::Pause);
+        }
     }
     let live = app.is_live();
     let pos = app.audio.status.position_smooth();

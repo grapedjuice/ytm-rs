@@ -139,7 +139,7 @@ fn play_on(app: &mut App) {
     if app.resume_at.is_some() && !app.jam.guest() && !app.phone_plays() {
         app.toggle();
     } else {
-        app.audio.send(AudioCmd::Resume);
+        app.resume_play();
     }
 }
 

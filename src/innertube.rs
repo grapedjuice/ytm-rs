@@ -411,7 +411,7 @@ fn hls_segments(media: &str) -> (Vec<(f64, String)>, f64) {
     (p.segments, p.duration_s)
 }
 
-/// A video's H.264 in fragmented MP4, the only video this app decodes.
+/// A video's H.264 in fragmented MP4 (or live HLS MPEG-TS), the only video this app decodes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoStream {
     pub url: String,
@@ -427,10 +427,12 @@ pub struct VideoStream {
     /// The one its URL was made for.
     pub user_agent: String,
     /// The player's HLS master playlist, where the file's URL is refused partway (see
-    /// [`hls_video`]); `None` for a stream from elsewhere.
+    /// [`hls_video`]) or for live broadcasts; `None` for a stream from elsewhere.
     pub hls: Option<String>,
     /// What its URL was made for; `None` for a stream from elsewhere.
     pub made_for: Option<std::sync::Arc<MadeFor>>,
+    /// True when `url` is a live HLS media playlist (`#EXT-X-MEDIA-SEQUENCE`) rather than a file.
+    pub live: bool,
 }
 
 /// The player plays the video, but has no H.264 of it.
@@ -456,16 +458,89 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
         .max_by_key(|f| (f["height"].as_u64(), std::cmp::Reverse(f["fps"].as_u64())))
         .and_then(|f| {
             let (_, init_end) = range(&f["initRange"])?;
-            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])?, user_agent: UA.to_owned(), hls: None, made_for: None })
+            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])?, user_agent: UA.to_owned(), hls: None, made_for: None, live: false })
         })
 }
 
+pub(crate) fn resolve_hls_playlist(base: &reqwest::Url, media: &str) -> anyhow::Result<HlsPlaylist> {
+    let mut playlist = hls_playlist(media);
+    for (_, url) in &mut playlist.segments {
+        let resolved = base.join(url)?;
+        anyhow::ensure!(matches!(resolved.scheme(), "http" | "https"), "unsupported HLS segment URL");
+        *url = resolved.into();
+    }
+    Ok(playlist)
+}
+
+pub(crate) async fn hls_live_playlist(http: &reqwest::Client, media_url: &str, user_agent: &str) -> anyhow::Result<HlsPlaylist> {
+    let r = http
+        .get(media_url)
+        .header("User-Agent", user_agent)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(reqwest::Error::without_url)?;
+    let base = r.url().clone();
+    let media = r.text().await.map_err(reqwest::Error::without_url)?;
+    resolve_hls_playlist(&base, &media)
+}
+
 pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, max_height: u64) -> anyhow::Result<VideoStream> {
-    let resp = player(http, video_id, visitor_data).await?;
+    video_stream_with(http, video_id, visitor_data, max_height, &VISIONOS, "visionOS").await
+}
+
+/// [`video_stream`] as iOS Producer, for live stations or Made for Kids streams visionOS refuses.
+pub async fn ios_producer_video_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, max_height: u64) -> anyhow::Result<VideoStream> {
+    video_stream_with(http, video_id, visitor_data, max_height, &IOS_PRODUCER, "iOS Producer").await
+}
+
+async fn video_stream_with(
+    http: &reqwest::Client,
+    video_id: &str,
+    visitor_data: &str,
+    max_height: u64,
+    client: &Client,
+    client_label: &str,
+) -> anyhow::Result<VideoStream> {
+    let resp = player_with(http, video_id, visitor_data, client).await?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let mut stream = pick_video(formats, max_height).ok_or(NoH264)?;
-    stream.hls = resp["streamingData"]["hlsManifestUrl"].as_str().map(str::to_owned);
-    Ok(stream)
+    if let Some(mut stream) = pick_video(formats, max_height) {
+        stream.user_agent = client.ua.to_owned();
+        stream.hls = resp["streamingData"]["hlsManifestUrl"].as_str().map(str::to_owned);
+        return Ok(stream);
+    }
+    if resp["videoDetails"]["isLive"] == true
+        && let Some(master_url) = resp["streamingData"]["hlsManifestUrl"].as_str()
+    {
+        let r = http
+            .get(master_url)
+            .header("User-Agent", client.ua)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(reqwest::Error::without_url)?;
+        let base = r.url().clone();
+        let master = r.text().await.map_err(reqwest::Error::without_url)?;
+        let (uri, width, height) = hls_video_variant_dims(&master, max_height as u32).ok_or(NoH264)?;
+        let media_url = base.join(&uri)?.into();
+        log::info!("{client_label}: {video_id} live HLS video {width}x{height}");
+        return Ok(VideoStream {
+            url: media_url,
+            itag: 0,
+            size: None,
+            width,
+            height,
+            init_end: 0,
+            index: (0, 0),
+            user_agent: client.ua.to_owned(),
+            hls: Some(master_url.to_owned()),
+            made_for: None,
+            live: true,
+        });
+    }
+    Err(NoH264.into())
 }
 
 /// The video's H.264 as HLS segments, each one's start (s) and URL: what plays where
@@ -485,15 +560,16 @@ pub async fn hls_video(http: &reqwest::Client, master_url: &str, user_agent: &st
     Ok(playlist.segments)
 }
 
-/// The URI of the H.264 variant in an HLS master playlist that's `height` tall, or else the
-/// tallest under it; of two as tall, the lower frame rate (as [`pick_video`]). With its height.
-fn hls_video_variant(master: &str, height: u32) -> Option<(String, u32)> {
+/// The URI and dimensions `(uri, width, height)` of the H.264 variant in an HLS master playlist
+/// that's `height` tall, or else the tallest under it; of two as tall, the lower frame rate (as
+/// [`pick_video`]).
+fn hls_video_variant_dims(master: &str, height: u32) -> Option<(String, u32, u32)> {
     let attr = |l: &str, name: &str| {
         let v = &l[l.find(&format!("{name}="))? + name.len() + 1..];
         Some(v.split(',').next()?.trim_matches('"').to_owned())
     };
     let mut lines = master.lines().map(str::trim);
-    let mut best: Option<(u32, std::cmp::Reverse<u32>, String)> = None;
+    let mut best: Option<(u32, std::cmp::Reverse<u32>, u32, u32, String)> = None;
     while let Some(l) = lines.next() {
         let Some(inf) = l.strip_prefix("#EXT-X-STREAM-INF:") else { continue };
         let Some(uri) = lines.next().filter(|u| !u.is_empty() && !u.starts_with('#')) else { continue };
@@ -502,15 +578,27 @@ fn hls_video_variant(master: &str, height: u32) -> Option<(String, u32)> {
         if !codecs.split(',').any(|c| c.starts_with("avc1")) {
             continue;
         }
-        let Some(h) = attr(inf, "RESOLUTION").and_then(|r| r.split_once('x')?.1.parse::<u32>().ok()).filter(|&h| h <= height) else { continue };
+        let Some((w, h)) = attr(inf, "RESOLUTION")
+            .and_then(|r| r.split_once('x').map(|(w, h)| (w.parse::<u32>().ok(), h.parse::<u32>().ok())))
+            .and_then(|(w, h)| w.zip(h))
+            .filter(|&(_, h)| h <= height)
+        else {
+            continue;
+        };
         let fps = attr(inf, "FRAME-RATE").and_then(|f| f.parse::<f64>().ok()).map_or(0, |f| f.round() as u32);
         // The file's own height first, then the tallest; of the same, the lower frame rate.
         let key = (if h == height { u32::MAX } else { h }, std::cmp::Reverse(fps));
-        if best.as_ref().is_none_or(|(bh, bf, _)| key > (*bh, *bf)) {
-            best = Some((key.0, key.1, uri.to_owned()));
+        if best.as_ref().is_none_or(|(bh, bf, ..)| key > (*bh, *bf)) {
+            best = Some((key.0, key.1, w, h, uri.to_owned()));
         }
     }
-    best.map(|(h, _, uri)| (uri, if h == u32::MAX { height } else { h }))
+    best.map(|(_, _, w, h, uri)| (uri, w, h))
+}
+
+/// The URI of the H.264 variant in an HLS master playlist that's `height` tall, or else the
+/// tallest under it; of two as tall, the lower frame rate (as [`pick_video`]). With its height.
+fn hls_video_variant(master: &str, height: u32) -> Option<(String, u32)> {
+    hls_video_variant_dims(master, height).map(|(uri, _, h)| (uri, h))
 }
 
 /// A client the player is asked as, with the profile yt-dlp uses for it
@@ -757,6 +845,40 @@ mod tests {
         assert_eq!(hls_video_variant(master, 720), Some(("https://m/544".to_owned(), 544)));
         assert_eq!(hls_video_variant(master, 200), Some(("https://m/182a".to_owned(), 182)));
         assert_eq!(hls_video_variant(master, 100), None);
+    }
+
+    #[test]
+    fn live_hls_variant_dims_and_playlist_resolution() {
+        let master = "#EXTM3U\n\
+            #EXT-X-MEDIA:URI=\"https://m/234/index.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Default\",DEFAULT=YES\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=630239,CODECS=\"avc1.4D4015,mp4a.40.2\",RESOLUTION=426x240,FRAME-RATE=30,AUDIO=\"234\"\n\
+            variants/240.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1209862,CODECS=\"avc1.4D401E,mp4a.40.2\",RESOLUTION=640x360,FRAME-RATE=30,AUDIO=\"234\"\n\
+            variants/360.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=2969452,CODECS=\"avc1.4D401F,mp4a.40.2\",RESOLUTION=1280x720,FRAME-RATE=30,AUDIO=\"234\"\n\
+            variants/720.m3u8\n";
+        assert_eq!(hls_video_variant_dims(master, 720), Some(("variants/720.m3u8".to_owned(), 1280, 720)));
+        assert_eq!(hls_video_variant_dims(master, 480), Some(("variants/360.m3u8".to_owned(), 640, 360)));
+
+        let base = reqwest::Url::parse("https://manifest.example/live/index.m3u8").unwrap();
+        let media = "#EXTM3U\n\
+            #EXT-X-TARGETDURATION:5\n\
+            #EXT-X-MEDIA-SEQUENCE:42\n\
+            #EXTINF:5.0,\n\
+            seg42.ts\n\
+            #EXTINF:5.0,\n\
+            https://cdn.example/seg43.ts\n";
+        let resolved = resolve_hls_playlist(&base, media).unwrap();
+        assert_eq!(resolved.media_sequence, 42);
+        assert_eq!(resolved.target_duration_s, 5.0);
+        assert!(!resolved.ended);
+        assert_eq!(
+            resolved.segments,
+            vec![
+                (0.0, "https://manifest.example/live/seg42.ts".to_owned()),
+                (5.0, "https://cdn.example/seg43.ts".to_owned()),
+            ]
+        );
     }
 
     #[test]

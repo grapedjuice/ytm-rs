@@ -4554,13 +4554,27 @@ impl Backend {
         let vd = self.api.visitor_data(false).await?;
         let vd = vd.as_str();
         let e = match ask_visionos(crate::proxy::ways(), false, |http, _| async move { innertube::video_stream(&http, video_id, vd, max_height.into()).await }).await {
-            Err(e) if self.api.account().is_some() && video_elsewhere(&e) => e,
+            Err(e) if video_elsewhere(&e) => e,
             Err(e) => return Err(e),
             Ok(mut s) => {
                 s.made_for = Some(Arc::new(innertube::MadeFor::new(vd.to_owned(), &s.url)));
                 return Ok(s);
             }
         };
+        if not_available(&e) {
+            match innertube::ios_producer_video_stream(&self.http(), video_id, vd, max_height.into()).await {
+                Ok(s) => {
+                    log::info!("video of {video_id}: visionOS said {e}; iOS Producer has it");
+                    return Ok(s);
+                }
+                Err(ios) => {
+                    log::info!("video of {video_id}: iOS Producer can't play it either ({ios:#})");
+                }
+            }
+        }
+        if self.api.account().is_none() {
+            return Err(e);
+        }
         match self.ytdlp_video(video_id, max_height, cancel).await {
             Ok(s) => {
                 log::info!("video of {video_id}: visionOS said {e}; yt-dlp has it");
@@ -4603,7 +4617,7 @@ impl Backend {
                 }
             })?;
             log::info!("yt-dlp: {video_id} video itag {}", v.itag);
-            anyhow::Ok(innertube::VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent, hls: None, made_for: None })
+            anyhow::Ok(innertube::VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent, hls: None, made_for: None, live: false })
         };
         listed_or_run(listed().map(pick).transpose()?, run, open, cancel).await
     }

@@ -192,10 +192,24 @@ impl Drop for Shared {
 }
 
 /// Live HLS segments held at most (about a minute): a paused stream stops downloading there.
-const MAX_LIVE_SEGMENTS: usize = 12;
+pub(crate) const MAX_LIVE_SEGMENTS: usize = 12;
 
 /// How long a live playlist may go without listing anything new before it counts as failing.
 const LIVE_QUIET: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(60) };
+
+/// Where live audio playback is on the HLS broadcast timeline, for lip-syncing live video.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveSync {
+    pub seq: u64,
+    pub audio_pos: f64,
+    pub media_ts: Option<f64>,
+}
+
+pub(crate) struct LiveSegment {
+    pub seq: u64,
+    pub data: Bytes,
+    pub pts: Option<f64>,
+}
 
 /// Bounded queue of live HLS audio segments pushed by the playlist poller and consumed by `HlsSource`.
 pub struct LiveBuffer {
@@ -204,7 +218,8 @@ pub struct LiveBuffer {
 }
 
 struct LiveInner {
-    queue: std::collections::VecDeque<Bytes>,
+    queue: std::collections::VecDeque<LiveSegment>,
+    sync: Option<LiveSync>,
     ended: bool,
     cancelled: bool,
     error: Option<String>,
@@ -215,6 +230,7 @@ impl LiveBuffer {
         Self {
             inner: Mutex::new(LiveInner {
                 queue: std::collections::VecDeque::new(),
+                sync: None,
                 ended: false,
                 cancelled: false,
                 error: None,
@@ -223,13 +239,26 @@ impl LiveBuffer {
         }
     }
 
-    pub(crate) fn push(&self, data: Bytes) {
+    pub(crate) fn push_segment(&self, seq: u64, data: Bytes, pts: Option<f64>) {
         let mut inner = self.inner.lock().unwrap();
         if inner.cancelled || inner.ended {
             return;
         }
-        inner.queue.push_back(data);
+        inner.queue.push_back(LiveSegment { seq, data, pts });
         self.ready.notify_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push(&self, data: Bytes) {
+        self.push_segment(0, data, None);
+    }
+
+    pub(crate) fn set_sync(&self, sync: LiveSync) {
+        self.inner.lock().unwrap().sync = Some(sync);
+    }
+
+    pub fn sync(&self) -> Option<LiveSync> {
+        self.inner.lock().unwrap().sync
     }
 
     /// Holds all it should until some of it is played.
@@ -253,7 +282,7 @@ impl LiveBuffer {
     }
 
     /// Waits for and returns the next segment, `Ok(None)` when the broadcast ends, or `Err` on failure/cancel.
-    pub fn pop(&self) -> anyhow::Result<Option<Bytes>> {
+    pub(crate) fn pop_segment(&self) -> anyhow::Result<Option<LiveSegment>> {
         let mut inner = self.inner.lock().unwrap();
         loop {
             if inner.cancelled {
@@ -270,6 +299,12 @@ impl LiveBuffer {
             }
             inner = self.ready.wait(inner).unwrap();
         }
+    }
+
+    /// Waits for and returns the next segment's bytes, `Ok(None)` when the broadcast ends, or `Err` on failure/cancel.
+    #[cfg(test)]
+    pub fn pop(&self) -> anyhow::Result<Option<Bytes>> {
+        self.pop_segment().map(|o| o.map(|s| s.data))
     }
 }
 
@@ -1132,7 +1167,7 @@ async fn run_live_hls(
     let LiveHls { mut media_url, media_sequence, mut target_duration_s, initial_segments, mut transport_stream } = live_hls;
     let fetch_seg = |client: reqwest::Client, url: String, ua: String, ts: bool| async move {
         let data = fetch(&client, &url, &ua, Range::Whole).await?;
-        if ts { crate::hls::unpack_audio(&data) } else { Ok(data) }
+        if ts { crate::hls::unpack_audio_with_pts(&data) } else { Ok((data, None)) }
     };
     let mut next_seq = media_sequence;
     for url in initial_segments {
@@ -1141,8 +1176,8 @@ async fn run_live_hls(
             r = fetch_seg(http.clone(), url, ua.clone(), transport_stream) => r,
         };
         match res {
-            Ok(data) => {
-                live.push(data);
+            Ok((data, pts)) => {
+                live.push_segment(next_seq, data, pts);
                 next_seq += 1;
             }
             // Asked for again below.
@@ -1261,9 +1296,9 @@ async fn run_live_hls(
                 r = fetch_seg(http.clone(), url.clone(), ua.clone(), transport_stream) => r,
             };
             match res {
-                Ok(data) => {
+                Ok((data, pts)) => {
                     consecutive_seg_failures = 0;
-                    live.push(data);
+                    live.push_segment(seq, data, pts);
                     next_seq = seq + 1;
                 }
                 Err(e) => {
@@ -1316,7 +1351,7 @@ async fn run_live_hls(
 
 /// The segment to go on from, `next` so far, where a live playlist now lists `len` from
 /// `first`. A broadcast that restarts counts from the beginning again: its last few then.
-fn resumes_at(next: u64, first: u64, len: u64) -> u64 {
+pub(crate) fn resumes_at(next: u64, first: u64, len: u64) -> u64 {
     let end = first + len;
     // One that's only a little behind is an older copy of the same playlist, and one
     // without any says nothing.

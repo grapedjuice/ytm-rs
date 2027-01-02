@@ -350,7 +350,7 @@ impl App {
                 self.video_pref = None;
                 // Its song is playing: a video only stays in time with its own audio. A
                 // song's music video goes with Video off; Video on leaves a song be.
-                if self.show_video == self.current().is_some_and(Track::has_video) {
+                if self.show_video == self.current_has_video() {
                     self.play_listed_upload();
                 } else if !self.show_video && self.current().is_some_and(|t| t.music_video) && self.play_songs && !self.jam.active() {
                     self.play_song_version();
@@ -364,7 +364,7 @@ impl App {
             Action::SongVideo(video) => {
                 self.video_pref = Some(video);
                 let before = self.generation;
-                if video == self.current().is_some_and(Track::has_video) {
+                if video == self.current_has_video() {
                     self.play_listed_upload();
                 } else if video {
                     self.play_music_video();

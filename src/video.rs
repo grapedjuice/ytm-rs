@@ -617,6 +617,25 @@ impl Shared {
         true
     }
 
+    /// Sleeps for `dur`, waking early only when `stop` is set. Returns `true` if stopped.
+    fn wait_stop(&self, dur: Duration) -> bool {
+        let deadline = std::time::Instant::now() + dur;
+        let mut frames = self.frames.lock().unwrap();
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return true;
+            }
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                return false;
+            };
+            let (guard, res) = self.taken.wait_timeout(frames, left).unwrap();
+            frames = guard;
+            if res.timed_out() {
+                return self.stop.load(Ordering::Relaxed);
+            }
+        }
+    }
+
     /// The earliest frame still to show, or `last_out` with none waiting.
     fn showing_from(&self, last_out: f64) -> f64 {
         self.frames.lock().unwrap().front().map_or(last_out, |f| f.pts)
@@ -645,6 +664,7 @@ pub struct Player {
     shared: Arc<Shared>,
     status: Arc<AudioStatus>,
     height: u32,
+    live: bool,
 }
 
 impl Player {
@@ -657,13 +677,14 @@ impl Player {
     /// `http` makes the client for its requests, on its own thread.
     fn start_with(kind: Kind, http: fn() -> reqwest::Client, stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh, hls_first: Arc<AtomicBool>) -> Self {
         let height = stream.height;
+        let live = stream.live;
         let shared = Arc::new(Shared::default());
         let (s, clock) = (shared.clone(), status.clone());
         std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
                 // Stopped while asking for a fresh URL isn't a failure.
-                if let Err(e) = run(kind, &stream, http(), &clock, &s, &refresh, &hls_first)
+                if let Err(e) = run(kind, &stream, http(), &clock, &s, refresh, &hls_first)
                     && !s.stop.load(Ordering::Relaxed)
                 {
                     log::warn!("video: {e:#}");
@@ -671,12 +692,17 @@ impl Player {
                 }
             })
             .expect("a thread for the video");
-        Self { shared, status, height }
+        Self { shared, status, height, live }
     }
 
     /// How tall the stream it plays is: the quality it plays at.
     pub fn height(&self) -> u32 {
         self.height
+    }
+
+    /// Whether this player decodes a live HLS broadcast rather than a seekable file.
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 
     /// The frame to show now, if a newer one than the last is due.
@@ -760,13 +786,574 @@ fn file_track(start: &[u8], stream: &VideoStream) -> anyhow::Result<(Track, Vec<
     Ok((track, fragments))
 }
 
-fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
+/// 33-bit 90 kHz MPEG-TS timestamp wraparound period, in seconds.
+const TS_WRAP: f64 = (1u64 << 33) as f64 / 90_000.0;
+const TS_HALF_WRAP: f64 = TS_WRAP / 2.0;
+
+/// Shortest signed delta `a - b` on the 33-bit 90 kHz MPEG-TS clock.
+fn ts_diff(a: f64, b: f64) -> f64 {
+    let mut d = (a - b) % TS_WRAP;
+    if d > TS_HALF_WRAP {
+        d -= TS_WRAP;
+    } else if d < -TS_HALF_WRAP {
+        d += TS_WRAP;
+    }
+    d
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LiveAnchor {
+    media_ts: f64,
+    audio_pos: f64,
+    synced_to_audio: bool,
+}
+
+impl LiveAnchor {
+    fn map(&self, raw_ts: f64) -> f64 {
+        self.audio_pos + ts_diff(raw_ts, self.media_ts)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LiveAnchorStep {
+    Decode { anchor: LiveAnchor, reset_decoder: bool },
+    Rewind { seq: u64, anchor: LiveAnchor },
+}
+
+/// Segment sequence number corresponding to `clock` relative to a live audio sync anchor.
+/// Allows negative offsets when heard playback trails emitted audio samples (e.g. Chromecast).
+fn audio_target_seq(sync: crate::stream::LiveSync, clock: f64, target_duration_s: f64) -> u64 {
+    let delta = ((clock - sync.audio_pos) / target_duration_s.max(1.0)).floor();
+    if delta >= 0.0 {
+        sync.seq.saturating_add(delta as u64)
+    } else {
+        sync.seq.saturating_sub((-delta) as u64)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_live_anchor(
+    prev: Option<LiveAnchor>,
+    seq: u64,
+    first: u64,
+    unit_pts: f64,
+    target_duration_s: f64,
+    clock: f64,
+    sync: Option<crate::stream::LiveSync>,
+    reset_decoder: bool,
+) -> LiveAnchorStep {
+    let clock_fallback = || {
+        let max_ahead = (target_duration_s * 3.0).max(3.0);
+        if let Some(old) = prev.filter(|o| !o.synced_to_audio) {
+            let m = old.map(unit_pts);
+            if m >= clock - 2.0 && m <= clock + max_ahead {
+                return LiveAnchorStep::Decode { anchor: old, reset_decoder };
+            }
+        }
+        LiveAnchorStep::Decode {
+            anchor: LiveAnchor { media_ts: unit_pts, audio_pos: clock, synced_to_audio: false },
+            reset_decoder: reset_decoder || prev.is_some(),
+        }
+    };
+    if let Some(s @ crate::stream::LiveSync { audio_pos, media_ts: Some(ts), .. }) = sync {
+        let candidate = LiveAnchor { media_ts: ts, audio_pos, synced_to_audio: true };
+        let mapped = candidate.map(unit_pts);
+        let max_ahead = (target_duration_s * 1.5).max(3.0);
+        let max_behind = (target_duration_s * 2.0).max(2.0);
+        if mapped > clock + max_ahead {
+            let audio_target = audio_target_seq(s, clock, target_duration_s);
+            if audio_target >= first && audio_target < seq {
+                LiveAnchorStep::Rewind { seq: audio_target, anchor: candidate }
+            } else {
+                clock_fallback()
+            }
+        } else if mapped < clock - max_behind {
+            let audio_target = audio_target_seq(s, clock, target_duration_s);
+            if audio_target > seq && audio_target - seq < crate::stream::MAX_LIVE_SEGMENTS as u64 {
+                LiveAnchorStep::Rewind { seq: audio_target, anchor: candidate }
+            } else {
+                clock_fallback()
+            }
+        } else {
+            match prev {
+                Some(old) if old.synced_to_audio && (ts_diff(ts, old.media_ts) - (audio_pos - old.audio_pos)).abs() <= 0.75 => {
+                    LiveAnchorStep::Decode { anchor: old, reset_decoder }
+                }
+                Some(_) => LiveAnchorStep::Decode { anchor: candidate, reset_decoder: true },
+                None => LiveAnchorStep::Decode { anchor: candidate, reset_decoder },
+            }
+        }
+    } else {
+        let max_ahead = (target_duration_s * 3.0).max(3.0);
+        if let Some(old) = prev
+            && (clock - 2.0..=clock + max_ahead).contains(&old.map(unit_pts))
+        {
+            return LiveAnchorStep::Decode { anchor: old, reset_decoder };
+        }
+        LiveAnchorStep::Decode {
+            anchor: LiveAnchor { media_ts: unit_pts, audio_pos: clock, synced_to_audio: false },
+            reset_decoder: reset_decoder || prev.is_some(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveStep {
+    Fetch { seq: u64, reset_decoder: bool },
+    Wait,
+    Ended,
+}
+
+fn pick_live_seq(
+    next_seq: Option<u64>,
+    first: u64,
+    len: u64,
+    ended: bool,
+    target_duration_s: f64,
+    clock: f64,
+    sync: Option<crate::stream::LiveSync>,
+) -> LiveStep {
+    if len == 0 {
+        return if ended { LiveStep::Ended } else { LiveStep::Wait };
+    }
+    let end = first + len;
+    let audio_target = sync.map(|s| audio_target_seq(s, clock, target_duration_s));
+    match next_seq {
+        None => {
+            let seq = match audio_target {
+                Some(target) => target.clamp(first, end - 1),
+                None => end - len.min(3),
+            };
+            LiveStep::Fetch { seq, reset_decoder: false }
+        }
+        Some(cur) => {
+            let resumed = crate::stream::resumes_at(cur, first, len);
+            if resumed != cur {
+                return LiveStep::Fetch { seq: resumed, reset_decoder: true };
+            }
+            if cur < first {
+                let seq = audio_target.map_or(first, |t| t.clamp(first, end - 1));
+                return LiveStep::Fetch { seq, reset_decoder: true };
+            }
+            if let Some(t) = audio_target
+                && t > cur + 2
+                && t < end
+            {
+                return LiveStep::Fetch { seq: t, reset_decoder: true };
+            }
+            if cur >= end {
+                if ended { LiveStep::Ended } else { LiveStep::Wait }
+            } else {
+                LiveStep::Fetch { seq: cur, reset_decoder: false }
+            }
+        }
+    }
+}
+
+fn block_on_stop_aware<T>(rt: &tokio::runtime::Runtime, shared: &Shared, fut: impl std::future::Future<Output = T>) -> Option<T> {
+    if shared.stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut fut = std::pin::pin!(fut);
+    rt.block_on(async {
+        loop {
+            if let Ok(done) = tokio::time::timeout(LOOK_EVERY, &mut fut).await {
+                return Some(done);
+            }
+            if shared.stop.load(Ordering::Relaxed) {
+                return None;
+            }
+        }
+    })
+}
+
+fn put_up_live(picture: Planes<'_>, pts: f64, clock: f64, colors: Colors, shared: &Shared, reached: &mut Reached) -> ControlFlow<Halt> {
+    reached.last_out = pts;
+    if pts < clock - LATE || pts <= reached.skip_to {
+        return ControlFlow::Continue(());
+    }
+    let frame = Frame { pts, image: to_image(picture, colors) };
+    loop {
+        if shared.stop.load(Ordering::Relaxed) {
+            return ControlFlow::Break(Halt::Stop);
+        }
+        if shared.frames.lock().unwrap().len() < READY {
+            break;
+        }
+        shared.nap(|f| f.len() >= READY, LOOK_EVERY);
+    }
+    shared.frames.lock().unwrap().push_back(frame);
+    reached.pushed = pts;
+    if let Some((since, from)) = reached.waiting_since.take() {
+        log::info!("video: picture {:.0} ms after starting at {from:.1} s", since.elapsed().as_secs_f64() * 1000.0);
+    }
+    ControlFlow::Continue(())
+}
+
+/// Live HLS segments prefetched ahead of the one currently decoding.
+const LIVE_AHEAD: usize = 2;
+/// Backoff between consecutive live HLS playlist/segment failures.
+const LIVE_RETRY_WAIT: Duration = Duration::from_secs(2);
+/// Consecutive failures before giving up on a live HLS stream (7 waits x 2 s >= 14 s).
+const LIVE_MAX_FAILURES: u32 = 8;
+
+enum LiveItem {
+    Segment { seq: u64, first: u64, target_duration_s: f64, reset_decoder: bool, data: bytes::Bytes },
+    Ended,
+    Failed(anyhow::Error),
+}
+
+struct LivePipeState {
+    queue: VecDeque<LiveItem>,
+    rewind_to: Option<u64>,
+    closed: bool,
+}
+
+struct LivePipe {
+    state: Mutex<LivePipeState>,
+    cv: Condvar,
+}
+
+impl LivePipe {
+    fn new() -> Self {
+        Self { state: Mutex::new(LivePipeState { queue: VecDeque::new(), rewind_to: None, closed: false }), cv: Condvar::new() }
+    }
+
+    fn wait_room(&self, shared: &Shared) -> bool {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if shared.stop.load(Ordering::Relaxed) || state.closed {
+                return false;
+            }
+            if state.queue.len() < LIVE_AHEAD || state.rewind_to.is_some() {
+                return true;
+            }
+            state = self.cv.wait_timeout(state, Duration::from_millis(50)).unwrap().0;
+        }
+    }
+
+    fn push(&self, item: LiveItem) {
+        let mut state = self.state.lock().unwrap();
+        let stale = state.rewind_to.is_some() && matches!(item, LiveItem::Segment { .. });
+        if !state.closed && !stale {
+            state.queue.push_back(item);
+            self.cv.notify_all();
+        }
+    }
+
+    fn pop(&self, shared: &Shared) -> Option<LiveItem> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if shared.stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(item) = state.queue.pop_front() {
+                self.cv.notify_all();
+                return Some(item);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self.cv.wait_timeout(state, Duration::from_millis(50)).unwrap().0;
+        }
+    }
+
+    fn rewind(&self, seq: u64) {
+        let mut state = self.state.lock().unwrap();
+        // Keep terminal Ended/Failed items so a rewind after the fetcher exits cannot deadlock pop().
+        state.queue.retain(|item| !matches!(item, LiveItem::Segment { .. }));
+        state.rewind_to = Some(seq);
+        self.cv.notify_all();
+    }
+
+    fn take_rewind(&self) -> Option<u64> {
+        self.state.lock().unwrap().rewind_to.take()
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap().closed = true;
+        self.cv.notify_all();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.state.lock().unwrap().closed
+    }
+}
+
+fn run_live_hls(mut kind: Kind, stream: &VideoStream, mut http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: Refresh) -> anyhow::Result<()> {
+    let mut track = Track { params: Vec::new(), nal_len: 4, timescale: 90_000, default_duration: 0, start: 0, colors: Colors::default() };
+    let mut colors_known = false;
+    let mut decoder = new_decoder(&mut kind, &track)?;
+    log::info!("video: live HLS {}x{}, decoded by {kind}", stream.width, stream.height);
+
+    let pipe = LivePipe::new();
+    let pipe = &pipe;
+    std::thread::scope(|scope| {
+        let fetcher = scope.spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    pipe.push(LiveItem::Failed(e.into()));
+                    return;
+                }
+            };
+            let mut media_url = stream.url.clone();
+            let mut user_agent = stream.user_agent.clone();
+            let renewal = Renewal { stream, refresh: &refresh, shared, count: Cell::new(0) };
+            let mut next_seq: Option<u64> = None;
+            let mut consecutive_playlist_failures = 0u32;
+            let mut consecutive_seg_failures = 0u32;
+
+            let wait_sync_until = std::time::Instant::now() + Duration::from_secs(5);
+            while status.live_sync().is_none() && std::time::Instant::now() < wait_sync_until {
+                if pipe.is_closed() || shared.wait_stop(Duration::from_millis(50)) {
+                    return;
+                }
+            }
+
+            'poll: while !shared.stop.load(Ordering::Relaxed) && !pipe.is_closed() {
+                if !pipe.wait_room(shared) {
+                    return;
+                }
+                let Some(got) = block_on_stop_aware(&rt, shared, crate::innertube::hls_live_playlist(&http, &media_url, &user_agent)) else {
+                    return;
+                };
+                let playlist = match got {
+                    Ok(p) => {
+                        consecutive_playlist_failures = 0;
+                        p
+                    }
+                    Err(e) => {
+                        consecutive_playlist_failures += 1;
+                        if (crate::stream::is_forbidden(&e) || matches!(consecutive_playlist_failures, 2 | 3 | 5 | 6))
+                            && let Some((fresh_http, fresh)) = renewal.renew(&rt, &media_url, renewal.for_file())
+                        {
+                            media_url = fresh.url;
+                            http = fresh_http;
+                            user_agent = fresh.user_agent;
+                            continue;
+                        }
+                        if consecutive_playlist_failures >= LIVE_MAX_FAILURES {
+                            pipe.push(LiveItem::Failed(e.context("live HLS video playlist failed")));
+                            return;
+                        }
+                        log::warn!("video: live HLS playlist failed ({e:#}); retrying");
+                        if shared.wait_stop(LIVE_RETRY_WAIT) {
+                            return;
+                        }
+                        continue;
+                    }
+                };
+                let target_duration_s = playlist.target_duration_s;
+                let playlist_at = std::time::Instant::now();
+                let mut fetched_from_playlist = false;
+
+                loop {
+                    if shared.stop.load(Ordering::Relaxed) || pipe.is_closed() {
+                        return;
+                    }
+                    if let Some(target) = pipe.take_rewind() {
+                        next_seq = Some(target);
+                    }
+                    if !pipe.wait_room(shared) {
+                        return;
+                    }
+                    if let Some(target) = pipe.take_rewind() {
+                        next_seq = Some(target);
+                    }
+                    let clock = status.position_smooth().as_secs_f64();
+                    match pick_live_seq(next_seq, playlist.media_sequence, playlist.segments.len() as u64, playlist.ended, target_duration_s, clock, status.live_sync()) {
+                        LiveStep::Ended => {
+                            pipe.push(LiveItem::Ended);
+                            return;
+                        }
+                        LiveStep::Wait => {
+                            let poll_wait = Duration::from_secs_f64((target_duration_s * 0.5).clamp(1.0, 4.0));
+                            if !fetched_from_playlist {
+                                let left = poll_wait.saturating_sub(playlist_at.elapsed());
+                                if !left.is_zero() && shared.wait_stop(left) {
+                                    return;
+                                }
+                            }
+                            break;
+                        }
+                        LiveStep::Fetch { seq, reset_decoder } => {
+                            let mut seg_url = playlist.segments[(seq - playlist.media_sequence) as usize].1.clone();
+                            let mut tried_alt = false;
+                            let segment = loop {
+                                let fut = async {
+                                    http.get(&seg_url)
+                                        .header("User-Agent", &user_agent)
+                                        .timeout(Duration::from_secs(15))
+                                        .send()
+                                        .await
+                                        .and_then(reqwest::Response::error_for_status)
+                                        .map_err(reqwest::Error::without_url)?
+                                        .bytes()
+                                        .await
+                                        .map_err(reqwest::Error::without_url)
+                                };
+                                let Some(res) = block_on_stop_aware(&rt, shared, fut) else {
+                                    return;
+                                };
+                                match res.map_err(anyhow::Error::from) {
+                                    Ok(bytes) => break Some(bytes),
+                                    Err(e) if !tried_alt && unresponsive(&e) && crate::stream::second_host(&seg_url).is_some() => {
+                                        tried_alt = true;
+                                        if let Some(alt) = crate::stream::second_host(&seg_url) {
+                                            log::warn!("video: live host unreachable, trying the other one YouTube named");
+                                            seg_url = alt;
+                                            continue;
+                                        }
+                                        break None;
+                                    }
+                                    Err(e) if crate::stream::is_forbidden(&e) => {
+                                        if let Some((fresh_http, fresh)) = renewal.renew(&rt, &seg_url, renewal.for_file()) {
+                                            media_url = fresh.url;
+                                            http = fresh_http;
+                                            user_agent = fresh.user_agent;
+                                        } else {
+                                            consecutive_seg_failures += 1;
+                                            if consecutive_seg_failures >= LIVE_MAX_FAILURES {
+                                                pipe.push(LiveItem::Failed(e.context("live HLS video segment forbidden")));
+                                                return;
+                                            }
+                                            if shared.wait_stop(LIVE_RETRY_WAIT) {
+                                                return;
+                                            }
+                                        }
+                                        break None;
+                                    }
+                                    Err(e) => {
+                                        consecutive_seg_failures += 1;
+                                        if consecutive_seg_failures >= LIVE_MAX_FAILURES {
+                                            pipe.push(LiveItem::Failed(e.context("live HLS video segment failed")));
+                                            return;
+                                        }
+                                        log::warn!("video: live HLS segment {seq} failed ({e:#}); retrying");
+                                        if shared.wait_stop(LIVE_RETRY_WAIT) {
+                                            return;
+                                        }
+                                        break None;
+                                    }
+                                }
+                            };
+                            let Some(segment) = segment else {
+                                continue 'poll;
+                            };
+                            consecutive_seg_failures = 0;
+                            renewal.count.set(0);
+                            fetched_from_playlist = true;
+                            next_seq = Some(seq + 1);
+                            pipe.push(LiveItem::Segment { seq, first: playlist.media_sequence, target_duration_s, reset_decoder, data: segment });
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut anchor: Option<LiveAnchor> = None;
+        let start_clock = status.position_smooth().as_secs_f64();
+        let mut reached = Reached::start(start_clock, start_clock);
+
+        let decoded = (|| -> anyhow::Result<()> {
+            while let Some(item) = pipe.pop(shared) {
+                match item {
+                    LiveItem::Failed(e) => return Err(e),
+                    LiveItem::Ended => {
+                        let clock = status.position_smooth().as_secs_f64();
+                        if !decoder.drained() {
+                            let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
+                            let _ = decoder.drain(put_up);
+                        }
+                        while !shared.wait_stop(LOOK_EVERY) {}
+                        return Ok(());
+                    }
+                    LiveItem::Segment { seq, first, target_duration_s, reset_decoder, data } => {
+                        let units = match crate::hls::unpack_video(&data) {
+                            Ok(u) if !u.is_empty() => u,
+                            Ok(_) => continue,
+                            Err(e) => {
+                                log::warn!("video: skipping damaged live HLS segment {seq} ({e:#})");
+                                continue;
+                            }
+                        };
+                        if !colors_known && let Some(colors) = units.iter().flat_map(|u| split_annex_b(&u.data)).find_map(sps_colors) {
+                            (track.colors, colors_known) = (colors, true);
+                        }
+
+                        let clock = status.position_smooth().as_secs_f64();
+                        let active_anchor = match resolve_live_anchor(anchor, seq, first, units[0].pts, target_duration_s, clock, status.live_sync(), reset_decoder) {
+                            LiveAnchorStep::Rewind { seq: target_seq, anchor: cand } => {
+                                anchor = Some(cand);
+                                decoder = new_decoder(&mut kind, &track)?;
+                                shared.frames.lock().unwrap().clear();
+                                reached = Reached::start(clock, clock);
+                                pipe.rewind(target_seq);
+                                continue;
+                            }
+                            LiveAnchorStep::Decode { anchor: active_anchor, reset_decoder: need_reset } => {
+                                anchor = Some(active_anchor);
+                                if need_reset {
+                                    decoder = new_decoder(&mut kind, &track)?;
+                                    shared.frames.lock().unwrap().clear();
+                                    reached = Reached::start(clock, clock);
+                                }
+                                active_anchor
+                            }
+                        };
+
+                        let (bytes, mut samples) = hls_samples(&units, 0.0);
+                        for (sample, unit) in samples.iter_mut().zip(&units) {
+                            sample.pts = active_anchor.map(unit.pts);
+                        }
+                        'segment: loop {
+                            for sample in &samples {
+                                let Some(data) = bytes.get(sample.at..sample.at + sample.size) else { break };
+                                let clock = status.position_smooth().as_secs_f64();
+                                if (sample.pts < clock - LATE || sample.pts <= reached.skip_to) && disposable(data, 4) {
+                                    continue;
+                                }
+                                let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
+                                match halted(decoder.send(&annex_b(data, 4), sample.pts, put_up)) {
+                                    None => {}
+                                    Some(Halt::Stop) => return Ok(()),
+                                    Some(Halt::Seek(_)) => {}
+                                    Some(Halt::Failed(e)) => {
+                                        if kind != Kind::OpenH264 {
+                                            log::warn!("video: {kind} failed on live segment {seq} ({e:#}); on with {}", Kind::OpenH264);
+                                            kind = Kind::OpenH264;
+                                            decoder = new_decoder(&mut kind, &track)?;
+                                            reached.go_over_again(clock);
+                                            continue 'segment;
+                                        }
+                                        return Err(e);
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        pipe.close();
+        let _ = fetcher.join();
+        decoded
+    })
+}
+
+fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
+    if stream.live {
+        return run_live_hls(kind, stream, http, status, shared, refresh);
+    }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     // One for all of the video's requests: once on the second host, each goes there.
     let url = RefCell::new(stream.url.clone());
     let http = RefCell::new(http);
     let user_agent = RefCell::new(stream.user_agent.clone());
-    let renewal = Renewal { stream, refresh, shared, count: Cell::new(0) };
+    let renewal = Renewal { stream, refresh: &refresh, shared, count: Cell::new(0) };
     // The HLS master playlist of the latest URL the file came at: a refresh brings its own.
     let master = RefCell::new(stream.hls.clone());
     let download = |from: u64, to: u64| Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, master: &master, renewal: &renewal, from, to, resp: None, tries: 0 };
@@ -1146,8 +1733,8 @@ impl Renewal<'_> {
 
     /// The very same file at a fresh URL, for the `refused` one, and the client to fetch it with; `None` when there's none to be had, after `most` in a row, or once stopped.
     fn renew(&self, rt: &tokio::runtime::Runtime, refused: &str, most: u32) -> Option<(reqwest::Client, VideoStream)> {
-        // `same_file` would turn any down.
-        if self.stream.size.is_none() {
+        // `same_file` would turn any non-live stream of unknown size down.
+        if !self.stream.live && self.stream.size.is_none() {
             log::warn!("video URL refused, and not refreshed: the file's size isn't known");
             return None;
         }
@@ -1172,6 +1759,16 @@ impl Renewal<'_> {
             }
         })?;
         match fresh {
+            Ok((http, fresh)) if self.stream.live => {
+                if fresh.live && !fresh.url.is_empty() {
+                    log::info!("live video playlist refreshed");
+                    self.count.set(self.count.get() + 1);
+                    Some((http, fresh))
+                } else {
+                    log::warn!("live video refresh: it's not a live stream now");
+                    None
+                }
+            }
             // What's fetched so far, and the index, are the first one's.
             Ok((_, fresh)) if !same_file(self.stream, &fresh) => {
                 log::warn!("video URL refresh: it's another file now");
@@ -1455,6 +2052,7 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
@@ -1513,7 +2111,7 @@ mod tests {
         let rx = waiting_thread(shared.clone(), 2);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
         let status = Arc::new(AudioStatus::default());
-        let player = Player { shared: shared.clone(), status, height: 0 };
+        let player = Player { shared: shared.clone(), status, height: 0, live: false };
         // Nothing due yet (the clock is at 0), but the thread is told to look again.
         assert!(player.take_due().is_none());
         drop(player);
@@ -1556,7 +2154,7 @@ mod tests {
     }
 
     fn file_at(url: String, size: u64) -> VideoStream {
-        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199), user_agent: "agent 0".into(), hls: None, made_for: None }
+        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199), user_agent: "agent 0".into(), hls: None, made_for: None, live: false }
     }
 
     /// Downloads a file of 1000 bytes whose `n`th URL (0: the first) is refused from byte
@@ -1684,6 +2282,28 @@ mod tests {
             assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
         }
         assert!(renewal.renew(&rt, "", renewal.for_file()).is_none() && renewal.used_up(renewal.for_file()));
+    }
+
+    #[test]
+    fn live_renewal_counts_successful_refreshes_against_limit() {
+        let app = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let stream = VideoStream { live: true, size: None, url: "https://example.invalid/live.m3u8".into(), ..file_at(String::new(), 0) };
+        let refresh: Refresh = Box::new({
+            let (stream, app) = (stream.clone(), app.handle().clone());
+            move |_| {
+                let stream = stream.clone();
+                app.spawn(async move { Ok((reqwest::Client::new(), stream)) })
+            }
+        });
+        let renewal = Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
+        for _ in 0..MAX_REFRESHES {
+            assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
+        }
+        assert!(renewal.used_up(renewal.for_file()));
+        assert!(renewal.renew(&rt, "", renewal.for_file()).is_none());
+        renewal.count.set(0);
+        assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
     }
 
     #[test]
@@ -1938,7 +2558,7 @@ mod tests {
             ytdlp::wait_for_file(&http, &v.url, &v.user_agent, v.available_at, &|| false).await?;
             let mut url = v.url.clone();
             let (init_end, index) = fetch_ranges(&http, &mut url, &v.user_agent).await?;
-            anyhow::Ok(VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent.clone(), hls: None, made_for: None })
+            anyhow::Ok(VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent.clone(), hls: None, made_for: None, live: false })
         };
         let mut failed = Vec::new();
         for id in ["1Qq2NCtweGs", "9-dPp7Aqeio"] {
@@ -2530,5 +3150,623 @@ mod tests {
         assert_eq!(uv, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
         // All black: can't tell.
         assert_eq!(content_uv(&framed(egui::Rect::NOTHING)), None);
+    }
+
+    #[test]
+    fn ts_diff_handles_33bit_mpeg_ts_wraparound() {
+        assert!((ts_diff(10.5, 10.0) - 0.5).abs() < 1e-6);
+        assert!((ts_diff(10.0, 10.5) + 0.5).abs() < 1e-6);
+        assert!((ts_diff(2.0, TS_WRAP - 3.0) - 5.0).abs() < 1e-5);
+        assert!((ts_diff(TS_WRAP - 3.0, 2.0) + 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn live_video_picks_audio_synced_sequence_and_clamps_to_window() {
+        let sync = |seq, audio_pos| Some(crate::stream::LiveSync { seq, audio_pos, media_ts: Some(1000.0) });
+        assert_eq!(pick_live_seq(None, 10, 0, false, 5.0, 0.0, None), LiveStep::Wait);
+        assert_eq!(pick_live_seq(None, 10, 0, true, 5.0, 0.0, None), LiveStep::Ended);
+        // Without audio sync, starts near the live edge (last 3 segments).
+        assert_eq!(pick_live_seq(None, 10, 10, false, 5.0, 0.0, None), LiveStep::Fetch { seq: 17, reset_decoder: false });
+        // With audio sync, picks the matching sequence clamped into [first, end - 1].
+        assert_eq!(pick_live_seq(None, 10, 10, false, 5.0, 11.0, sync(12, 0.0)), LiveStep::Fetch { seq: 14, reset_decoder: false });
+        assert_eq!(pick_live_seq(None, 10, 5, false, 5.0, 100.0, sync(12, 0.0)), LiveStep::Fetch { seq: 14, reset_decoder: false });
+        assert_eq!(pick_live_seq(None, 10, 5, false, 5.0, 0.0, sync(3, 0.0)), LiveStep::Fetch { seq: 10, reset_decoder: false });
+        // Advances sequentially, waits at the live edge, ends once #EXT-X-ENDLIST arrives.
+        assert_eq!(pick_live_seq(Some(14), 10, 5, false, 5.0, 10.0, sync(12, 0.0)), LiveStep::Fetch { seq: 14, reset_decoder: false });
+        assert_eq!(pick_live_seq(Some(15), 10, 5, false, 5.0, 15.0, sync(12, 0.0)), LiveStep::Wait);
+        assert_eq!(pick_live_seq(Some(15), 10, 5, true, 5.0, 15.0, sync(12, 0.0)), LiveStep::Ended);
+        // Falls behind window or jumps far behind audio: resets decoder and catches up.
+        assert_eq!(pick_live_seq(Some(8), 10, 5, false, 5.0, 12.0, sync(12, 0.0)), LiveStep::Fetch { seq: 14, reset_decoder: true });
+        assert_eq!(pick_live_seq(Some(10), 10, 10, false, 5.0, 26.0, sync(10, 0.0)), LiveStep::Fetch { seq: 15, reset_decoder: true });
+        // Broadcast restart (playlist sequence reset far below cur): jumps to latest edge and resets.
+        assert_eq!(pick_live_seq(Some(100), 1, 5, false, 5.0, 0.0, None), LiveStep::Fetch { seq: 3, reset_decoder: true });
+    }
+
+    #[test]
+    fn live_hls_video_decodes_arriving_segments_and_syncs_to_audio() {
+        use std::io::{Read, Write};
+        fn mpeg2_crc(data: &[u8]) -> u32 {
+            let mut crc = u32::MAX;
+            for &b in data {
+                crc ^= (b as u32) << 24;
+                for _ in 0..8 {
+                    crc = if crc & 0x8000_0000 != 0 { crc << 1 ^ 0x04c1_1db7 } else { crc << 1 };
+                }
+            }
+            crc
+        }
+        fn ts_pkt(pid: u16, start: bool, counter: u8, payload: &[u8]) -> Vec<u8> {
+            let mut p = vec![0x47, (start as u8) << 6 | (pid >> 8) as u8, pid as u8];
+            let stuffing = 184 - payload.len();
+            if stuffing == 0 {
+                p.push(0x10 | (counter & 0x0f));
+            } else {
+                p.push(0x30 | (counter & 0x0f));
+                p.push(stuffing as u8 - 1);
+                if stuffing > 1 {
+                    p.push(0);
+                    p.extend(std::iter::repeat_n(0xff, stuffing - 2));
+                }
+            }
+            p.extend_from_slice(payload);
+            p
+        }
+        fn psi_section(table: u8, id: u16, body: &[u8]) -> Vec<u8> {
+            let len = 5 + body.len() + 4;
+            let mut s = vec![table, 0xb0 | (len >> 8) as u8, len as u8, (id >> 8) as u8, id as u8, 0xc1, 0, 0];
+            s.extend_from_slice(body);
+            s.extend_from_slice(&mpeg2_crc(&s).to_be_bytes());
+            let mut payload = vec![0];
+            payload.extend(s);
+            payload
+        }
+        fn ts_stamp(prefix: u8, t: u64) -> [u8; 5] {
+            [prefix << 4 | ((t >> 29) & 0x0e) as u8 | 1, (t >> 22) as u8, ((t >> 14) & 0xfe) as u8 | 1, (t >> 7) as u8, ((t << 1) & 0xfe) as u8 | 1]
+        }
+
+        let (init_end, index) = file_ranges(NUMBERED).unwrap();
+        let (track, fragments) = file_track(NUMBERED, &VideoStream { init_end, index, ..file_at(String::new(), 0) }).unwrap();
+        assert!(fragments.len() >= 2);
+        let base_ts = 1000.0;
+        let build_seg = |f: Fragment| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend(ts_pkt(0, true, 0, &psi_section(0, 1, &[0, 1, 0xf0, 0x00])));
+            out.extend(ts_pkt(0x1000, true, 0, &psi_section(2, 1, &[0xe1, 0x00, 0xf0, 0x00, 0x1b, 0xe1, 0x00, 0xf0, 0x00])));
+            let mut cc = 0u8;
+            let bytes = &NUMBERED[f.offset as usize..][..f.size as usize];
+            for (n, s) in parse_fragment(bytes, &track).into_iter().enumerate() {
+                let mut au = vec![0, 0, 0, 1, 9, 0xf0];
+                if n == 0 {
+                    au.extend_from_slice(&track.params);
+                }
+                au.extend(annex_b(&bytes[s.at..s.at + s.size], track.nal_len));
+                let pts_90k = ((base_ts + s.pts) * 90_000.0).round() as u64;
+                let mut pes = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0xc0, 10];
+                pes.extend(ts_stamp(3, pts_90k));
+                pes.extend(ts_stamp(1, pts_90k));
+                pes.extend_from_slice(&au);
+                for (ci, chunk) in pes.chunks(184).enumerate() {
+                    out.extend(ts_pkt(0x100, ci == 0, cc, chunk));
+                    cc = cc.wrapping_add(1);
+                }
+            }
+            out
+        };
+        let segs = Arc::new(vec![build_seg(fragments[0]), build_seg(fragments[1])]);
+        let seg_dur = fragments[1].start - fragments[0].start;
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let segs_srv = segs.clone();
+        let polls_srv = polls.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0u8; 512];
+                    match socket.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&req).lines().next().unwrap_or_default().to_owned();
+                let path = line.split_whitespace().nth(1).unwrap_or_default();
+                let (ct, body): (&str, Vec<u8>) = if path == "/live.m3u8" {
+                    let n = polls_srv.fetch_add(1, Ordering::Relaxed);
+                    let mut m3u8 = format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:{seg_dur:.3},\nseg10.ts\n", seg_dur.ceil().max(1.0) as u32);
+                    if n >= 1 {
+                        m3u8.push_str(&format!("#EXTINF:{seg_dur:.3},\nseg11.ts\n"));
+                    }
+                    ("application/vnd.apple.mpegurl", m3u8.into_bytes())
+                } else if path == "/seg10.ts" {
+                    ("video/mp2t", segs_srv[0].clone())
+                } else if path == "/seg11.ts" {
+                    ("video/mp2t", segs_srv[1].clone())
+                } else {
+                    let _ = write!(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = socket.write_all(&body);
+            }
+        });
+
+        let live_shared = crate::stream::Shared::live(None);
+        let live_buf = live_shared.live.clone().unwrap();
+        live_buf.set_sync(crate::stream::LiveSync { seq: 10, audio_pos: 0.0, media_ts: Some(base_ts) });
+        let status = Arc::new(AudioStatus::default());
+        status.set_live(1, Some(live_buf));
+        status.position_ms.store(0, Ordering::Relaxed);
+        status.playing.store(false, Ordering::Relaxed);
+
+        let stream = VideoStream {
+            url: format!("http://{addr}/live.m3u8"),
+            itag: 0,
+            size: None,
+            width: 162,
+            height: 90,
+            init_end: 0,
+            index: (0, 0),
+            user_agent: "agent".into(),
+            hls: Some(format!("http://{addr}/master.m3u8")),
+            made_for: None,
+            live: true,
+        };
+        let player = Player::start_with(
+            Kind::OpenH264,
+            reqwest::Client::new,
+            stream,
+            status.clone(),
+            Box::new(|_| panic!("unexpected refresh")),
+            Arc::default(),
+        );
+
+        let wait_frame = |at_ms: u64, min_pts: f64| -> Frame {
+            status.position_ms.store(at_ms, Ordering::Relaxed);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                assert!(!player.failed(), "live video player failed");
+                if let Some(f) = player.take_due()
+                    && f.pts >= min_pts
+                {
+                    return f;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("timed out waiting for live frame at {at_ms} ms");
+        };
+
+        let first = wait_frame(0, 0.0);
+        assert_eq!(number(&first.image), (first.pts * 25.0).round() as usize);
+        let next_ms = 400u64;
+        let second = wait_frame(next_ms, 0.3);
+        assert_eq!(number(&second.image), (second.pts * 25.0).round() as usize);
+        assert!(second.pts > first.pts && second.pts <= next_ms as f64 / 1000.0 + 0.05);
+        drop(player);
+    }
+
+    #[test]
+    fn live_anchor_rewinds_when_video_starts_ahead_of_audio() {
+        let sync = crate::stream::LiveSync { seq: 100, audio_pos: 0.0, media_ts: Some(500.0) };
+        let step = resolve_live_anchor(None, 102, 98, 510.0, 5.0, 0.0, Some(sync), false);
+        assert_eq!(
+            step,
+            LiveAnchorStep::Rewind {
+                seq: 100,
+                anchor: LiveAnchor { media_ts: 500.0, audio_pos: 0.0, synced_to_audio: true },
+            }
+        );
+    }
+
+    #[test]
+    fn live_video_selects_and_rewinds_before_read_ahead_audio_anchor() {
+        let sync = crate::stream::LiveSync { seq: 102, audio_pos: 10.0, media_ts: Some(510.0) };
+        // Heard clock trails emitted audio by ~8.4 s (e.g. Chromecast latency).
+        assert_eq!(
+            pick_live_seq(None, 98, 6, false, 5.0, 1.598, Some(sync)),
+            LiveStep::Fetch { seq: 100, reset_decoder: false }
+        );
+        assert_eq!(
+            resolve_live_anchor(None, 102, 98, 510.0, 5.0, 1.598, Some(sync), false),
+            LiveAnchorStep::Rewind {
+                seq: 100,
+                anchor: LiveAnchor { media_ts: 510.0, audio_pos: 10.0, synced_to_audio: true },
+            }
+        );
+    }
+
+    #[test]
+    fn live_anchor_falls_back_to_clock_after_long_pause_and_resyncs_when_audio_catches_up() {
+        let old_sync = crate::stream::LiveSync { seq: 100, audio_pos: 0.0, media_ts: Some(500.0) };
+        // After a long pause on a 6-segment window (110..116), video starts at seq 113 (ts 565) while audio plays seq 100 (ts 500).
+        let first_step = resolve_live_anchor(None, 113, 110, 565.0, 5.0, 0.0, Some(old_sync), false);
+        let fallback = LiveAnchor { media_ts: 565.0, audio_pos: 0.0, synced_to_audio: false };
+        assert_eq!(first_step, LiveAnchorStep::Decode { anchor: fallback, reset_decoder: false });
+
+        // Next segment continues smoothly under the clock fallback without resetting the decoder.
+        let second_step = resolve_live_anchor(Some(fallback), 114, 110, 570.0, 5.0, 5.0, Some(old_sync), false);
+        assert_eq!(second_step, LiveAnchorStep::Decode { anchor: fallback, reset_decoder: false });
+
+        // Once audio catches up into the live window, video snaps back onto audio's sync anchor.
+        let caught_up = crate::stream::LiveSync { seq: 115, audio_pos: 10.0, media_ts: Some(575.0) };
+        let resync = resolve_live_anchor(Some(fallback), 115, 110, 575.0, 5.0, 10.0, Some(caught_up), false);
+        assert_eq!(
+            resync,
+            LiveAnchorStep::Decode {
+                anchor: LiveAnchor { media_ts: 575.0, audio_pos: 10.0, synced_to_audio: true },
+                reset_decoder: true,
+            }
+        );
+    }
+
+    fn live_ts_segments(base_ts: f64) -> (Vec<Vec<u8>>, f64) {
+        fn ts_pkt(pid: u16, pusi: bool, cc: u8, payload: &[u8]) -> [u8; 188] {
+            let mut p = [0xffu8; 188];
+            p[0] = 0x47;
+            p[1] = if pusi { 0x40 } else { 0 } | ((pid >> 8) as u8 & 0x1f);
+            p[2] = pid as u8;
+            let room = 184;
+            if payload.len() >= room {
+                p[3] = 0x10 | (cc & 0x0f);
+                p[4..].copy_from_slice(&payload[..room]);
+            } else {
+                let af = room - payload.len();
+                p[3] = 0x30 | (cc & 0x0f);
+                p[4] = (af - 1) as u8;
+                if af >= 2 {
+                    p[5] = 0;
+                }
+                p[4 + af..].copy_from_slice(payload);
+            }
+            p
+        }
+        fn mpeg2_crc(data: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &b in data {
+                crc ^= (b as u32) << 24;
+                for _ in 0..8 {
+                    crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
+                }
+            }
+            crc
+        }
+        fn psi_section(table_id: u8, id: u16, body: &[u8]) -> Vec<u8> {
+            let len = (5 + body.len() + 4) as u16;
+            let mut s = vec![table_id, 0xb0 | ((len >> 8) as u8 & 0x0f), len as u8, (id >> 8) as u8, id as u8, 0xc1, 0, 0];
+            s.extend_from_slice(body);
+            s.extend_from_slice(&mpeg2_crc(&s).to_be_bytes());
+            let mut payload = vec![0];
+            payload.extend(s);
+            payload
+        }
+        fn ts_stamp(prefix: u8, t: u64) -> [u8; 5] {
+            [prefix << 4 | ((t >> 29) & 0x0e) as u8 | 1, (t >> 22) as u8, ((t >> 14) & 0xfe) as u8 | 1, (t >> 7) as u8, ((t << 1) & 0xfe) as u8 | 1]
+        }
+
+        let (init_end, index) = file_ranges(NUMBERED).unwrap();
+        let (track, fragments) = file_track(NUMBERED, &VideoStream { init_end, index, ..file_at(String::new(), 0) }).unwrap();
+        assert!(fragments.len() >= 2);
+        let build_seg = |f: Fragment| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend(ts_pkt(0, true, 0, &psi_section(0, 1, &[0, 1, 0xf0, 0x00])));
+            out.extend(ts_pkt(0x1000, true, 0, &psi_section(2, 1, &[0xe1, 0x00, 0xf0, 0x00, 0x1b, 0xe1, 0x00, 0xf0, 0x00])));
+            let mut cc = 0u8;
+            let bytes = &NUMBERED[f.offset as usize..][..f.size as usize];
+            for (n, s) in parse_fragment(bytes, &track).into_iter().enumerate() {
+                let mut au = vec![0, 0, 0, 1, 9, 0xf0];
+                if n == 0 {
+                    au.extend_from_slice(&track.params);
+                }
+                au.extend(annex_b(&bytes[s.at..s.at + s.size], track.nal_len));
+                let pts_90k = ((base_ts + s.pts) * 90_000.0).round() as u64;
+                let mut pes = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0xc0, 10];
+                pes.extend(ts_stamp(3, pts_90k));
+                pes.extend(ts_stamp(1, pts_90k));
+                pes.extend_from_slice(&au);
+                for (ci, chunk) in pes.chunks(184).enumerate() {
+                    out.extend(ts_pkt(0x100, ci == 0, cc, chunk));
+                    cc = cc.wrapping_add(1);
+                }
+            }
+            out
+        };
+        (vec![build_seg(fragments[0]), build_seg(fragments[1])], fragments[1].start - fragments[0].start)
+    }
+
+    #[test]
+    fn wait_stop_ignores_frame_wakeups_and_ends_on_stop() {
+        let shared = Arc::new(Shared::default());
+        let s = shared.clone();
+        let h = std::thread::spawn(move || {
+            let started = Instant::now();
+            (s.wait_stop(Duration::from_millis(300)), started.elapsed())
+        });
+        let spam_until = Instant::now() + Duration::from_millis(120);
+        while Instant::now() < spam_until {
+            shared.took();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!h.is_finished(), "wait_stop woke up early on frame notifications");
+        let (stopped, elapsed) = h.join().unwrap();
+        assert!(!stopped);
+        assert!(elapsed >= Duration::from_millis(250), "elapsed={elapsed:?}");
+
+        let s = shared.clone();
+        let h = std::thread::spawn(move || {
+            let started = Instant::now();
+            (s.wait_stop(Duration::from_secs(5)), started.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        shared.stop();
+        let (stopped, elapsed) = h.join().unwrap();
+        assert!(stopped);
+        assert!(elapsed < Duration::from_secs(1), "elapsed={elapsed:?}");
+    }
+
+    #[test]
+    fn live_hls_prefetches_next_segment_while_current_is_showing() {
+        use std::io::{Read, Write};
+        let base_ts = 1000.0;
+        let (segs, seg_dur) = live_ts_segments(base_ts);
+        let segs = Arc::new(segs);
+        let seg11_asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let segs_srv = segs.clone();
+        let seg11_srv = seg11_asked.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0u8; 512];
+                    match socket.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&req).lines().next().unwrap_or_default().to_owned();
+                let path = line.split_whitespace().nth(1).unwrap_or_default();
+                let (ct, body): (&str, Vec<u8>) = if path == "/live.m3u8" {
+                    let m3u8 = format!(
+                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:{seg_dur:.3},\nseg10.ts\n#EXTINF:{seg_dur:.3},\nseg11.ts\n",
+                        seg_dur.ceil().max(1.0) as u32
+                    );
+                    ("application/vnd.apple.mpegurl", m3u8.into_bytes())
+                } else if path == "/seg10.ts" {
+                    ("video/mp2t", segs_srv[0].clone())
+                } else if path == "/seg11.ts" {
+                    seg11_srv.fetch_add(1, Ordering::Relaxed);
+                    ("video/mp2t", segs_srv[1].clone())
+                } else {
+                    let _ = write!(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = socket.write_all(&body);
+            }
+        });
+
+        let live_shared = crate::stream::Shared::live(None);
+        let live_buf = live_shared.live.clone().unwrap();
+        live_buf.set_sync(crate::stream::LiveSync { seq: 10, audio_pos: 0.0, media_ts: Some(base_ts) });
+        let status = Arc::new(AudioStatus::default());
+        status.set_live(1, Some(live_buf));
+        status.position_ms.store(0, Ordering::Relaxed);
+        status.playing.store(false, Ordering::Relaxed);
+
+        let stream = VideoStream {
+            url: format!("http://{addr}/live.m3u8"),
+            itag: 0,
+            size: None,
+            width: 162,
+            height: 90,
+            init_end: 0,
+            index: (0, 0),
+            user_agent: "agent".into(),
+            hls: Some(format!("http://{addr}/master.m3u8")),
+            made_for: None,
+            live: true,
+        };
+        let player = Player::start_with(
+            Kind::OpenH264,
+            reqwest::Client::new,
+            stream,
+            status,
+            Box::new(|_| panic!("unexpected refresh")),
+            Arc::default(),
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while seg11_asked.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+            assert!(!player.failed(), "live video player failed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seg11_asked.load(Ordering::Relaxed) >= 1, "seg11.ts was not prefetched while seg10.ts was showing");
+        drop(player);
+    }
+
+    #[test]
+    fn live_hls_survives_transient_playlist_errors_and_reloads_stale_playlist() {
+        use std::io::{Read, Write};
+        let base_ts = 1000.0;
+        let (segs, seg_dur) = live_ts_segments(base_ts);
+        let segs = Arc::new(segs);
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let segs_srv = segs.clone();
+        let polls_srv = polls.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0u8; 512];
+                    match socket.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&req).lines().next().unwrap_or_default().to_owned();
+                let path = line.split_whitespace().nth(1).unwrap_or_default();
+                if path == "/live.m3u8" {
+                    let n = polls_srv.fetch_add(1, Ordering::Relaxed);
+                    if n < 2 {
+                        let _ = write!(socket, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        continue;
+                    }
+                    let mut m3u8 = format!(
+                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:{seg_dur:.3},\nseg10.ts\n",
+                        seg_dur.ceil().max(1.0) as u32
+                    );
+                    if n >= 3 {
+                        m3u8.push_str(&format!("#EXTINF:{seg_dur:.3},\nseg11.ts\n#EXT-X-ENDLIST\n"));
+                    }
+                    let body = m3u8.into_bytes();
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(&body);
+                } else if path == "/seg10.ts" {
+                    let body = &segs_srv[0];
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(body);
+                } else if path == "/seg11.ts" {
+                    let body = &segs_srv[1];
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(body);
+                } else {
+                    let _ = write!(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            }
+        });
+
+        let live_shared = crate::stream::Shared::live(None);
+        let live_buf = live_shared.live.clone().unwrap();
+        live_buf.set_sync(crate::stream::LiveSync { seq: 10, audio_pos: 0.0, media_ts: Some(base_ts) });
+        let status = Arc::new(AudioStatus::default());
+        status.set_live(1, Some(live_buf));
+        status.position_ms.store(0, Ordering::Relaxed);
+        status.playing.store(false, Ordering::Relaxed);
+
+        let stream = VideoStream {
+            url: format!("http://{addr}/live.m3u8"),
+            itag: 0,
+            size: None,
+            width: 162,
+            height: 90,
+            init_end: 0,
+            index: (0, 0),
+            user_agent: "agent".into(),
+            hls: Some(format!("http://{addr}/master.m3u8")),
+            made_for: None,
+            live: true,
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let handle = rt.handle().clone();
+        let player = Player::start_with(
+            Kind::OpenH264,
+            reqwest::Client::new,
+            stream,
+            status.clone(),
+            Box::new(move |_| handle.spawn(async { Err(anyhow::anyhow!("no refresh in test")) })),
+            Arc::default(),
+        );
+
+        let wait_frame = |at_ms: u64, min_pts: f64| -> Frame {
+            status.position_ms.store(at_ms, Ordering::Relaxed);
+            let deadline = Instant::now() + Duration::from_secs(12);
+            while Instant::now() < deadline {
+                assert!(!player.failed(), "live video player failed");
+                if let Some(f) = player.take_due()
+                    && f.pts >= min_pts
+                {
+                    return f;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("timed out waiting for live frame at {at_ms} ms");
+        };
+
+        let first = wait_frame(0, 0.0);
+        let next_ms = ((seg_dur * 1000.0) as u64).max(400);
+        let second = wait_frame(next_ms, (seg_dur - 0.1).max(0.3));
+        assert!(second.pts > first.pts);
+        assert!(polls.load(Ordering::Relaxed) >= 4);
+        drop(player);
+    }
+
+    #[test]
+    fn live_pipe_rewind_keeps_terminal_ended_item() {
+        let shared = Shared::default();
+        let pipe = LivePipe::new();
+        pipe.push(LiveItem::Segment { seq: 10, first: 10, target_duration_s: 5.0, reset_decoder: false, data: bytes::Bytes::new() });
+        pipe.push(LiveItem::Ended);
+
+        pipe.rewind(9);
+
+        assert_eq!(pipe.take_rewind(), Some(9));
+        assert!(matches!(pipe.pop(&shared), Some(LiveItem::Ended)));
+        pipe.close();
+        assert!(pipe.pop(&shared).is_none());
+    }
+
+    #[test]
+    fn live_anchor_skips_forward_when_segment_is_far_behind_audio() {
+        let sync = crate::stream::LiveSync { seq: 105, audio_pos: 25.0, media_ts: Some(525.0) };
+        let step = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 25.0, Some(sync), false);
+        assert_eq!(
+            step,
+            LiveAnchorStep::Rewind {
+                seq: 105,
+                anchor: LiveAnchor { media_ts: 525.0, audio_pos: 25.0, synced_to_audio: true },
+            }
+        );
+
+        // When audio has not moved ahead of the segment, keep the clock fallback instead of looping on the same seq.
+        let same_seq_sync = crate::stream::LiveSync { seq: 100, audio_pos: 25.0, media_ts: Some(525.0) };
+        let fallback = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 25.0, Some(same_seq_sync), false);
+        assert_eq!(
+            fallback,
+            LiveAnchorStep::Decode {
+                anchor: LiveAnchor { media_ts: 500.0, audio_pos: 25.0, synced_to_audio: false },
+                reset_decoder: false,
+            }
+        );
+
+        // If a broadcast restarted its numbering, a jump of 12+ segments falls back instead of refetching the same segment.
+        let far_sync = crate::stream::LiveSync { seq: 112, audio_pos: 60.0, media_ts: Some(560.0) };
+        let far_fallback = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 60.0, Some(far_sync), false);
+        assert_eq!(
+            far_fallback,
+            LiveAnchorStep::Decode {
+                anchor: LiveAnchor { media_ts: 500.0, audio_pos: 60.0, synced_to_audio: false },
+                reset_decoder: false,
+            }
+        );
+
+        let edge_sync = crate::stream::LiveSync { seq: 111, audio_pos: 55.0, media_ts: Some(555.0) };
+        let edge_skip = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 55.0, Some(edge_sync), false);
+        assert_eq!(
+            edge_skip,
+            LiveAnchorStep::Rewind {
+                seq: 111,
+                anchor: LiveAnchor { media_ts: 555.0, audio_pos: 55.0, synced_to_audio: true },
+            }
+        );
+    }
+
+    #[test]
+    fn live_pipe_drops_segments_pushed_while_rewind_pending() {
+        let shared = Shared::default();
+        let pipe = LivePipe::new();
+        pipe.rewind(105);
+        pipe.push(LiveItem::Segment { seq: 101, first: 100, target_duration_s: 5.0, reset_decoder: false, data: bytes::Bytes::new() });
+        pipe.push(LiveItem::Ended);
+
+        assert_eq!(pipe.take_rewind(), Some(105));
+        assert!(matches!(pipe.pop(&shared), Some(LiveItem::Ended)));
+        pipe.close();
+        assert!(pipe.pop(&shared).is_none());
     }
 }

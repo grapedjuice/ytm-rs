@@ -638,11 +638,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // A song standing in for a liked video is that video's too, as a music video is, and an
     // episode is its own video.
     let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none() && !crate::ytm::is_episode(&track);
+    let has_video = app.current_has_video();
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
         && !super::shell::on_phone(app)
-        && !track.has_video()
+        && !has_video
         && !songs_only
         && app.video_choice().is_none()
         && app.playing_as().is_none()
@@ -650,7 +651,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Nor does a phone change sides.
     let switch = look.now_playing.show_video_switch
         && !super::shell::on_phone(app)
-        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+        && super::playback::shows_video_switch(songs_only, app.video_choice(), has_video, app.playing_as().is_some(), song_video_found, app.jam.active());
     // Full screen's header leaves until the pointer moves, and in some themes slides away as it
     // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
     // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
@@ -1337,9 +1338,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     }
     // Its glow fades out by itself (`paint_glow`).
     if let Some((id, player, _)) = app.video.take() {
-        // Not the last song's, which nothing here switches back to, nor one still on its way.
-        let current = app.current().filter(|t| t.id == id || app.music_videos.get(&t.id).and_then(Option::as_ref).is_some_and(|m| m.video.id == id));
-        app.resting_video = player.filter(|p| !p.failed()).zip(current).map(|(player, song)| {
+        // Not the last song's, which nothing here switches back to, nor one still on its way,
+        // nor a live stream (its segments roll past and its fetcher doesn't rest).
+        let current = app.current().filter(|_| !app.is_live()).filter(|t| t.id == id || app.music_videos.get(&t.id).and_then(Option::as_ref).is_some_and(|m| m.video.id == id));
+        app.resting_video = player.filter(|p| !p.failed() && !p.is_live()).zip(current).map(|(player, song)| {
             player.rest();
             (song.id.clone(), id, player)
         });
@@ -3121,7 +3123,7 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         // Switched back to from its song: it goes on. Paused, it starts over: the picture for
         // now was already taken, and the next one never comes due.
         let moving = app.playing() || app.buffering;
-        let rested = app.resting_video.take().filter(|(_, id, p)| moving && *id == track.id && !p.failed()).map(|(.., player)| player);
+        let rested = app.resting_video.take().filter(|(_, id, p)| moving && !app.is_live() && *id == track.id && !p.failed() && !p.is_live()).map(|(.., player)| player);
         if rested.is_none() {
             app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
         }

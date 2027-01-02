@@ -66,6 +66,9 @@ pub enum Req {
     Album { id: String, load: u64 },
     Artist(String),
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, source: ArtistReleaseSource },
+    /// Live broadcasts and artist stations belonging to this artist (searched separately so
+    /// the artist page renders right away).
+    ArtistStations { id: String, name: String, asked: std::time::Instant },
     /// `stream`: send the first page as soon as it's in and the rest as they come,
     /// rather than all of it at the end.
     Playlist { id: String, load: u64, stream: bool },
@@ -243,7 +246,7 @@ impl Req {
             Req::Suggest { .. } => crate::tr!("settings-search"),
             Req::ForgetSearch(_) => crate::tr!("nav-remove-recent-search"),
             Req::Album { .. } | Req::SongAlbum(_) => crate::tr!("ui-album"),
-            Req::Artist(_) | Req::ArtistReleases { .. } => crate::tr!("ui-artist"),
+            Req::Artist(_) | Req::ArtistReleases { .. } | Req::ArtistStations { .. } => crate::tr!("ui-artist"),
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History | Req::HistoryMore(_) => crate::tr!("nav-history"),
@@ -631,6 +634,8 @@ pub struct ArtistPage {
     pub library_list: Option<String>,
     pub playlists: Vec<Card>,
     pub similar: Vec<Card>,
+    /// Live broadcasts and artist stations belonging to this artist (`Req::ArtistStations`).
+    pub stations: Vec<Track>,
 }
 
 pub struct Library {
@@ -702,6 +707,7 @@ pub enum Resp {
     CollectionMore { id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool },
     Artist(ArtistPage),
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
+    ArtistStations { id: String, asked: std::time::Instant, stations: Vec<Track> },
     Library(Library),
     History(ytm::HistoryPage),
     /// The next page of listening history; `token` is the page it was asked by.
@@ -886,6 +892,7 @@ impl Resp {
                 | Resp::PlaylistsWith { .. }
                 | Resp::Artist(_)
                 | Resp::ArtistReleases { .. }
+                | Resp::ArtistStations { .. }
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
                 | Resp::Related { .. }
@@ -2025,6 +2032,16 @@ impl Backend {
                         log::warn!("artist {id} releases: {err:#}");
                     }
                     Resp::ArtistReleases { id, asked, shelf, page: page.ok() }
+                },
+                Req::ArtistStations { id, name, asked } => {
+                    let stations = match ytm::artist_stations(api, &id, &name).await {
+                        Ok(stations) => stations,
+                        Err(err) => {
+                            log::warn!("artist {id} stations: {err:#}");
+                            Vec::new()
+                        }
+                    };
+                    Resp::ArtistStations { id, asked, stations }
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),

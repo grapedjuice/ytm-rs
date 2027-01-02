@@ -533,6 +533,9 @@ impl App {
                 if let Some(channel) = &a.channel_id {
                     a.subscribed = self.subscriptions.shown(channel, a.subscribed, a.asked);
                 }
+                if !crate::ytm::uploaded(&a.id) && !a.name.trim().is_empty() {
+                    self.backend.request(Req::ArtistStations { id: a.id.clone(), name: a.name.clone(), asked: a.asked });
+                }
                 self.artist = Some(a);
             }
             Resp::ArtistReleases { id, asked, shelf, page } => {
@@ -540,6 +543,11 @@ impl App {
                 if let Some(shelf) = artist.releases.get_mut(shelf) {
                     let link = crate::model::Link { name: artist.name.clone(), id: Some(id) };
                     shelf.finish(page, &link);
+                }
+            }
+            Resp::ArtistStations { id, asked, stations } => {
+                if let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) {
+                    artist.stations = stations;
                 }
             }
             Resp::Library(mut l) => {

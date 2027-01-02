@@ -2450,6 +2450,28 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         row_drag::carry(ui, drag, list);
     }
+    let stations: Vec<&Track> = a.stations.iter().filter(|t| rows.shows(t)).collect();
+    if !stations.is_empty() {
+        ui.add_space(26.0);
+        let title = if stations.iter().all(|t| t.live == Some(crate::model::LiveKind::Station)) {
+            crate::tr!("nav-stations")
+        } else {
+            crate::tr!("nav-live")
+        };
+        ui.label(RichText::new(title).font(theme::bold(24.0)).color(theme::text()));
+        ui.add_space(12.0);
+        let shown: Vec<&Track> = stations.into_iter().take(5).collect();
+        let dur_w = widgets::list_dur_w(ui, shown.iter().copied());
+        for (i, t) in shown.iter().enumerate() {
+            ui.push_id(("artist-station", i), |ui| {
+                let o = RowOpts { plays_col: false, dur_w, ..rows.opts(&app.liked, t, None, true) };
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, rows.transfer_pick) {
+                    acts.push(rows.play(Action::Play(vec![(*t).clone()], 0)));
+                }
+            });
+        }
+    }
     for (i, shelf) in a.releases.iter_mut().enumerate() {
         let row_id = format!("a-releases-{id}-{i}");
         let title = if shelf.title.is_empty() { crate::tr!("nav-albums-singles") } else { &shelf.title };
@@ -2548,6 +2570,11 @@ fn artist_buttons<'a>(ui: &mut Ui, a: &ArtistPage, songs: impl Iterator<Item = &
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                 acts.push(radio(first, &a.mix));
             }
+        if let Some(station) = a.stations.iter().find(|t| t.live == Some(crate::model::LiveKind::Station))
+            && pill(ui, crate::tr!("ui-station"), Some(icon::RADIO), false).clicked()
+        {
+            acts.push(Action::Play(vec![station.clone()], 0));
+        }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count. Not
         // `add_enabled_ui`, whose own Ui would wrap the button under itself.
         if a.channel_id.is_some()
@@ -8174,6 +8201,7 @@ mod artist_button_tests {
             library_list: None,
             playlists: Vec::new(),
             similar: Vec::new(),
+            stations: Vec::new(),
         }
     }
 

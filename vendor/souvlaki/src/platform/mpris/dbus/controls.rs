@@ -108,6 +108,8 @@ impl OwnedPlaylist {
 /// What a playlist snapshot changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlaylistDiff {
+    /// Whether the published playlist sequence changed: its count, ids or order.
+    /// Clients have no other property through which the list is announced.
     pub count_changed: bool,
     /// The playlists still present whose name or icon changed.
     pub changed: Vec<OwnedPlaylist>,
@@ -234,7 +236,11 @@ impl ServiceState {
 
     /// The service's copy of a playlist snapshot, and the change it made.
     pub fn replace_playlists(&mut self, playlists: Vec<OwnedPlaylist>) -> PlaylistDiff {
-        let count_changed = self.playlists.len() != playlists.len();
+        let count_changed = !self
+            .playlists
+            .iter()
+            .map(|playlist| &playlist.id)
+            .eq(playlists.iter().map(|playlist| &playlist.id));
         let old: HashMap<&str, &OwnedPlaylist> = self.playlists.iter().map(|playlist| (playlist.id.as_str(), playlist)).collect();
         let changed = playlists
             .iter()
@@ -917,6 +923,85 @@ mod tests {
         let removed = state.replace_playlists(vec![playlist("PLa", "Alpha", None)]);
         assert!(removed.count_changed);
         assert!(removed.changed.is_empty());
+    }
+
+    #[test]
+    fn a_playlist_list_change_is_reported_even_when_the_count_is_unchanged() {
+        let snapshots: Vec<Vec<OwnedPlaylist>> = vec![
+            Vec::new(),
+            vec![playlist("A", "Alpha", None)],
+            vec![playlist("A", "Alpha", None), playlist("B", "Beta", None)],
+            vec![playlist("B", "Beta", None), playlist("A", "Alpha", None)],
+            vec![playlist("A", "Same", None), playlist("B", "Same", None)],
+            vec![playlist("B", "Same", None), playlist("A", "Same", None)],
+            vec![playlist("A", "Alpha", None), playlist("C", "Gamma", None)],
+            vec![playlist("C", "Gamma", None), playlist("B", "Beta", None)],
+            vec![playlist("A", "Alpha renamed", None), playlist("B", "Beta", None)],
+            vec![playlist("B", "Beta renamed", None), playlist("A", "Alpha", None)],
+            vec![playlist("A", "Alpha", Some("icon")), playlist("B", "Beta", None)],
+            vec![playlist("A", "Alpha", Some("other icon")), playlist("B", "Beta", None)],
+            vec![playlist("A", "Alpha", Some("icon")), playlist("B", "Beta", Some("icon"))],
+            vec![playlist("A", "Alpha renamed", Some("icon")), playlist("B", "Beta", None)],
+            vec![playlist("B", "Beta renamed", None)],
+            vec![playlist("A", "Alpha", None), playlist("B", "Beta", None), playlist("C", "Gamma", None)],
+            vec![
+                playlist("A", "Alpha", None),
+                playlist("B", "Beta", None),
+                playlist("C", "Gamma", None),
+                playlist("D", "Delta", None),
+            ],
+            vec![
+                playlist("B", "Beta", None),
+                playlist("A", "Alpha", None),
+                playlist("D", "Delta", None),
+                playlist("C", "Gamma", None),
+            ],
+            vec![
+                playlist("B", "Beta renamed", None),
+                playlist("A", "Alpha", None),
+                playlist("C", "Gamma", Some("icon")),
+                playlist("E", "Epsilon", None),
+            ],
+        ];
+        let ids = |playlists: &[OwnedPlaylist]| playlists.iter().map(|playlist| playlist.id.clone()).collect::<Vec<_>>();
+        let tuples = |playlists: &[OwnedPlaylist]| playlists.iter().map(OwnedPlaylist::tuple).collect::<Vec<_>>();
+        let page = |state: &ServiceState| state.playlists_page(0, u32::MAX, "User", false);
+
+        for before in &snapshots {
+            for after in &snapshots {
+                let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+                state.replace_playlists(before.clone());
+                let diff = state.replace_playlists(after.clone());
+
+                let list_changed = ids(before) != ids(after);
+                let changed: Vec<OwnedPlaylist> = after
+                    .iter()
+                    .filter(|playlist| {
+                        before
+                            .iter()
+                            .any(|old| old.id == playlist.id && (old.name != playlist.name || old.icon != playlist.icon))
+                    })
+                    .cloned()
+                    .collect();
+
+                let context = format!("{before:?} -> {after:?}");
+                assert_eq!(diff.count_changed, list_changed, "{context}");
+                assert_eq!(diff.changed, changed, "{context}");
+                assert_eq!(page(&state), tuples(after), "{context}");
+                assert_eq!(state.playlist_count() as usize, after.len(), "{context}");
+
+                let mut client = tuples(before);
+                if diff.count_changed {
+                    client = page(&state);
+                }
+                for playlist in &diff.changed {
+                    if let Some(slot) = client.iter_mut().find(|entry| entry.0 == playlist_path(&playlist.id)) {
+                        *slot = playlist.tuple();
+                    }
+                }
+                assert_eq!(client, page(&state), "{context}: a client waiting for playlist signals stays stale");
+            }
+        }
     }
 
     #[test]

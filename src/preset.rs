@@ -1591,7 +1591,7 @@ pub struct AppStyle {
     pub queue_look: QueueLook,
     /// An artist's top songs in this many columns, on a wide page.
     pub top_songs_cols: u32,
-    /// The theme's own icons, by name: home, explore, library, previous, next, up_next, lyrics, song, video.
+    /// The theme's own icons, by name: home, explore, library, listen_together, recap, search, settings, previous, play, pause, next, shuffle, repeat, repeat_one, up_next, lyrics, song, video, volume, volume_low, mute, like, dislike, playlist, artist, album, mix, download, add, timer.
     pub icons: std::collections::HashMap<String, VectorIcon>,
 }
 
@@ -1857,6 +1857,67 @@ pub struct VectorIcon {
     /// Drawn as a line this wide with round ends, in the path's units, instead of filled.
     #[serde(default)]
     pub stroke: f32,
+    /// What it does when the pointer comes over it. None: it stays still.
+    #[serde(default)]
+    pub moves: Vec<IconMove>,
+    /// On `like` and `dislike`: pieces fly off it as it's clicked.
+    #[serde(default)]
+    pub burst: bool,
+}
+
+/// One movement of an icon's gesture, once through its values.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconMove {
+    /// Which of its pieces move: each `M` or `m` of the path starts one, in order from 0. None:
+    /// all of them. In a filled icon a hole goes with the shape it's in, and an icon of more than
+    /// 16 pieces is a single one.
+    #[serde(default)]
+    pub pieces: Vec<usize>,
+    /// The point they move around, in a box of 24.
+    #[serde(default = "icon_middle")]
+    pub around: [f32; 2],
+    pub how: MoveKind,
+    /// The values it goes through, evenly spaced.
+    pub keys: Vec<f32>,
+    /// How long it takes, and how long it waits first.
+    pub secs: f32,
+    #[serde(default)]
+    pub delay: f32,
+}
+
+fn icon_middle() -> [f32; 2] {
+    [12.0, 12.0]
+}
+
+/// How an icon's pieces move, and what its values are.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveKind {
+    /// Turns, in degrees.
+    Turn,
+    /// Waves like a flag, in degrees.
+    Wave,
+    /// Moves sideways, in a box of 24.
+    Slide,
+    /// Moves down, in a box of 24.
+    Lift,
+    /// Stretches up and down, as a factor.
+    Tall,
+    /// Grows, as a factor.
+    Grow,
+    /// Fades, as an opacity.
+    Show,
+}
+
+impl MoveKind {
+    /// The value that leaves a piece as it is.
+    pub fn rest(self) -> f32 {
+        match self {
+            Self::Turn | Self::Wave | Self::Slide | Self::Lift => 0.0,
+            Self::Tall | Self::Grow | Self::Show => 1.0,
+        }
+    }
 }
 
 /// The queue's rows, where they differ from every other list's.
@@ -2463,6 +2524,13 @@ impl Fix {
         let from = *lo;
         self.range(hi, from, most, most);
     }
+    /// A list no longer than `max`.
+    fn list<T>(&mut self, v: &mut Vec<T>, max: usize) {
+        if v.len() > max {
+            v.truncate(max);
+            self.0 += 1;
+        }
+    }
     /// Text shown as it is: one line, no longer than `max` characters.
     fn text(&mut self, s: &mut String, max: usize) {
         if s.chars().count() > max || s.chars().any(char::is_control) {
@@ -2502,6 +2570,15 @@ pub fn sanitize(p: &mut Preset) -> usize {
     // one that isn't is the default.
     for text in [&mut p.lyrics.font, &mut p.app.font, &mut p.now_playing.no_lyrics_text, &mut p.app.nav_item.playlists_label, &mut p.app.top_bar.logo_text] {
         fix.text(text, 200);
+    }
+
+    // Gone through for every piece, every frame of an icon's gesture.
+    for icon in p.app.icons.values_mut() {
+        fix.list(&mut icon.moves, 16);
+        for m in &mut icon.moves {
+            fix.list(&mut m.pieces, 16);
+            fix.list(&mut m.keys, 16);
+        }
     }
 
     let l = &mut p.lyrics;
@@ -2944,6 +3021,17 @@ mod tests {
         p.lyrics.hover_scale = Some(f32::NAN);
         assert_eq!(sanitize(&mut p), 4, "three numbers and the missing name");
         assert_eq!((p.lyrics.rem, p.lyrics.roman_scale, p.lyrics.hover_scale), (LyricStyle::default().rem, 1.0, Some(0.1)));
+    }
+
+    /// An icon's gesture is gone through every frame: its lists are short ones.
+    #[test]
+    fn a_gesture_has_only_so_many_moves_and_keys() {
+        let list = |v: &str| vec![v; 40].join(",");
+        let one = format!(r#"{{"how": "turn", "secs": 1, "pieces": [{0}], "keys": [{0}]}}"#, list("1"));
+        let mut p: Preset = serde_json::from_str(&format!(r#"{{"id": "test-moves", "name": "Moves", "app": {{"icons": {{"play": {{"view": [24, 24], "d": "M1 1H2", "moves": [{}]}}}}}}}}"#, list(&one))).unwrap();
+        assert!(sanitize(&mut p) > 0);
+        let moves = &p.app.icons["play"].moves;
+        assert_eq!((moves.len(), moves[0].pieces.len(), moves[0].keys.len()), (16, 16, 16));
     }
 
     /// Nothing a built-in theme says is out of the range an installed one is kept to: an

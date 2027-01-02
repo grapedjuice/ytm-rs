@@ -2478,7 +2478,7 @@ fn draw_switch(ui: &mut Ui, look: &crate::preset::SwitchLook, glass: Option<[f32
         let word = |ui: &mut Ui, label: &str, r: Rect, on: bool| {
             let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let c = if on || resp.hovered() { Color32::WHITE } else { theme::text_dim() };
-            if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
+            if !super::vector::paint_hovered(ui, &label.to_lowercase(), r.center(), 18.0, c) {
                 ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.5), c);
             }
             widgets::focus_ring(ui, &resp, r, look.radius.unwrap_or(17.0));
@@ -3690,7 +3690,10 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
     let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
     let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
-    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    // No icon of its own: only a theme's, which the label leaves room for.
+    let timer = label == crate::tr!("player-sleep-timer") && crate::preset::active().app.icons.contains_key("timer");
+    let room = label_end - (row.left() + 12.0) - if timer { 26.0 } else { 0.0 };
+    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), room);
     let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
     match tip {
         // Over the label only, so the value keeps its own tip; laid out like the app's text,
@@ -3702,7 +3705,13 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
                 ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
             });
         }
-        None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
+        None => {
+            let end = label_pos.x + label_g.size().x;
+            widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label);
+            if timer {
+                super::vector::paint_hovered(ui, "timer", pos2(end + 16.0, row.center().y), 17.0, theme::text_dim());
+            }
+        }
     }
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);

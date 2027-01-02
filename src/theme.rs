@@ -1088,6 +1088,8 @@ pub mod icon {
     pub const EYE: char = '\u{f0002}';
     pub const EYE_OFF: char = '\u{f0003}';
     pub const MIC_VOCAL_OFF: char = '\u{f0004}';
+    /// A playlist, where a theme may draw it apart from the queue: LIST_MUSIC everywhere else.
+    pub const PLAYLIST: char = '\u{f0005}';
     pub const COPY: char = '\u{e09e}';
     pub const LINK: char = '\u{e102}';
     pub const CROWN: char = '\u{e1d6}';

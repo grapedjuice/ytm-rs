@@ -296,7 +296,7 @@ fn entries(app: &App) -> Vec<Entry> {
     // Pinned first, as in the sidebar.
     let lists: Vec<_> = super::collections::pinned_first(&app.pinned, cards, 0..cards.len()).into_iter().map(|i| &cards[i]).filter(|c| !matches!(c.target, Target::Song(_))).collect();
     for c in &lists {
-        add(Group::Playlists, Command::Open(c.target.clone()), &c.title, "", icon::LIST_MUSIC);
+        add(Group::Playlists, Command::Open(c.target.clone()), &c.title, "", icon::PLAYLIST);
     }
     let act = |a| Command::Act(a);
     if song {

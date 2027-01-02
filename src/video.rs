@@ -862,7 +862,7 @@ fn resolve_live_anchor(
             }
         } else if mapped < clock - max_behind {
             let audio_target = audio_target_seq(s, clock, target_duration_s);
-            if audio_target > seq {
+            if audio_target > seq && audio_target - seq < crate::stream::MAX_LIVE_SEGMENTS as u64 {
                 LiveAnchorStep::Rewind { seq: audio_target, anchor: candidate }
             } else {
                 clock_fallback()
@@ -1119,7 +1119,7 @@ fn run_live_hls(mut kind: Kind, stream: &VideoStream, mut http: reqwest::Client,
                     Err(e) => {
                         consecutive_playlist_failures += 1;
                         if (crate::stream::is_forbidden(&e) || matches!(consecutive_playlist_failures, 2 | 3 | 5 | 6))
-                            && let Some((fresh_http, fresh)) = renewal.renew(&rt, &media_url)
+                            && let Some((fresh_http, fresh)) = renewal.renew(&rt, &media_url, renewal.for_file())
                         {
                             media_url = fresh.url;
                             http = fresh_http;
@@ -1201,7 +1201,7 @@ fn run_live_hls(mut kind: Kind, stream: &VideoStream, mut http: reqwest::Client,
                                         break None;
                                     }
                                     Err(e) if crate::stream::is_forbidden(&e) => {
-                                        if let Some((fresh_http, fresh)) = renewal.renew(&rt, &seg_url) {
+                                        if let Some((fresh_http, fresh)) = renewal.renew(&rt, &seg_url, renewal.for_file()) {
                                             media_url = fresh.url;
                                             http = fresh_http;
                                             user_agent = fresh.user_agent;
@@ -3280,6 +3280,7 @@ mod tests {
             index: (0, 0),
             user_agent: "agent".into(),
             hls: Some(format!("http://{addr}/master.m3u8")),
+            made_for: None,
             live: true,
         };
         let player = Player::start_with(
@@ -3535,6 +3536,7 @@ mod tests {
             index: (0, 0),
             user_agent: "agent".into(),
             hls: Some(format!("http://{addr}/master.m3u8")),
+            made_for: None,
             live: true,
         };
         let player = Player::start_with(
@@ -3627,6 +3629,7 @@ mod tests {
             index: (0, 0),
             user_agent: "agent".into(),
             hls: Some(format!("http://{addr}/master.m3u8")),
+            made_for: None,
             live: true,
         };
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -3698,6 +3701,27 @@ mod tests {
             LiveAnchorStep::Decode {
                 anchor: LiveAnchor { media_ts: 500.0, audio_pos: 25.0, synced_to_audio: false },
                 reset_decoder: false,
+            }
+        );
+
+        // If a broadcast restarted its numbering, a jump of 12+ segments falls back instead of refetching the same segment.
+        let far_sync = crate::stream::LiveSync { seq: 112, audio_pos: 60.0, media_ts: Some(560.0) };
+        let far_fallback = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 60.0, Some(far_sync), false);
+        assert_eq!(
+            far_fallback,
+            LiveAnchorStep::Decode {
+                anchor: LiveAnchor { media_ts: 500.0, audio_pos: 60.0, synced_to_audio: false },
+                reset_decoder: false,
+            }
+        );
+
+        let edge_sync = crate::stream::LiveSync { seq: 111, audio_pos: 55.0, media_ts: Some(555.0) };
+        let edge_skip = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 55.0, Some(edge_sync), false);
+        assert_eq!(
+            edge_skip,
+            LiveAnchorStep::Rewind {
+                seq: 111,
+                anchor: LiveAnchor { media_ts: 555.0, audio_pos: 55.0, synced_to_audio: true },
             }
         );
     }

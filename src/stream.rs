@@ -192,7 +192,7 @@ impl Drop for Shared {
 }
 
 /// Live HLS segments held at most (about a minute): a paused stream stops downloading there.
-const MAX_LIVE_SEGMENTS: usize = 12;
+pub(crate) const MAX_LIVE_SEGMENTS: usize = 12;
 
 /// How long a live playlist may go without listing anything new before it counts as failing.
 const LIVE_QUIET: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(60) };

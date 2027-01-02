@@ -536,6 +536,7 @@ async fn video_stream_with(
             index: (0, 0),
             user_agent: client.ua.to_owned(),
             hls: Some(master_url.to_owned()),
+            made_for: None,
             live: true,
         });
     }

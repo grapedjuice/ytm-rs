@@ -960,6 +960,7 @@ impl App {
     pub(super) fn resume_play(&mut self) {
         if restarts_live_on_resume(self.is_live(), self.playing(), self.buffering) {
             self.video = None;
+            self.resting_video = None;
             self.play_current_at(Duration::ZERO, false);
         } else if !self.is_live() || self.playing() {
             self.audio.send(AudioCmd::Resume);

@@ -16,6 +16,7 @@ recap-this-computer = Mọi người trên PC này
 recap-play-story = Phát câu chuyện
 recap-share-card = Chia sẻ thẻ
 recap-error = Không thể đọc lịch sử nghe nhạc
+recap-history-updating = Lịch sử nghe đang được cập nhật. Hãy thử lại sau giây lát.
 recap-empty = Chưa phát bài nào trong khoảng thời gian này
 recap-empty-all = Chưa phát bài nào
 recap-empty-desc = Bản nhìn lại của bạn sẽ tự cập nhật khi bạn nghe nhạc trên máy tính này. Một bài hát dài từ 30 giây trở lên được tính là một lượt phát khi bạn nghe được một nửa hoặc đủ 4 phút.

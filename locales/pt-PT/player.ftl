@@ -103,6 +103,12 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Fim da faixa
 player-search-lyrics = Pesquisar letras…
 player-reset-lyrics = Repor as letras automáticas
+np-look-theme = Capa
+np-look-record = Vinil
+np-look-poster = Cartaz
+np-look-words = Só letra
+np-look-previous = Aspeto anterior
+np-look-next = Aspeto seguinte
 # Sing: turns the singer down so you can sing along
 sing = Cantar
 sing-tip = Cantar: baixar o cantor

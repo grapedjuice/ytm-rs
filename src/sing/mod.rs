@@ -8,12 +8,13 @@
 //! ahead of playback and has the worker separate it (`source::feed`).
 
 pub mod client;
+pub mod fp16;
 pub mod install;
 pub mod proto;
 pub mod source;
 pub mod worker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -121,6 +122,12 @@ pub fn supported() -> bool {
 pub static CTL: source::Ctl = source::Ctl::new();
 /// Sing failed for good (no worker would start), for the UI.
 static FAILED: Mutex<Option<String>> = Mutex::new(None);
+/// Sing is on the CPU because the GPU failed, now or before.
+static GPU_FAILED: AtomicBool = AtomicBool::new(false);
+/// It failed, and the CPU hasn't finished a segment in its place yet.
+static CPU_UNPROVEN: AtomicBool = AtomicBool::new(false);
+/// The CPU has taken over from it, and the UI hasn't said so yet.
+static FELL_BACK: AtomicBool = AtomicBool::new(false);
 
 pub fn on() -> bool {
     CTL.on()
@@ -168,6 +175,34 @@ pub fn failed() -> Option<String> {
     FAILED.lock().unwrap().clone()
 }
 
+pub fn on_cpu_after_failure() -> bool {
+    GPU_FAILED.load(Ordering::Relaxed)
+}
+
+/// Whether Sing has moved to the CPU since this was last asked.
+pub fn take_fell_back() -> bool {
+    FELL_BACK.swap(false, Ordering::Relaxed)
+}
+
+/// Go back to the GPU from the next segment on.
+pub fn try_gpu_again() {
+    log::info!("sing: trying the GPU again");
+    if let Err(e) = std::fs::remove_file(cpu_fallback_file()) {
+        log::warn!("sing: couldn't forget that the GPU failed: {e}");
+    }
+    let stopped = {
+        let failed = FAILED.lock().unwrap();
+        GPU_FAILED.store(false, Ordering::Relaxed);
+        CPU_UNPROVEN.store(false, Ordering::Relaxed);
+        failed.is_some()
+    };
+    // The CPU failed too: the song's feeder has given up, and only starts anew this way.
+    if on() && stopped {
+        set_on(false);
+        set_on(true);
+    }
+}
+
 /// The worker (and the shared client to it), started on the first segment.
 struct Engine {
     client: Mutex<client::Client>,
@@ -184,7 +219,7 @@ struct Engine {
     /// The model the segment going in is for: a worker started for it loads this one.
     job_model: AtomicU8,
     /// The worker was killed as Sing turned off: its connection is dropped before the next
-    /// segment, not taken for a crash (which would move Sing to the processor for good).
+    /// segment, not taken for a crash (which would move Sing to the processor until an update).
     killed: AtomicBool,
 }
 
@@ -197,9 +232,20 @@ fn cpu_fallback_file() -> PathBuf {
     dir().join("cpu-fallback")
 }
 
+/// Whether this version failed on the GPU before. Another one tries it again: a newer Sing
+/// or graphics driver may do it, and on the CPU Sing can be slower than the song.
+fn gpu_failed(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|v| v == crate::update::build_version())
+}
+
+fn note_gpu_failed(file: &Path) {
+    let _ = std::fs::write(file, crate::update::build_version());
+}
+
 static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
     let (jobs, rx) = crossbeam_channel::unbounded::<source::Job>();
-    let cpu = cpu_fallback_file().exists();
+    let cpu = gpu_failed(&cpu_fallback_file());
+    GPU_FAILED.store(cpu, Ordering::Relaxed);
     let engine = Arc::new_cyclic(|weak: &std::sync::Weak<Engine>| {
         let weak = weak.clone();
         let spawn = Box::new(move |ep| match weak.upgrade() {
@@ -213,7 +259,9 @@ static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
         });
         let on_fallback = Box::new(|| {
             let _ = std::fs::create_dir_all(dir());
-            let _ = std::fs::write(cpu_fallback_file(), b"");
+            note_gpu_failed(&cpu_fallback_file());
+            GPU_FAILED.store(true, Ordering::Relaxed);
+            CPU_UNPROVEN.store(true, Ordering::Relaxed);
         });
         Engine {
             client: Mutex::new(client::Client::new(spawn, client::Ep::preferred(), cpu, on_fallback)),
@@ -316,6 +364,9 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
     if e.killed.swap(false, Ordering::SeqCst) {
         c.stop();
     }
+    if !on_cpu_after_failure() {
+        c.try_gpu();
+    }
     // Another model chosen since it started (a segment was in it as it was chosen).
     let model = CTL.model();
     if c.running() && e.worker_model.load(Ordering::Relaxed) != model {
@@ -332,21 +383,35 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
         return Err(err);
     }
     e.job_model.store(model, Ordering::Relaxed);
-    e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
     let t = Instant::now();
-    let res = c.separate(rate, l, r, wanted);
+    let res = loop {
+        e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
+        let res = c.separate(rate, l, r, wanted);
+        let Err(err) = &res else { break res };
+        // Stopped because it's no longer wanted: not a failure.
+        if !wanted() {
+            break res;
+        }
+        // Under the lock `try_gpu_again` takes: it came while the CPU had this segment, and the
+        // GPU gets it now, or it finds the failure, and starts the song's vocals anew.
+        let mut failed = FAILED.lock().unwrap();
+        if on_cpu_after_failure() || !c.try_gpu() {
+            *failed = Some(format!("{err:#}"));
+            break res;
+        }
+    };
     log::debug!("sing: {:.1} s of song separated in {:.2} s", l.len() as f32 / rate as f32, t.elapsed().as_secs_f32());
     e.busy_since.store(0, Ordering::Relaxed);
     *e.last_used.lock().unwrap() = Instant::now();
     match &res {
-        // Stopped because it's no longer wanted: not a failure.
-        Err(_) if !wanted() => c.stop(),
-        Err(err) => {
-            c.stop();
-            *FAILED.lock().unwrap() = Some(format!("{err:#}"));
-        }
+        Err(_) => c.stop(),
         // Working again (on the processor, say): no longer failed.
-        Ok(_) => *FAILED.lock().unwrap() = None,
+        Ok(_) => {
+            *FAILED.lock().unwrap() = None;
+            if CPU_UNPROVEN.swap(false, Ordering::Relaxed) {
+                FELL_BACK.store(true, Ordering::Relaxed);
+            }
+        }
     }
     res
 }
@@ -390,4 +455,23 @@ pub fn uninstall() -> std::io::Result<()> {
             r => r,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gpu_failed, note_gpu_failed};
+
+    #[test]
+    fn a_gpu_that_failed_is_tried_again_by_another_version() {
+        let file = std::env::temp_dir().join(format!("ytm-sing-cpu-fallback-{}", std::process::id()));
+        assert!(!gpu_failed(&file));
+        note_gpu_failed(&file);
+        assert!(gpu_failed(&file));
+        // Up to 0.5.2 the file was empty.
+        for other in ["", "0.0.1"] {
+            std::fs::write(&file, other).unwrap();
+            assert!(!gpu_failed(&file), "{other:?}");
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
 }

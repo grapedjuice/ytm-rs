@@ -130,3 +130,4 @@ dialog-pair-phone-address =
         [one] Se o celular não listar este computador, digite este endereço lá: { $address }
        *[other] Se o celular não listar este computador, digite um destes endereços lá: { $address }
     }
+dialog-pair-phone-firewall = Se o seu celular não conseguir conectar, o firewall deste computador pode estar bloqueando. Libere a porta TCP { $port } na sua rede.

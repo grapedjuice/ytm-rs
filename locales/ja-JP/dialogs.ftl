@@ -4,6 +4,9 @@ dialog-clear-cache-title = キャッシュを削除しますか？
 dialog-cache-freed-size = 空き容量が { $size } 増えます。
 dialog-clear-history-title = 再生履歴を消去しますか？
 dialog-clear-history-body = このパソコンに記録された再生は、すべてのアカウント分が削除されます。この操作は取り消せません。
+dialog-clear-recognized-title = 認識した曲を消去しますか？
+dialog-clear-recognized-body = 認識した曲のリストがこのコンピューターから削除されます。この操作は元に戻せません。
+dialog-clear-recognized = 認識した曲を消去
 dialog-cache-frees-space = 空き容量が増えます。
 dialog-delete-playlist-title = プレイリストを削除しますか？
 dialog-delete-playlist = プレイリストを削除
@@ -126,3 +129,4 @@ dialog-pair-phone-new = 新しいコード
 dialog-pair-phone-address = { $count ->
        *[other] スマホにこのコンピューターが表示されない場合は、スマホでこのアドレスを入力してください：{ $address }
     }
+dialog-pair-phone-firewall = スマートフォンが接続できない場合、このコンピューターのファイアウォールでブロックされている可能性があります。ネットワークからの TCP ポート { $port } を許可してください。

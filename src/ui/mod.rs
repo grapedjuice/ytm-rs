@@ -43,6 +43,7 @@ mod pages;
 mod palette;
 mod playback;
 mod pointer_hide;
+mod prefetch;
 mod queue;
 mod ratings;
 mod recap;
@@ -449,6 +450,16 @@ enum Trim {
     Page,
     /// Done, until the window is shown again.
     Done,
+}
+
+impl Trim {
+    /// Where it starts, once the pictures are forgotten. The frame painted for it is blank,
+    /// and minimized or covered, the last one painted can show first when the window is back.
+    /// Minimized, it also leaves the driver's buffers at that tiny size, and the next frame
+    /// can come out cut to it and stretched. The textures go with the next frame drawn instead.
+    fn start(minimized: bool, occluded: bool) -> Self {
+        if minimized || occluded { Self::Page } else { Self::Paint }
+    }
 }
 
 enum Unlike {
@@ -978,6 +989,9 @@ pub struct App {
     video_quality: u32,
     /// The video on show or on its way, by id. Its lookup goes on while the `Arc` is here.
     video: Option<(String, Option<crate::video::Player>, std::sync::Arc<()>)>,
+    /// The video switched from to its song, resting so that switching back is quick: the
+    /// song's id, the video's, and its player.
+    resting_video: Option<(String, String, crate::video::Player)>,
     video_frame: Option<egui::TextureHandle>,
     /// The size of the latest video looked up, by id: its place has the video's shape before
     /// the first picture is here, and when it's switched back to.
@@ -1137,7 +1151,7 @@ pub struct App {
     np_shown: f32,
     /// The room they leave above and below the panel, as they go.
     np_room: [f32; 2],
-    /// Where its tabs are, over the panel. `None`: there's no room for them there, and they're
+    /// Where its tabs are, at the top. `None`: there's no room for them there, and they're
     /// among the header's buttons.
     np_tabs: Option<egui::Rect>,
     /// Now playing's cover goes without the song's title and artist while lyrics show.
@@ -1920,6 +1934,7 @@ impl App {
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
+            resting_video: None,
             video_frame: None,
             video_size: None,
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
@@ -3241,6 +3256,11 @@ impl eframe::App for App {
         if self.window_hidden || self.mini.busy() {
             self.drop_cover_clip(now);
         }
+        // Another song, or nowhere to switch back: it's let go.
+        let current = self.current_id();
+        if self.resting_video.as_ref().is_some_and(|(song, ..)| current != Some(song) || !self.np_open || self.window_hidden || self.mini.busy()) {
+            self.resting_video = None;
+        }
         // Picture in picture goes on with the video, on the way there and back included.
         if self.window_hidden || (self.mini.busy() && !mini::video_active()) {
             // On its own: it outlasts the video while it fades out.
@@ -3317,6 +3337,9 @@ impl eframe::App for App {
         let np_shown = self.np_open && self.current().is_some();
         // Here, not where the microphone is drawn: that isn't there in every frame.
         sing::settle_download(self, ctx, np_shown);
+        if crate::sing::take_fell_back() {
+            self.toast(crate::tr!("toast-sing-on-cpu"));
+        }
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",
@@ -5084,6 +5107,20 @@ mod start_page_tests {
         // On this computer, so signed out too, but only while songs are kept.
         assert_eq!(start_page(&lib(LibTab::Cached), false, false, true), lib(LibTab::Cached));
         assert_eq!(start_page(&lib(LibTab::Cached), true, true, false), Page::Home);
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::Trim;
+
+    #[test]
+    fn no_blank_frame_is_painted_for_a_window_that_shows_its_last_one() {
+        // Minimized, in the tray too or not, and covered.
+        assert_eq!(Trim::start(true, false), Trim::Page);
+        assert_eq!(Trim::start(false, true), Trim::Page);
+        // In the tray alone, it's painted again before it shows.
+        assert_eq!(Trim::start(false, false), Trim::Paint);
     }
 }
 

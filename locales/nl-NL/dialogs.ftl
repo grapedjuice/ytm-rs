@@ -4,6 +4,9 @@ dialog-clear-cache-title = Cache wissen?
 dialog-cache-freed-size = Dit maakt { $size } vrij.
 dialog-clear-history-title = Luistergeschiedenis wissen?
 dialog-clear-history-body = Elke afspeelbeurt die op deze computer is genoteerd, wordt gewist, voor elk account. Dit kan niet ongedaan worden gemaakt.
+dialog-clear-recognized-title = Herkende nummers wissen?
+dialog-clear-recognized-body = De lijst met nummers die je hebt herkend wordt van deze computer verwijderd. Dit kan niet ongedaan worden gemaakt.
+dialog-clear-recognized = Herkende nummers wissen
 dialog-cache-frees-space = Dit maakt ruimte vrij.
 dialog-delete-playlist-title = Afspeellijst verwijderen?
 dialog-delete-playlist = Afspeellijst verwijderen
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] Als je telefoon deze computer niet toont, typ daar dan dit adres: { $address }
        *[other] Als je telefoon deze computer niet toont, typ daar dan een van deze adressen: { $address }
     }
+dialog-pair-phone-firewall = Als je telefoon geen verbinding kan maken, blokkeert de firewall van deze computer dit mogelijk. Sta TCP-poort { $port } toe vanaf je netwerk.

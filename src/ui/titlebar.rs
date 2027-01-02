@@ -562,6 +562,10 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     // says is on top of it: starting a move there would take the drag text selection needs.
     let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
     if !in_box && !resp.double_clicked() && down && (dragging || quick_drag) && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+        #[cfg(target_os = "macos")]
+        if mac::drag_parent() {
+            return resp;
+        }
         // egui-winit skips StartDrag for an unfocused window. The mini player
         // deliberately leaves the other app in front, even on a click.
         #[cfg(target_os = "macos")]
@@ -997,6 +1001,17 @@ mod mac {
         {
             window.performWindowDragWithEvent(&event);
         }
+    }
+
+    /// Move the window by its parent, if it has one (the mini player over apps in full
+    /// screen): the system's move doesn't take a child window, but brings it along.
+    pub fn drag_parent() -> bool {
+        let Some(window) = main_window() else { return false };
+        let Some(parent) = window.parentWindow() else { return false };
+        if let Some(event) = window.currentEvent() {
+            parent.performWindowDragWithEvent(&event);
+        }
+        true
     }
 
     /// Keep AppKit's rounded frame while the mini player fills the title bar.

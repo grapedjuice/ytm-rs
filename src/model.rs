@@ -55,6 +55,14 @@ pub struct Link {
     pub id: Option<String>,
 }
 
+/// Broadcast kind carried by a live stream or artist station (`liveBadgeRenderer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveKind {
+    Live,
+    Station,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub id: String,
@@ -78,6 +86,9 @@ pub struct Track {
     /// Marked explicit (the "E" badge), which can be hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
+    /// Marked as a live broadcast or artist station (`liveBadgeRenderer`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveKind>,
     /// The video this song stands in for: a video liked on YouTube shows in Liked Music
     /// as the song YouTube Music matched it to, and the like is the video's.
     #[serde(default, skip_serializing_if = "Option::is_none")]

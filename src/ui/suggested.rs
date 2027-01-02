@@ -210,7 +210,7 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if refreshing {
         widgets::skeleton_rows(ui, now, shown.len().max(1));
     } else {
-        let dur_w = widgets::list_dur_w(shown.iter().copied());
+        let dur_w = widgets::list_dur_w(ui, shown.iter().copied());
         for (i, t) in shown.iter().enumerate() {
             ui.push_id(("suggested", &t.id), |ui| {
                 let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };

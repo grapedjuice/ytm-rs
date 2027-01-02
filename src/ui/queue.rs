@@ -354,6 +354,17 @@ impl Queue {
         named
     }
 
+    /// Clears cached live/station badges on every copy of `id` once playback confirms it is no
+    /// longer a live broadcast.
+    pub fn clear_live(&mut self, id: &str) -> bool {
+        let mut cleared = false;
+        for e in self.entries.iter_mut().filter(|e| e.track.id == id && e.track.live.is_some()) {
+            e.track.live = None;
+            cleared = true;
+        }
+        cleared
+    }
+
     /// The song playing joined after the queue started, rather than being what it was
     /// started with.
     pub fn plays_elsewhere(&self) -> bool {
@@ -2974,5 +2985,18 @@ mod tests {
         assert_eq!(q.entries[2].track.id, "smart");
         assert_eq!(q.entries[4].track.id, "jam");
         assert_eq!(q.entries[end_idx].track.id, "queued_end");
+    }
+
+    #[test]
+    fn clear_live_removes_stale_badges_for_matching_id() {
+        let mut q = queue(&["live1", "other", "live1"], 0, Repeat::Off);
+        q.entries[0].track.live = Some(crate::model::LiveKind::Live);
+        q.entries[1].track.live = Some(crate::model::LiveKind::Station);
+        q.entries[2].track.live = Some(crate::model::LiveKind::Live);
+        assert!(q.clear_live("live1"));
+        assert!(!q.clear_live("live1"));
+        assert_eq!(q.entries[0].track.live, None);
+        assert_eq!(q.entries[1].track.live, Some(crate::model::LiveKind::Station));
+        assert_eq!(q.entries[2].track.live, None);
     }
 }

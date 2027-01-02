@@ -27,6 +27,11 @@ themes-installed = מותקנות
 themes-remove = הסרה
 themes-update-available = עדכון זמין
 themes-import = ייבוא קובץ ערכת נושא
+themes-community = ערכות נושא מהקהילה
+themes-popular = פופולריות
+themes-new = חדשות
+themes-show-more = הצגת עוד
+themes-all-installed = כבר יש לך את כולן.
 themes-browse = עיון בכל ערכות הנושא
 themes-downloads = { $count ->
     [one] הורדה אחת
@@ -34,6 +39,33 @@ themes-downloads = { $count ->
    *[other] { $count } הורדות
     }
 themes-by-and-downloads = מאת { $name } · { $downloads }
+themes-by-and-age = מאת { $name } · { $age }
+themes-age-today = היום
+themes-age-yesterday = אתמול
+themes-age-days =
+    { $count ->
+        [one] לפני יום אחד
+        [two] לפני יומיים
+       *[other] לפני { $count } ימים
+    }
+themes-age-weeks =
+    { $count ->
+        [one] לפני שבוע
+        [two] לפני שבועיים
+       *[other] לפני { $count } שבועות
+    }
+themes-age-months =
+    { $count ->
+        [one] לפני חודש
+        [two] לפני חודשיים
+       *[other] לפני { $count } חודשים
+    }
+themes-age-years =
+    { $count ->
+        [one] לפני שנה
+        [two] לפני שנתיים
+       *[other] לפני { $count } שנים
+    }
 themes-link-install = התקנת ערכת הנושא הזו
 themes-applied = ערכת הנושא { $name } הוחלה
 themes-installed-toast = { $name } הותקנה

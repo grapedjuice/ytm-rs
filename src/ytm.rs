@@ -397,6 +397,7 @@ fn top_card(r: &Value) -> Option<Card> {
                 music_video: music_video(&[nav]),
                 video: has_video(&[nav]),
                 explicit: explicit(&r["subtitleBadges"]),
+                live: live_badge(&r["subtitleBadges"]),
                 ..Default::default()
             })
         }
@@ -990,7 +991,8 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
     let subtitle = [Some(kind), (!names.is_empty()).then_some(names), year].into_iter().flatten().collect::<Vec<_>>().join(" • ");
     let thumbs = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]);
     let link = Link { name: title.clone(), id: Some(id.to_owned()) };
-    let rows = arr(&two["secondaryContents"]["sectionListRenderer"]["contents"]).iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]));
+    let sections = arr(&two["secondaryContents"]["sectionListRenderer"]["contents"]);
+    let rows = sections.iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]));
     let rows: Vec<(Track, bool)> = rows.filter_map(|i| Some((list_item(&i["musicResponsiveListItemRenderer"])?, is_video(i)))).collect();
     let videos = rows.iter().enumerate().filter(|(_, (_, video))| *video).map(|(i, _)| i).collect();
     let tracks = rows.into_iter().map(|(t, _)| album_song(t, &thumbs, &artists, &link)).collect();
@@ -1018,6 +1020,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         thumbs,
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: other_album_versions(sections),
         set_ids: Vec::new(),
         count: None,
         owned: false,
@@ -1025,6 +1028,15 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         suggestions_token: None,
     };
     Some((a, videos))
+}
+
+/// Other versions uses medium cards; releases recommended for the listener use small ones.
+fn other_album_versions(sections: &[Value]) -> Vec<Card> {
+    sections.iter()
+        .map(|s| &s["musicCarouselShelfRenderer"])
+        .filter(|r| r["itemSize"].as_str() == Some("COLLECTION_STYLE_ITEM_SIZE_MEDIUM"))
+        .flat_map(|r| two_rows(arr(&r["contents"])))
+        .collect()
 }
 
 /// An album's row, with what it leaves out because the header already says it.
@@ -1171,6 +1183,7 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
         thumbs: Vec::new(),
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: Vec::new(),
         set_ids,
         count: None,
         owned: false,
@@ -1237,6 +1250,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
         thumbs: thumbs(thumb),
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: Vec::new(),
         set_ids,
         owned: owned(two),
         sorts: sorts(shelf),
@@ -2488,6 +2502,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         thumbs,
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: Vec::new(),
         set_ids: Vec::new(),
         count: None,
         owned: false,
@@ -3468,6 +3483,7 @@ fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link], e
             music_video: music_video(&[tap]),
             video: has_video(&[tap]),
             explicit,
+            live: None,
             stands_for: None,
         }));
     }
@@ -3586,6 +3602,7 @@ fn two_row(r: &Value) -> Option<Card> {
             music_video: music_video(&[nav]),
             video: has_video(&[nav]),
             explicit: explicit(&r["subtitleBadges"]),
+            live: live_badge(&r["subtitleBadges"]),
             stands_for: None,
         })
     } else if let Some(playlist) = nav["watchPlaylistEndpoint"]["playlistId"].as_str() {
@@ -3738,6 +3755,24 @@ fn explicit(badges: &Value) -> bool {
     arr(badges).iter().any(|b| b["musicInlineBadgeRenderer"]["icon"]["iconType"] == "MUSIC_EXPLICIT_BADGE")
 }
 
+/// Live broadcast or artist station badge (`liveBadgeRenderer`) among `badges` or `subtitleBadges`.
+/// YouTube Music sends localized label text (`"STATION"` in English, `"STASIUN"` in Indonesian, etc.)
+/// with the same `watchEndpoint` shape as regular live streams.
+fn live_badge(badges: &Value) -> Option<crate::model::LiveKind> {
+    for b in arr(badges) {
+        let r = &b["liveBadgeRenderer"];
+        if r.is_null() {
+            continue;
+        }
+        let up = text(&r["label"]).unwrap_or_default().trim().to_uppercase();
+        if up.contains("STATION") || up.contains("STASIUN") || up.contains("STAZIONE") || up.contains("ESTACIÓN") || up.contains("ESTACAO") || up.contains("ESTAÇÃO") {
+            return Some(crate::model::LiveKind::Station);
+        }
+        return Some(crate::model::LiveKind::Live);
+    }
+    None
+}
+
 fn list_item(r: &Value) -> Option<Track> {
     let cols = arr(&r["flexColumns"]);
     let col = |i: usize| cols.get(i).map(|c| &c["musicResponsiveListItemFlexColumnRenderer"]["text"]);
@@ -3808,7 +3843,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
-    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
+    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), live: live_badge(&r["badges"]), stands_for })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -3851,6 +3886,7 @@ fn panel_item(r: &Value) -> Option<Track> {
         music_video: music_video(&[&r["navigationEndpoint"]]),
         video: has_video(&[&r["navigationEndpoint"]]),
         explicit: explicit(&r["badges"]),
+        live: live_badge(&r["badges"]),
         stands_for: None,
     })
 }
@@ -5178,6 +5214,61 @@ mod tests {
             }}]}}}}],
             "secondaryContents": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": rows}}]}}
         }}})
+    }
+
+    fn album_version_shelf(title: &str, size: &str, albums: &[(&str, &str)]) -> Value {
+        let cards = albums.iter().map(|(id, name)| json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": name}]},
+                "subtitle": {"runs": [{"text": "Album"}]},
+                "navigationEndpoint": {"browseEndpoint": {
+                    "browseId": id,
+                    "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                }}
+            }
+        })).collect::<Vec<_>>();
+        json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}}},
+            "contents": cards,
+            "itemSize": size
+        }})
+    }
+
+    fn add_album_shelf(page: &mut Value, shelf: Value) {
+        page["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]
+            ["sectionListRenderer"]["contents"].as_array_mut().unwrap().push(shelf);
+    }
+
+    #[test]
+    fn album_other_versions_are_not_recommendations() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut page, album_version_shelf("Releases for you", "COLLECTION_STYLE_ITEM_SIZE_SMALL", &[("MPREb_recommended", "Unrelated")]));
+        add_album_shelf(&mut page, album_version_shelf("Other versions", "COLLECTION_STYLE_ITEM_SIZE_MEDIUM", &[
+            ("MPREb_deluxe", "Deluxe"),
+            ("MPREb_clean", "Clean"),
+        ]));
+        let (album, _) = parse_album(&page, "MPREb_current").unwrap();
+        assert_eq!(album.tracks.len(), 1);
+        assert_eq!(album.other_versions.iter().map(|c| &c.target).collect::<Vec<_>>(),
+            vec![&Target::Album("MPREb_deluxe".into()), &Target::Album("MPREb_clean".into())]);
+    }
+
+    #[test]
+    fn album_other_versions_absent_when_only_recommendations() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut page, album_version_shelf("Releases for you", "COLLECTION_STYLE_ITEM_SIZE_SMALL", &[("MPREb_recommended", "Unrelated")]));
+        assert!(parse_album(&page, "MPREb_current").unwrap().0.other_versions.is_empty());
+    }
+
+    #[test]
+    fn album_other_versions_with_localized_title() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut page, album_version_shelf("Sorties pour vous", "COLLECTION_STYLE_ITEM_SIZE_SMALL", &[("MPREb_recommended", "Unrelated")]));
+        add_album_shelf(&mut page, album_version_shelf("Autres versions", "COLLECTION_STYLE_ITEM_SIZE_MEDIUM", &[("MPREb_deluxe", "Édition deluxe")]));
+        let (album, _) = parse_album(&page, "MPREb_current").unwrap();
+        assert_eq!(album.other_versions.len(), 1);
+        assert_eq!(album.other_versions[0].target, Target::Album("MPREb_deluxe".into()));
+        assert_eq!(album.other_versions[0].title, "Édition deluxe");
     }
 
     #[test]
@@ -6876,6 +6967,39 @@ mod tests {
         let old = serde_json::from_value::<Card>(saved).unwrap();
         assert!(!old.album_explicit);
         assert!(serde_json::to_value(old).unwrap().get("album_explicit").is_none());
+    }
+
+    #[test]
+    fn live_and_station_badges_are_parsed_from_rows_panel_and_cards() {
+        let live_badge_json = |label: &str| json!([{"liveBadgeRenderer": {"label": {"runs": [{"text": label}]}}}]);
+        let mut r = serde_json::from_str::<Value>(PLAYLIST_ROW).unwrap()["musicResponsiveListItemRenderer"].clone();
+        assert_eq!(list_item(&r).unwrap().live, None);
+        r["badges"] = live_badge_json("Live");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Live));
+        r["badges"] = live_badge_json("STATION");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("STASIUN");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("Estación");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("Estação");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+
+        let mut p = serde_json::from_str::<Value>(PANEL_ITEM).unwrap()["playlistPanelVideoRenderer"].clone();
+        assert_eq!(panel_item(&p).unwrap().live, None);
+        p["badges"] = live_badge_json("STATION");
+        assert_eq!(panel_item(&p).unwrap().live, Some(crate::model::LiveKind::Station));
+
+        let card = json!({"title": {"runs": [{"text": "Radio"}]}, "navigationEndpoint": {"watchEndpoint": {"videoId": "x"}}, "subtitleBadges": live_badge_json("Live")});
+        assert!(matches!(two_row(&card).unwrap().target, Target::Song(t) if t.live == Some(crate::model::LiveKind::Live)));
+
+        let top = json!({
+            "title": {"runs": [{"text": "the olivia rodrigo station"}]},
+            "onTap": {"watchEndpoint": {"videoId": "liqwjH623lA"}},
+            "subtitle": {"runs": [{"text": "Olivia Rodrigo"}]},
+            "subtitleBadges": live_badge_json("STATION"),
+        });
+        assert!(matches!(top_card(&top).unwrap().target, Target::Song(t) if t.live == Some(crate::model::LiveKind::Station)));
     }
 
     /// What leads a few signed-out searches, as answered. Run alone:

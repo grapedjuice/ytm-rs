@@ -25,6 +25,8 @@ cast-refused = tidak mau mulai memutar (jika berada dalam pasangan stereo atau g
 cast-unreachable = tidak dapat menjangkau komputer ini (mungkin diblokir oleh firewall)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Koneksi ke speaker Chromecast terputus
+dlna-refused = tidak mau memutar dari komputer ini (jika muncul permintaan di layarnya, izinkan di sana)
+dlna-lost = Speaker DLNA berhenti memutar
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

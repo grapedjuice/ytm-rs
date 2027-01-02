@@ -24,6 +24,7 @@ ui-song = Piesă
 ui-video = Videoclip
 ui-artist = Artist
 ui-album = Album
+ui-album-explicit = { $title }, album cu conținut explicit
 ui-title = Titlu
 ui-audio-quality = Audio
 ui-audio-kbps = { $kbps } kbps
@@ -126,5 +127,6 @@ ui-newest-first = Cele mai noi întâi
 ui-oldest-first = Cele mai vechi întâi
 ui-recent = Recente
 ui-most-played = Cele mai redate
+ui-most-played-hint = Calculat din istoricul de ascultare al acestui computer, inclusiv redările partajate
 
 ui-preview-album-cover = Previzualizează coperta albumului

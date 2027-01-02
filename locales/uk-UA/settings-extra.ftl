@@ -27,6 +27,11 @@ themes-installed = Установлено
 themes-remove = Видалити
 themes-update-available = Доступне оновлення
 themes-import = Імпортувати файл теми
+themes-community = Теми від спільноти
+themes-popular = Популярні
+themes-new = Нові
+themes-show-more = Показати більше
+themes-all-installed = У вас уже є всі ці теми.
 themes-browse = Усі теми
 themes-downloads = { $count ->
     [one] 1 завантаження
@@ -35,6 +40,37 @@ themes-downloads = { $count ->
    *[other] { $count } завантаження
     }
 themes-by-and-downloads = від { $name } · { $downloads }
+themes-by-and-age = від { $name } · { $age }
+themes-age-today = сьогодні
+themes-age-yesterday = вчора
+themes-age-days =
+    { $count ->
+        [one] { $count } день тому
+        [few] { $count } дні тому
+        [many] { $count } днів тому
+       *[other] { $count } дня тому
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } тиждень тому
+        [few] { $count } тижні тому
+        [many] { $count } тижнів тому
+       *[other] { $count } тижня тому
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } місяць тому
+        [few] { $count } місяці тому
+        [many] { $count } місяців тому
+       *[other] { $count } місяця тому
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } рік тому
+        [few] { $count } роки тому
+        [many] { $count } років тому
+       *[other] { $count } року тому
+    }
 themes-link-install = Установити цю тему
 themes-applied = Тему { $name } застосовано
 themes-installed-toast = Установлено: { $name }

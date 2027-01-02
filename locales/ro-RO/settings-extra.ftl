@@ -27,6 +27,11 @@ themes-installed = Instalate
 themes-remove = Elimină
 themes-update-available = Actualizare disponibilă
 themes-import = Importă o temă din fișier
+themes-community = Teme din comunitate
+themes-popular = Populare
+themes-new = Noi
+themes-show-more = Afișează mai multe
+themes-all-installed = Le ai deja pe toate.
 themes-browse = Vezi toate temele
 themes-downloads = { $count ->
         [one] O descărcare
@@ -34,6 +39,33 @@ themes-downloads = { $count ->
        *[other] { $count } de descărcări
     }
 themes-by-and-downloads = de { $name } · { $downloads }
+themes-by-and-age = de { $name } · { $age }
+themes-age-today = azi
+themes-age-yesterday = ieri
+themes-age-days =
+    { RO_PLURAL($count) ->
+        [one] acum { $count } zi
+        [few] acum { $count } zile
+       *[other] acum { $count } de zile
+    }
+themes-age-weeks =
+    { RO_PLURAL($count) ->
+        [one] acum { $count } săptămână
+        [few] acum { $count } săptămâni
+       *[other] acum { $count } de săptămâni
+    }
+themes-age-months =
+    { RO_PLURAL($count) ->
+        [one] acum { $count } lună
+        [few] acum { $count } luni
+       *[other] acum { $count } de luni
+    }
+themes-age-years =
+    { RO_PLURAL($count) ->
+        [one] acum { $count } an
+        [few] acum { $count } ani
+       *[other] acum { $count } de ani
+    }
 themes-link-install = Instalează această temă
 themes-applied = S-a aplicat tema „{ $name }”
 themes-installed-toast = S-a instalat tema „{ $name }”

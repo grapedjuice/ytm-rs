@@ -585,6 +585,8 @@ struct Shared {
     taken: Condvar,
     stop: AtomicBool,
     failed: AtomicBool,
+    /// Nothing shows it for now: the thread waits, whatever the clock does (`Player::rest`).
+    resting: AtomicBool,
 }
 
 /// Without a word from the UI, a paused video's thread looks this often whether the clock
@@ -603,6 +605,16 @@ impl Shared {
             return;
         }
         drop(self.taken.wait_timeout(frames, most).unwrap());
+    }
+
+    /// Waits for as long as it rests. Whether it did.
+    fn rested(&self) -> bool {
+        let resting = || self.resting.load(Ordering::Relaxed) && !self.stop.load(Ordering::Relaxed);
+        if !resting() {
+            return false;
+        }
+        drop(self.taken.wait_while(self.frames.lock().unwrap(), |_| resting()).unwrap());
+        true
     }
 
     /// The earliest frame still to show, or `last_out` with none waiting.
@@ -679,6 +691,26 @@ impl Player {
         // Taken or not: a frame drawn is also when a seek or a resume shows.
         self.shared.took();
         due
+    }
+
+    /// Nothing shows it for now: no more is fetched or decoded until `resume`, which goes on
+    /// where the clock is by then, sooner than one that starts over.
+    pub fn rest(&self) {
+        self.shared.resting.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resting(&self) -> bool {
+        self.shared.resting.load(Ordering::Relaxed)
+    }
+
+    pub fn resume(&self) {
+        let now = self.status.position_smooth().as_secs_f64();
+        // The pictures from before would flash by.
+        let mut frames = self.shared.frames.lock().unwrap();
+        frames.retain(|f| f.pts >= now - LATE);
+        self.shared.resting.store(false, Ordering::Relaxed);
+        drop(frames);
+        self.shared.took();
     }
 
     /// It can't play: the picture stays.
@@ -789,6 +821,9 @@ fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &Aud
     // What came up deeper in.
     let mut halt = None;
     'play: while !shared.stop.load(Ordering::Relaxed) {
+        if shared.rested() && shared.stop.load(Ordering::Relaxed) {
+            break;
+        }
         let clock = status.position_smooth().as_secs_f64();
         let seek = match halt.take() {
             None => seek_target(&fragments, next, clock, shared.showing_from(reached.last_out)),
@@ -1037,12 +1072,16 @@ fn put_up(picture: Planes<'_>, pts: f64, clock: f64, colors: Colors, shared: &Sh
     let frame = Frame { pts, image: to_image(picture, colors) };
     // Paused, or decoding ahead: wait with this frame for room.
     loop {
+        let rested = shared.rested();
         if shared.stop.load(Ordering::Relaxed) {
             return ControlFlow::Break(Halt::Stop);
         }
         let now = status.position_smooth().as_secs_f64();
         if let Some(at) = seek_target(fragments, current, now, shared.showing_from(pts).min(pts)) {
             return ControlFlow::Break(Halt::Seek(at));
+        }
+        if rested && pts < now - LATE {
+            return ControlFlow::Continue(());
         }
         if shared.frames.lock().unwrap().len() < READY {
             break;
@@ -2291,6 +2330,58 @@ mod tests {
                 assert_eq!(video.shown_at(then), (then * 25.0) as usize, "{kind}, {first} s, then {then} s");
             }
         }
+    }
+
+    /// Switched to the song and back: nothing is fetched meanwhile, and it goes on at the
+    /// clock's picture, with none from before.
+    #[test]
+    fn a_video_that_rested_goes_on_where_the_clock_is() {
+        for kind in [Kind::Failing(u32::MAX), Kind::OpenH264, Kind::Failing(30)] {
+            // Further on in the same fragment, in a later one, and back.
+            for (from, then) in [(0.41, 1.61), (0.41, 5.21), (4.41, 0.61)] {
+                let video = Numbered::start(kind, from);
+                video.shown_at(from);
+                video.player.rest();
+                // What was under way when it was told ends first.
+                std::thread::sleep(LOOK_EVERY + Duration::from_millis(100));
+                let asked = video.asked.lock().unwrap().len();
+                video.seek(5.99);
+                std::thread::sleep(Duration::from_millis(50));
+                video.seek(then);
+                std::thread::sleep(Duration::from_millis(50));
+                assert_eq!(video.asked.lock().unwrap().len(), asked, "{kind}, {from} s to {then} s");
+                video.player.resume();
+                let since = std::time::Instant::now();
+                let first = loop {
+                    assert!(since.elapsed() < Duration::from_secs(20) && !video.player.failed(), "{kind}: no picture for {then} s");
+                    if let Some(f) = video.player.take_due() {
+                        break number(&f.image);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                };
+                // (Up to `LATE` before it still shows, as when it starts.)
+                let due = (then * 25.0) as usize;
+                assert!((due - 1..=due).contains(&first), "{kind}, {from} s to {then} s: {first}");
+                // The header isn't asked for again.
+                assert_eq!(video.asked.lock().unwrap().iter().filter(|from| **from == 0).count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_resting_video_thats_let_go_fetches_nothing_more() {
+        // Decoded to its end, so it rests between fragments.
+        let video = Numbered::start(Kind::OpenH264, 5.9);
+        video.shown_at(5.97);
+        std::thread::sleep(LOOK_EVERY);
+        video.player.rest();
+        std::thread::sleep(LOOK_EVERY + Duration::from_millis(100));
+        let asked = video.asked.lock().unwrap().len();
+        // The song has gone on elsewhere meanwhile.
+        video.seek(0.41);
+        drop(video.player);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(video.asked.lock().unwrap().len(), asked);
     }
 
     #[test]

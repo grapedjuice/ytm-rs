@@ -8,6 +8,8 @@ player-time-show-length = { $time }. Show song length
 player-song-explicit = { $title }, Explicit
 # Shown in place of the song length or progress bar while a live stream is playing.
 player-live = LIVE
+# Shown in place of the song length or progress bar while an artist live station is playing.
+player-station = STATION
 
 # From the interface-wide catalog (#228).
 player-full-screen = Full screen
@@ -138,6 +140,8 @@ sing-vocals = Vocals
 sing-preparing = Getting the vocals ready…
 sing-full = Full vocals: nothing is running.
 sing-failed = Sing stopped: { $error }
+sing-on-cpu = Sing failed on the graphics card, so it runs on the CPU. That's slower and takes more memory.
+sing-try-gpu = Try the graphics card again
 sing-out-of-step = The vocals didn't line up with this song, so it plays as it is.
 sing-jam = Only you hear this, not the others in the jam.
 sing-model = Which vocals

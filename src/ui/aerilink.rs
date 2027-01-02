@@ -1571,12 +1571,13 @@ impl App {
     }
 
     /// Everything kept the same with the phones is looked at now, and each of them told all
-    /// there is of it, so that it asks for whatever it hasn't got.
-    fn sync_now(&mut self) {
+    /// there is of it, so that it asks for whatever it hasn't got. False with no phone
+    /// connected: then none was told.
+    fn sync_now(&mut self) -> bool {
         for kind in Kind::ALL {
             self.look_for_changes(kind);
         }
-        let Some(ledger) = self.phones.ledger.as_ref() else { return };
+        let Some(ledger) = self.phones.ledger.as_ref() else { return false };
         for p in &self.phones.connected {
             for kind in Kind::ALL {
                 if !p.kinds.contains(&kind) || p.untold.contains(&kind) {
@@ -1590,6 +1591,8 @@ impl App {
                 self.phones.send_times(p.serial, kind, &times);
             }
         }
+        // One that just connected may be skipped above: `tell_new_phones` tells it.
+        !self.phones.connected.is_empty()
     }
 }
 
@@ -1782,8 +1785,8 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                 sync = pill(ui, tr!("settings-link-sync"), None, false).clicked();
             });
             if sync {
-                app.sync_now();
-                app.toast(tr!("settings-link-sync-done"));
+                let done = if app.sync_now() { tr!("settings-link-sync-done") } else { tr!("settings-link-sync-none") };
+                app.toast(done);
             }
         }
     });

@@ -16,6 +16,7 @@ recap-this-computer = Alle auf diesem PC
 recap-play-story = Story abspielen
 recap-share-card = Karte teilen
 recap-error = Hörverlauf konnte nicht gelesen werden
+recap-history-updating = Der Hörverlauf wird gerade aktualisiert. Versuche es gleich noch einmal.
 recap-empty = In diesem Zeitraum wurde noch nichts abgespielt
 recap-empty-all = Noch nichts abgespielt
 recap-empty-desc = Dein Rückblick füllt sich, während du auf diesem Computer hörst. Ein Titel ab 30 Sekunden zählt als Wiedergabe, sobald du die Hälfte oder 4 Minuten gehört hast.

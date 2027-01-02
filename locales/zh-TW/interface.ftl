@@ -24,6 +24,7 @@ ui-song = 歌曲
 ui-video = 影片
 ui-artist = 藝人
 ui-album = 專輯
+ui-album-explicit = { $title }，兒童不宜專輯
 ui-title = 標題
 # Song info and Now playing: the playing song's audio. Codec names (Opus, AAC, MP3, FLAC) stay as they are.
 ui-audio-quality = 音訊
@@ -128,4 +129,5 @@ ui-newest-first = 最新在前
 ui-oldest-first = 最舊在前
 ui-recent = 最近
 ui-most-played = 最常播放
+ui-most-played-hint = 根據這部電腦的聆聽紀錄計算，包含共享播放
 ui-preview-album-cover = 預覽專輯封面

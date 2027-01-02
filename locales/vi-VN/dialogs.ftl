@@ -4,6 +4,9 @@ dialog-clear-cache-title = Xóa bộ nhớ đệm?
 dialog-cache-freed-size = Điều này giải phóng { $size }.
 dialog-clear-history-title = Xóa lịch sử nghe?
 dialog-clear-history-body = Mọi lần phát được ghi trên máy tính này sẽ bị xóa, với mọi tài khoản. Không thể hoàn tác.
+dialog-clear-recognized-title = Xóa các bài hát đã nhận diện?
+dialog-clear-recognized-body = Danh sách bài hát bạn đã nhận diện sẽ bị xóa khỏi máy tính này. Không thể hoàn tác thao tác này.
+dialog-clear-recognized = Xóa bài hát đã nhận diện
 dialog-cache-frees-space = Điều này giải phóng không gian.
 dialog-delete-playlist-title = Xóa danh sách phát?
 dialog-delete-playlist = Xóa danh sách phát
@@ -125,3 +128,4 @@ dialog-pair-phone-address =
     { $count ->
        *[other] Nếu điện thoại không hiện máy tính này trong danh sách, hãy nhập địa chỉ này vào đó: { $address }
     }
+dialog-pair-phone-firewall = Nếu điện thoại không thể kết nối, tường lửa của máy tính này có thể đang chặn. Hãy cho phép cổng TCP { $port } từ mạng của bạn.

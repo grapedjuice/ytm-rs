@@ -135,6 +135,80 @@ const TOOL_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWIND
 #[cfg(windows)]
 const APP_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_APPWINDOW.0 as i32;
 
+/// The collection behavior for the mini player to be on every Space (`all`), and over apps
+/// in full screen too (`over_fullscreen`), or back to the window's own, given its `current`
+/// one. `saved` keeps the window's own bits meanwhile.
+#[cfg(target_os = "macos")]
+fn spaces_behavior(
+    all: bool,
+    over_fullscreen: bool,
+    current: objc2_app_kit::NSWindowCollectionBehavior,
+    saved: &mut Option<objc2_app_kit::NSWindowCollectionBehavior>,
+) -> objc2_app_kit::NSWindowCollectionBehavior {
+    use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
+
+    let spaces = Behavior::CanJoinAllSpaces | Behavior::MoveToActiveSpace;
+    // AppKit takes only one of these at a time.
+    let fullscreen = Behavior::FullScreenPrimary | Behavior::FullScreenAuxiliary | Behavior::FullScreenNone;
+    // AppKit has Cmd+` skip a child window (`over_panel`), and leaves that on afterwards.
+    let cycle = Behavior::ParticipatesInCycle | Behavior::IgnoresCycle;
+    let rest = current - spaces - fullscreen - cycle;
+    if !all {
+        return saved.take().map_or(current, |own| rest | own);
+    }
+    let own = *saved.get_or_insert(current & (spaces | fullscreen | cycle));
+    let rest = rest | Behavior::CanJoinAllSpaces;
+    if over_fullscreen { rest | Behavior::FullScreenAuxiliary | (current & cycle) } else { rest | (own & (fullscreen | cycle)) }
+}
+
+/// An invisible panel for the mini player to be a child of. macOS keeps an ordinary app's
+/// windows out of another app's full screen Space whatever their collection behavior, but
+/// lets a nonactivating panel in, and its child windows once they're ordered front there.
+#[cfg(target_os = "macos")]
+mod over_panel {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use objc2_app_kit::{NSBackingStoreType, NSPanel, NSWindowStyleMask, NSWorkspace};
+    use objc2_foundation::{NSRect, ns_string};
+
+    define_class!(
+        // SAFETY: NSPanel may be subclassed, and there's no Drop.
+        #[unsafe(super(NSPanel))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "AeriOverPanel"]
+        pub struct OverPanel;
+
+        impl OverPanel {
+            /// From here and not the app's next frame: a covered window may not have one.
+            #[unsafe(method(spaceChanged:))]
+            fn space_changed(&self, _notification: &AnyObject) {
+                for window in self.childWindows().iter().flat_map(|w| w.iter()) {
+                    window.orderFrontRegardless();
+                }
+            }
+        }
+    );
+
+    impl OverPanel {
+        pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+            let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+            // SAFETY: NSPanel's own initializer. `Retained` owns the panel, so AppKit mustn't
+            // release it too. The center drops an observer that's gone by itself.
+            unsafe {
+                let panel: Retained<Self> = msg_send![Self::alloc(mtm), initWithContentRect: frame, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false];
+                panel.setReleasedWhenClosed(false);
+                panel.setHidesOnDeactivate(false);
+                panel.setIgnoresMouseEvents(true);
+                panel.setAlphaValue(0.0);
+                let center: Retained<AnyObject> = msg_send![&NSWorkspace::sharedWorkspace(), notificationCenter];
+                let _: () = msg_send![&center, addObserver: &*panel, selector: sel!(spaceChanged:), name: ns_string!("NSWorkspaceActiveSpaceDidChangeNotification"), object: None::<&AnyObject>];
+                panel
+            }
+        }
+    }
+}
+
 /// The extended style to set for the mini player to be on every desktop (`on`) or back on
 /// its own, given the window's `current` one; `None` when it already is. `saved` keeps the
 /// window's own taskbar bits meanwhile.
@@ -762,9 +836,16 @@ pub struct Mini {
     /// A pinned mini player is on every desktop (macOS Space).
     #[cfg(any(target_os = "macos", windows))]
     pub all_spaces: bool,
-    /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
+    /// A mini player on every Space also shows over apps in full screen.
+    #[cfg(target_os = "macos")]
+    pub over_fullscreen: bool,
+    /// The window's own desktop and full screen behavior, saved while the pinned mini player
+    /// is on every Space.
     #[cfg(target_os = "macos")]
     full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
+    /// What takes the mini player over apps in full screen, while it does (`over_panel`).
+    #[cfg(target_os = "macos")]
+    over_panel: Option<objc2::rc::Retained<over_panel::OverPanel>>,
     /// The window's own taskbar style bits, saved while the pinned mini player is a tool
     /// window, which Windows shows on every desktop.
     #[cfg(windows)]
@@ -915,10 +996,14 @@ impl Mini {
             on: false,
             #[cfg(target_os = "macos")]
             full_spaces: None,
+            #[cfg(target_os = "macos")]
+            over_panel: None,
             #[cfg(windows)]
             full_ex_style: None,
             #[cfg(any(target_os = "macos", windows))]
             all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
+            #[cfg(target_os = "macos")]
+            over_fullscreen: get("mini_over_fullscreen").is_some_and(|v| v == "1"),
             full_on_top: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
@@ -1130,6 +1215,8 @@ impl Mini {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
         #[cfg(any(target_os = "macos", windows))]
         storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
+        #[cfg(target_os = "macos")]
+        storage.set_string("mini_over_fullscreen", if self.over_fullscreen { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_translation", if self.translation { "1" } else { "0" }.into());
         storage.set_string("mini_next_line", if self.next_line { "1" } else { "0" }.into());
@@ -1453,12 +1540,12 @@ impl Mini {
 
     #[cfg(target_os = "macos")]
     pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
-        use objc2_app_kit::{NSView, NSWindowCollectionBehavior as Behavior};
+        use objc2_app_kit::NSView;
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
         // Only a mini player kept on top follows every Space; unpinned, it stays on its own.
         let all_spaces = self.showing() && self.pinned && self.all_spaces;
-        if all_spaces == self.full_spaces.is_some() {
+        if !all_spaces && self.full_spaces.is_none() {
             return;
         }
         let Ok(handle) = frame.window_handle() else { return };
@@ -1467,17 +1554,28 @@ impl Mini {
         let view = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
         let Some(window) = view.window() else { return };
 
+        if !(all_spaces && self.over_fullscreen)
+            && let Some(panel) = self.over_panel.take()
+        {
+            panel.removeChildWindow(&window);
+            panel.orderOut(None);
+        }
         let current = window.collectionBehavior();
-        let assignment = Behavior::CanJoinAllSpaces | Behavior::MoveToActiveSpace;
-        let spaces = if let Some(saved) = self.full_spaces.take() {
-            saved
-        } else {
-            self.full_spaces = Some(current & assignment);
-            Behavior::CanJoinAllSpaces
-        };
-        let next = (current - assignment) | spaces;
+        let next = spaces_behavior(all_spaces, self.over_fullscreen, current, &mut self.full_spaces);
         if next != current {
             window.setCollectionBehavior(next);
+        }
+        // Hiding the window takes it off its parent, so this looks each time.
+        if all_spaces && self.over_fullscreen && window.isVisible() && window.parentWindow().is_none() {
+            let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+            let panel = self.over_panel.get_or_insert_with(|| over_panel::OverPanel::new(mtm, window.frame()));
+            // It may have moved while it was hidden.
+            panel.setFrame_display(window.frame(), false);
+            panel.setCollectionBehavior(next);
+            panel.setLevel(window.level());
+            panel.orderFrontRegardless();
+            // SAFETY: both are live windows, and the panel is no child of this one.
+            unsafe { panel.addChildWindow_ordered(&window, objc2_app_kit::NSWindowOrderingMode::Above) };
         }
     }
 
@@ -3214,11 +3312,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
     let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
-    let shuffle_mode = if app.queue.shuffled() {
-        if smart_ok && app.smart_shuffle { super::ShuffleState::Smart } else { super::ShuffleState::On }
-    } else {
-        super::ShuffleState::Off
-    };
+    let shuffle_mode = app.shuffle_state();
     let shuffle_active = shuffle_mode != super::ShuffleState::Off;
     let shuffle_tip = match (shuffle_mode, smart_ok) {
         (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
@@ -3226,28 +3320,24 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
         (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
     };
+    let shuffle_tip = crate::tr!("player-with-shortcut", action = shuffle_tip, key = "S");
     let srect = Rect::from_center_size(spos, Vec2::splat(32.0));
     let mut schild = ui.new_child(egui::UiBuilder::new().max_rect(srect));
     let sresp = if shuffle_mode == super::ShuffleState::Smart {
         let resp = schild.interact(srect, ui.scope_id().with("card-smart-shuffle"), Sense::click());
-        let resp = named(resp, shuffle_tip).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(shuffle_tip);
+        let resp = named(resp, &shuffle_tip).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&shuffle_tip);
         let h = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.12);
         let fg = app.accent_color().lerp_to_gamma(theme::text(), h * 0.25);
         super::vector::lucide(&schild, super::vector::SMART_SHUFFLE, srect.center(), 16.0, fg);
         resp
     } else {
-        widgets::icon_button(&mut schild, icon::SHUFFLE, 16.0, shuffle_tip, shuffle_active)
+        widgets::icon_button(&mut schild, icon::SHUFFLE, 16.0, &shuffle_tip, shuffle_active)
     };
     if shuffle_active {
         ui.painter().circle_filled(spos + vec2(0.0, 15.0), 2.0, app.accent_color());
     }
     if sresp.clicked() {
-        let next = match (shuffle_mode, smart_ok) {
-            (super::ShuffleState::Off, _) => super::ShuffleState::On,
-            (super::ShuffleState::On, true) => super::ShuffleState::Smart,
-            (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
-        };
-        app.actions.push(Action::SetShuffleMode(next));
+        app.actions.push(Action::SetShuffleMode(app.next_shuffle_state()));
     }
     if button(ui, pos2(cx - 54.0, cy), icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false) && enabled {
         app.prev();
@@ -3537,8 +3627,8 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
     }
     let font = theme::regular(11.0);
     widgets::time_at(ui, pos2(bar.left(), bar.bottom() + 7.0), egui::Align2::LEFT_TOP, &fmt_time(pos as u32), font.clone(), theme::text_faint());
-    if live {
-        widgets::live_badge_at(ui, pos2(bar.right(), bar.bottom() + 7.0), egui::Align2::RIGHT_TOP, theme::semibold(11.0), theme::text_faint());
+    if let Some(kind) = app.live_kind() {
+        widgets::live_badge_at(ui, pos2(bar.right(), bar.bottom() + 7.0), egui::Align2::RIGHT_TOP, kind, theme::semibold(11.0), theme::text_faint());
         return;
     }
     let g = widgets::time_galley(ui, &super::fmt_end(pos, total, app.time_left), font.clone(), theme::text_faint());
@@ -3882,13 +3972,13 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
     let thick = 4.0 + 2.0 * h;
     let line = Rect::from_min_max(pos2(r.left(), r.bottom() - thick), r.max);
     ui.painter().rect_filled(line, 0.0, theme::glass(0.2));
-    if live {
+    if let Some(kind) = app.live_kind() {
         ui.painter().rect_filled(line, 0.0, theme::RED);
         if h > 0.0 {
-            let size = widgets::live_badge_size(ui, theme::semibold(11.5)) + vec2(12.0, 5.0);
+            let size = widgets::live_badge_size(ui, kind, theme::semibold(11.5)) + vec2(12.0, 5.0);
             let bg = Rect::from_center_size(pos2(r.center().x, line.top() - 13.0), size);
             ui.painter().rect_filled(bg, theme::menu_radius() as f32, theme::shade(0.8).gamma_multiply(h));
-            widgets::live_badge_at(ui, bg.center(), egui::Align2::CENTER_CENTER, theme::semibold(11.5), Color32::WHITE.gamma_multiply(h));
+            widgets::live_badge_at(ui, bg.center(), egui::Align2::CENTER_CENTER, kind, theme::semibold(11.5), Color32::WHITE.gamma_multiply(h));
         }
         return;
     }
@@ -4423,6 +4513,27 @@ mod tests {
         assert!(s.ends_with("maximized:true)"));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_window_gets_its_own_spaces_and_full_screen_back() {
+        use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
+        let own = Behavior::FullScreenPrimary | Behavior::MoveToActiveSpace | Behavior::ParticipatesInCycle;
+        let mut saved = None;
+        // Nothing to do for a window that was never put on every Space.
+        assert_eq!(super::spaces_behavior(false, true, own, &mut saved), own);
+        let all = super::spaces_behavior(true, false, own, &mut saved);
+        assert_eq!(all, Behavior::FullScreenPrimary | Behavior::CanJoinAllSpaces | Behavior::ParticipatesInCycle);
+        // Turned on and off again while the mini player shows.
+        let over = super::spaces_behavior(true, true, all, &mut saved);
+        assert_eq!(over, Behavior::FullScreenAuxiliary | Behavior::CanJoinAllSpaces | Behavior::ParticipatesInCycle);
+        // What AppKit makes of it once the window is the panel's child.
+        let over = (over - Behavior::ParticipatesInCycle) | Behavior::IgnoresCycle;
+        assert_eq!(super::spaces_behavior(true, true, over, &mut saved), over);
+        assert_eq!(super::spaces_behavior(true, false, over, &mut saved), all);
+        assert_eq!(super::spaces_behavior(false, true, over, &mut saved), own);
+        assert!(saved.is_none());
+    }
+
     #[test]
     fn places_round_trip_through_settings() {
         let p = Place { x: -1500.0, y: 900.0, w: 420.0, h: SIZE.y, scale: 1.5, zoom: 1.25 };
@@ -4450,6 +4561,11 @@ mod tests {
         {
             assert!(m.all_spaces);
             assert!(!Mini::load(|k| (k == "mini_all_spaces").then(|| "0".to_owned())).all_spaces);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!m.over_fullscreen);
+            assert!(Mini::load(|k| (k == "mini_over_fullscreen").then(|| "1".to_owned())).over_fullscreen);
         }
         // Scrolling over the mini player changes volume by default, migrates legacy
         // `mini_swipe_to_corner=1` to Swipe, and supports Volume / Seek / Swipe.

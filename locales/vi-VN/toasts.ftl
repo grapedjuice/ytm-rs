@@ -23,6 +23,8 @@ cast-refused = không bắt đầu phát (nếu loa nằm trong cặp stereo ho�
 cast-unreachable = không thể kết nối tới máy tính này (tường lửa có thể đang chặn)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Đã mất kết nối loa Chromecast
+dlna-refused = không chịu phát từ máy tính này (nếu màn hình thiết bị hỏi, hãy cho phép ở đó)
+dlna-lost = Loa DLNA đã ngừng phát
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

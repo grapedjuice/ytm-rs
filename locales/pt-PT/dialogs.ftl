@@ -4,6 +4,9 @@ dialog-clear-cache-title = Limpar cache?
 dialog-cache-freed-size = Isso libera { $size }.
 dialog-clear-history-title = Limpar histórico de reprodução?
 dialog-clear-history-body = Todas as reproduções registadas neste computador serão eliminadas, de todas as contas. Isto não pode ser anulado.
+dialog-clear-recognized-title = Limpar músicas reconhecidas?
+dialog-clear-recognized-body = A lista de músicas que reconheceu é eliminada deste computador. Esta ação não pode ser anulada.
+dialog-clear-recognized = Limpar músicas reconhecidas
 dialog-cache-frees-space = Isso libera espaço.
 dialog-delete-playlist-title = Eliminar lista de reprodução?
 dialog-delete-playlist = Eliminar lista de reprodução
@@ -127,3 +130,4 @@ dialog-pair-phone-address =
         [one] Se o telemóvel não listar este computador, introduza lá este endereço: { $address }
        *[other] Se o telemóvel não listar este computador, introduza lá um destes endereços: { $address }
     }
+dialog-pair-phone-firewall = Se o seu telemóvel não conseguir ligar-se, a firewall deste computador pode estar a bloqueá-lo. Permita a porta TCP { $port } na sua rede.

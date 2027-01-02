@@ -761,18 +761,14 @@ impl App {
                 }
                 ctx.forget_all_images();
                 super::comments::forget_gifs();
-                // Covered, the frame painted for it is what would show when uncovered, until
-                // that's noticed: the textures go with the next frame drawn instead.
-                if self.occluded {
-                    self.trim = super::Trim::Page;
-                    ctx.request_repaint();
-                    return;
+                let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+                self.trim = super::Trim::start(minimized, self.occluded);
+                if self.trim == super::Trim::Paint {
+                    // eframe paints nothing for a hidden window, and the textures would only
+                    // go with the next painted frame: when it's back.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 }
-                // eframe paints nothing for a minimized window, and the textures would only
-                // go with the next painted frame: when it's back.
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
-                self.trim = super::Trim::Paint;
             }
             super::Trim::Page => {
                 crate::trim::working_set();
@@ -996,6 +992,30 @@ mod tests {
         assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
         assert_eq!(window_title(Some(("", String::new()))), "Aeri");
         assert_eq!(window_title(None), "Aeri");
+    }
+
+    /// The vendored winit's side of it, on a real window. Win+M minimizes it with no word of
+    /// it to winit, unlike Win+Down.
+    #[cfg(windows)]
+    #[test]
+    #[allow(deprecated)]
+    fn a_window_hidden_while_minimized_comes_back_at_its_size() {
+        use winit::{
+            dpi::PhysicalSize, event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows, window::Window,
+        };
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{IsIconic, SW_MINIMIZE, ShowWindow}};
+
+        let events = EventLoop::builder().with_any_thread(true).with_dpi_aware(false).build().unwrap();
+        let size = PhysicalSize::new(640, 400);
+        let window = events.create_window(Window::default_attributes().with_decorations(false).with_active(false).with_inner_size(size)).unwrap();
+        let hwnd = HWND(u64::from(window.id()) as *mut _);
+        // SAFETY: the test's own window, on its own thread.
+        unsafe { _ = ShowWindow(hwnd, SW_MINIMIZE) };
+        window.set_visible(false);
+        assert!(unsafe { IsIconic(hwnd) }.as_bool(), "hiding it must not end the minimizing");
+        window.set_visible(true);
+        window.set_minimized(false);
+        assert_eq!(window.inner_size(), size);
     }
 
     #[test]

@@ -24,6 +24,7 @@ ui-song = Lagu
 ui-video = Video
 ui-artist = Artis
 ui-album = Album
+ui-album-explicit = { $title }, Album eksplisit
 ui-title = Judul
 # Song info and Now playing: the playing song's audio. Codec names (Opus, AAC, MP3, FLAC) stay as they are.
 ui-audio-quality = Audio
@@ -128,4 +129,5 @@ ui-newest-first = Terbaru lebih dahulu
 ui-oldest-first = Terlama lebih dahulu
 ui-recent = Baru-baru ini
 ui-most-played = Paling sering diputar
+ui-most-played-hint = Dihitung dari riwayat mendengarkan komputer ini, termasuk pemutaran bersama
 ui-preview-album-cover = Pratinjau sampul album

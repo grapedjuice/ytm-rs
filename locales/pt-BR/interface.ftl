@@ -24,6 +24,7 @@ ui-song = Faixa
 ui-video = Vídeo
 ui-artist = Artista
 ui-album = Álbum
+ui-album-explicit = { $title }, Álbum explícito
 ui-title = Título
 # Song info and Now playing: the playing song's audio. Codec names (Opus, AAC, MP3, FLAC) stay as they are.
 ui-audio-quality = Áudio
@@ -128,4 +129,5 @@ ui-newest-first = Mais recentes primeiro
 ui-oldest-first = Mais antigos primeiro
 ui-recent = Recentes
 ui-most-played = Mais reproduzidas
+ui-most-played-hint = Contado a partir do histórico de reprodução deste computador, incluindo reproduções compartilhadas
 ui-preview-album-cover = Pré-visualizar capa do álbum

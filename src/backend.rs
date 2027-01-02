@@ -455,6 +455,8 @@ pub struct Collection {
     /// By row, the music video an album row stood for before its song took its place
     /// (`None`: the row wasn't swapped). Its credits link artists the album only names.
     pub album_credit_videos: Vec<Option<String>>,
+    /// Other editions of this album, from its Other versions shelf.
+    pub other_versions: Vec<Card>,
     /// Each track's playlist entry id (`setVideoId`), for removing it; empty for albums.
     pub set_ids: Vec<Option<String>>,
     /// How many songs the playlist's header counts (unplayable ones too, so it can be more

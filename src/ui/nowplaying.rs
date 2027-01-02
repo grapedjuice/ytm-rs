@@ -622,8 +622,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(app, ui.ctx(), content);
-    // The cover's side of the view and the panel's, for what goes over each.
-    let (cover_x, panel_x, centered) = sides(app, content);
+    // The cover's side of the view and the panel's, for what goes over the cover.
+    let (cover_x, panel_x) = sides(app, content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
     // Whether the title under the cover (or video) can show the quality pill beside the name.
@@ -635,8 +635,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // it, unless this play already chose a side. A music video keeps its own: it's the only
     // way from its song back to the video, and the switch's choice for this play keeps it
     // there after Song.
-    // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none();
+    // A song standing in for a liked video is that video's too, as a music video is, and an
+    // episode is its own video.
+    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none() && !crate::ytm::is_episode(&track);
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
@@ -653,8 +654,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Full screen's header leaves until the pointer moves, and in some themes slides away as it
     // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
     // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
-    // Over the cover, the thing it changes, with the tabs over the panel. In the middle as it
-    // was where the playlist's name takes that side.
+    // Over the cover, the thing it changes, clear of the tabs in the middle. In the middle
+    // itself where the playlist's name takes that side.
     let switch_header = if wide && !app.np_playlist && !look.now_playing.switch.at_corner { header.translate(vec2(cover_x - header.center().x, 0.0)) } else { header };
     let near = [header.expand(24.0), if switch { song_video_switch_at(app, ui, switch_header).0 } else { Rect::NOTHING }];
     let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
@@ -681,7 +682,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Keep the switch in place. Only give up its space while the sliding controls cover it.
     let switch_header = switch_header.translate(vec2(0.0, header.top() - switch_header.top()));
     let switch_at = switch.then(|| song_video_switch_at(app, ui, switch_header).0);
-    let tabs_at = wide.then(|| np_controls::tabs_at(app, ui, header, panel_x, centered, switch_at)).flatten();
+    let tabs_at = wide.then(|| np_controls::tabs_at(app, ui, header, switch_at)).flatten();
     app.np_tabs = tabs_at.map(|t| t.0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
@@ -728,30 +729,28 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
 /// How far into its panel the lyrics' text starts.
 const PANEL_INSET: f32 = 12.0;
 
-/// The middle of the cover's side of `content`, where the panel's text goes from and to, and
-/// whether it's in the middle there: lyrics on their own are.
-fn sides(app: &App, content: Rect) -> (f32, egui::Rangef, bool) {
+/// The middle of the cover's side of `content`, and where the panel's text goes from and to.
+fn sides(app: &App, content: Rect) -> (f32, egui::Rangef) {
     let look = app.np_look();
     let layout = look.cover.layout_in(app.fullscreen);
     let lyrics_only = layout == crate::preset::Layout::LyricsOnly;
     let w = content.width() * panel_frac(look, app.fullscreen);
-    // With the cover small in a corner they're in the middle too: of full screen's right side,
-    // or of the view.
+    // With the cover small in a corner the lyrics have full screen's right side, or the view.
     if app.fullscreen && look.cover.fullscreen.is_some_and(|f| f.corner_layout) {
         let split = content.right() - content.width() * look.now_playing.fullscreen_panel_frac.unwrap_or(0.5);
-        return ((content.left() + split) / 2.0, egui::Rangef::new(split, content.right()), true);
+        return ((content.left() + split) / 2.0, egui::Rangef::new(split, content.right()));
     }
     if layout == crate::preset::Layout::Corner {
-        return (content.left() + w / 2.0, content.x_range(), true);
+        return (content.left() + w / 2.0, content.x_range());
     }
     if lyrics_only && !full_cover(app) {
-        return (content.left() + w / 2.0, content.x_range(), true);
+        return (content.left() + w / 2.0, content.x_range());
     }
     if side_in(&look.cover, app.fullscreen) == crate::preset::Side::Right {
-        return (content.right() - w / 2.0, egui::Rangef::new(content.left() + PANEL_INSET, content.right() - w), false);
+        return (content.right() - w / 2.0, egui::Rangef::new(content.left() + PANEL_INSET, content.right() - w));
     }
     let from = if lyrics_only { content.left() + content.width() * beside_poster(app) } else { content.left() + w + 28.0 };
-    (content.left() + w / 2.0, egui::Rangef::new(from + PANEL_INSET, content.right()), false)
+    (content.left() + w / 2.0, egui::Rangef::new(from + PANEL_INSET, content.right()))
 }
 
 /// The side the cover is on, with what full screen changes.
@@ -973,7 +972,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     }
     ui.add_space(if compact { 2.0 } else { 8.0 });
     let mut focused = fs_btn.has_focus();
-    // Where there's room they're tabs over the panel instead (`np_controls::tabs`).
+    // Where there's room they're tabs in the middle instead (`np_controls::tabs`).
     if app.np_tabs.is_none() {
         focused |= panel_chips(app, ui, compact, no_lyrics, video_mode);
     }
@@ -1337,7 +1336,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         return;
     }
     // Its glow fades out by itself (`paint_glow`).
-    if app.video.take().is_some() {
+    if let Some((id, player, _)) = app.video.take() {
+        // Not the last song's, which nothing here switches back to, nor one still on its way.
+        let current = app.current().filter(|t| t.id == id || app.music_videos.get(&t.id).and_then(Option::as_ref).is_some_and(|m| m.video.id == id));
+        app.resting_video = player.filter(|p| !p.failed()).zip(current).map(|(player, song)| {
+            player.rest();
+            (song.id.clone(), id, player)
+        });
         app.video_frame = None;
         app.restore_art();
     }
@@ -1570,9 +1575,9 @@ fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     }
     let bar_r = app.np_look().now_playing.fullscreen_progress_radius;
     ui.painter().rect_filled(r, bar_r, theme::with_alpha(Color32::WHITE, 0.12));
-    if live {
+    if let Some(kind) = app.live_kind() {
         let font = theme::semibold((px * 0.55).clamp(10.0, 14.0));
-        widgets::live_badge_at(ui, pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, font, Color32::WHITE);
+        widgets::live_badge_at(ui, pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, kind, font, Color32::WHITE);
     } else if total > 0.0 {
         let filled = Rect::from_min_size(r.min, vec2(r.width() * pos / total, r.height()));
         ui.painter().rect_filled(filled, bar_r, theme::with_alpha(Color32::WHITE, 0.32));
@@ -1922,10 +1927,10 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     };
     // The seek bar over the row, the time so far and the song's length above its ends.
     let live = app.is_live();
-    if live {
+    if let Some(kind) = app.live_kind() {
         let font = theme::semibold(12.0 * s);
         let dim = theme::with_alpha(Color32::WHITE, 0.85);
-        widgets::live_badge_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, font, dim);
+        widgets::live_badge_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, kind, font, dim);
     } else if times.1 > 0.0 {
         let font = theme::semibold(12.0 * s);
         let dim = theme::with_alpha(Color32::WHITE, 0.75);
@@ -1938,8 +1943,28 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 
     let at = |k: f32| pos2(c.x + gap * k, row_y);
-    if cover_glyph(ui, at(-2.0), icon::SHUFFLE, 20.0 * s, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
-        app.toggle_shuffle();
+    let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
+    let shuffle_mode = app.shuffle_state();
+    let shuffle_active = shuffle_mode != super::ShuffleState::Off;
+    let shuffle_tip = match (shuffle_mode, smart_ok) {
+        (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
+        (super::ShuffleState::On, true) => crate::tr!("settings-shuffle-tip-on-smart"),
+        (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
+        (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
+    };
+    let shuffle_tip = crate::tr!("player-with-shortcut", action = shuffle_tip, key = "S");
+    let shuffle_resp = if shuffle_mode == super::ShuffleState::Smart {
+        cover_button(ui, at(-2.0), 20.0 * s, "shuffle", &shuffle_tip, true, |size, color| {
+            super::vector::lucide(ui, super::vector::SMART_SHUFFLE, at(-2.0), size, color);
+        })
+    } else {
+        cover_glyph(ui, at(-2.0), icon::SHUFFLE, 20.0 * s, "shuffle", &shuffle_tip, shuffle_active)
+    };
+    if shuffle_resp.clicked() {
+        app.actions.push(Action::SetShuffleMode(app.next_shuffle_state()));
+    }
+    if shuffle_active {
+        ui.painter().circle_filled(at(-2.0) + vec2(0.0, 19.0 * s), 2.0, Color32::WHITE);
     }
     if cover_glyph(ui, at(-1.0), icon::SKIP_BACK, 26.0 * s, "prev", crate::tr!("ui-previous"), true).clicked() {
         app.prev();
@@ -2013,9 +2038,9 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 }
 
-/// A white glyph on full screen's cover, a soft disc behind it under the pointer. `on`:
+/// A white button on full screen's cover, a soft disc behind it under the pointer. `on`:
 /// fully white; off (as Repeat is), a little dimmer. `key` keeps its id while `name` changes.
-fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &str, on: bool) -> egui::Response {
+fn cover_button(ui: &Ui, c: egui::Pos2, px: f32, key: &str, name: &str, on: bool, draw: impl FnOnce(f32, Color32)) -> egui::Response {
     let d = px + 22.0;
     let rect = Rect::from_center_size(c, Vec2::splat(d));
     let resp = named(ui.interact(rect, ui.scope_id().with(("np-cover-player", key)), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2026,8 +2051,12 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
     widgets::focus_ring(ui, &resp, rect, d / 2.0);
     let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 + 0.08 * h };
     let a = if on { 1.0 } else { 0.6 + 0.4 * h };
-    widgets::icon_at(ui, c, glyph, px * press, theme::with_alpha(Color32::WHITE, a));
+    draw(px * press, theme::with_alpha(Color32::WHITE, a));
     resp
+}
+
+fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &str, on: bool) -> egui::Response {
+    cover_button(ui, c, px, key, name, on, |size, color| widgets::icon_at(ui, c, glyph, size, color))
 }
 
 /// How far down a column `height` tall the cover's top is: a little above the middle, with
@@ -2220,8 +2249,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         ui.painter().rect_filled(cap, 17.0, theme::shade(0.4));
         let font = theme::semibold(12.0);
-        if live {
-            widgets::live_badge_at(ui, cap.center(), egui::Align2::CENTER_CENTER, font, Color32::WHITE);
+        if let Some(kind) = app.live_kind() {
+            widgets::live_badge_at(ui, cap.center(), egui::Align2::CENTER_CENTER, kind, font, Color32::WHITE);
         } else {
             widgets::time_at(ui, cap.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, &super::fmt_time(pos as u32), font.clone(), Color32::WHITE);
             widgets::time_at(ui, cap.right_center() - vec2(14.0, 0.0), egui::Align2::RIGHT_CENTER, &super::fmt_end(pos, total, app.time_left), font, Color32::WHITE);
@@ -2756,10 +2785,10 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let (slider, _) = left.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
     super::shell::volume_slider(app, &mut left, slider, "video-full-vol");
     left.add_space(14.0);
-    if app.is_live() {
-        let size = widgets::live_badge_size(&left, theme::semibold(13.0));
+    if let Some(kind) = app.live_kind() {
+        let size = widgets::live_badge_size(&left, kind, theme::semibold(13.0));
         let (r, _) = left.allocate_exact_size(size, Sense::hover());
-        widgets::live_badge_at(&left, r.left_center(), egui::Align2::LEFT_CENTER, theme::semibold(13.0), Color32::WHITE);
+        widgets::live_badge_at(&left, r.left_center(), egui::Align2::LEFT_CENTER, kind, theme::semibold(13.0), Color32::WHITE);
     } else if total > 0.0 {
         let g = widgets::time_galley(&left, &super::fmt_running(pos, total, app.time_left), theme::regular(13.5), Color32::WHITE);
         // Room for the widest it gets (all the time left), so a second click doesn't land on
@@ -3070,6 +3099,7 @@ pub(super) fn set_video_quality(app: &mut App, height: u32) {
         return;
     }
     app.video_quality = height;
+    app.resting_video = None;
     if let Some((id, player, wanted)) = &mut app.video {
         *player = None;
         *wanted = Default::default();
@@ -3088,13 +3118,33 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         let wanted = std::sync::Arc::default();
         app.video_frame = None;
         app.video_content = None;
-        app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
-        app.video = Some((track.id.clone(), None, wanted));
+        // Switched back to from its song: it goes on. Paused, it starts over: the picture for
+        // now was already taken, and the next one never comes due.
+        let moving = app.playing() || app.buffering;
+        let rested = app.resting_video.take().filter(|(_, id, p)| moving && *id == track.id && !p.failed()).map(|(.., player)| player);
+        if rested.is_none() {
+            app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
+        }
+        app.video = Some((track.id.clone(), rested, wanted));
     }
     // On its way at another quality: the last picture stays up meanwhile.
     let Some(player) = app.video.as_ref()?.1.as_ref() else { return app.video_frame.clone() };
     if player.failed() {
         return None;
+    }
+    if player.resting() {
+        // Until the video's sound is on, the clock is at 0: its first picture would flash by.
+        if app.buffering && !app.phone_plays() {
+            return None;
+        }
+        // Paused before the sound was on: it starts over, as when switched back to while paused.
+        // (`resume_at`: called off, which the player only hears of a moment later.)
+        if app.resume_at.is_some() || !app.playing() {
+            app.video = None;
+            ctx.request_repaint();
+            return None;
+        }
+        player.resume();
     }
     if let Some(frame) = player.take_due() {
         // The background following the picture, a few times a second.
@@ -3794,7 +3844,7 @@ mod tests {
         assert_eq!(width(None), 360.0);
         assert_eq!(width(Some(368.0)), 284.0);
         assert_eq!(width(Some(600.0)), 360.0, "far enough away, they change nothing");
-        // A cover on the right: the tabs are where the name would be.
+        // No room before them, no name.
         assert!(width(Some(64.0)) < 80.0);
     }
 

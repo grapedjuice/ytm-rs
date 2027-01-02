@@ -27,6 +27,11 @@ themes-installed = Installiert
 themes-remove = Entfernen
 themes-update-available = Update verfügbar
 themes-import = Designdatei importieren
+themes-community = Designs aus der Community
+themes-popular = Beliebt
+themes-new = Neu
+themes-show-more = Mehr anzeigen
+themes-all-installed = Du hast diese alle bereits.
 themes-browse = Alle Designs durchsuchen
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] { $count } Downloads
     }
 themes-by-and-downloads = von { $name } · { $downloads }
+themes-by-and-age = von { $name } · { $age }
+themes-age-today = heute
+themes-age-yesterday = gestern
+themes-age-days =
+    { $count ->
+        [one] vor { $count } Tag
+       *[other] vor { $count } Tagen
+    }
+themes-age-weeks =
+    { $count ->
+        [one] vor { $count } Woche
+       *[other] vor { $count } Wochen
+    }
+themes-age-months =
+    { $count ->
+        [one] vor { $count } Monat
+       *[other] vor { $count } Monaten
+    }
+themes-age-years =
+    { $count ->
+        [one] vor { $count } Jahr
+       *[other] vor { $count } Jahren
+    }
 themes-link-install = Dieses Design installieren
 themes-applied = Design { $name } angewendet
 themes-installed-toast = { $name } installiert

@@ -27,6 +27,8 @@ cast-refused = redarea nu pornește (dacă boxa face parte dintr-o pereche stere
 cast-unreachable = nu s-a putut conecta la acest computer (este posibil ca un firewall să blocheze conexiunea)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = S-a pierdut conexiunea cu boxa Chromecast
+dlna-refused = nu vrea să redea de pe acest computer (dacă cere permisiunea pe ecranul lui, acceptă de acolo)
+dlna-lost = Boxa DLNA a oprit redarea
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

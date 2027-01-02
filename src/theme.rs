@@ -430,9 +430,10 @@ pub fn text_dim() -> Color32 {
     Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
-/// Secondary text over a picture darkened for white text, as an artist's banner is.
-pub fn text_dim_on_picture(light: bool) -> Color32 {
-    if light { TEXT_DIM } else { text_dim() }
+/// `text_dim` over a picture darkened for white text, as an artist's banner is. Light mode's
+/// is dark, for light pages; a theme file's can be light enough in either mode.
+pub fn dim_on_picture(dim: Color32, light: bool) -> Color32 {
+    if light && luma(dim) < luma(TEXT_DIM) { TEXT_DIM } else { dim }
 }
 
 /// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
@@ -1984,7 +1985,11 @@ mod tests {
     /// the subscriber count: a white picture on the lowest banner.
     #[test]
     fn dim_text_on_a_picture_is_lighter_than_it_in_light_mode() {
-        assert!(luma(text_dim_on_picture(true)) > 127.0);
+        assert!(luma(dim_on_picture(TEXT_DIM_LIGHT, true)) > 127.0);
+        assert_eq!(dim_on_picture(Color32::from_gray(153), true), TEXT_DIM, "a theme file's mid grey");
+        // A theme file's light text stays as it is, and so does any in dark mode.
+        assert_eq!(dim_on_picture(Color32::WHITE, true), Color32::WHITE);
+        assert_eq!(dim_on_picture(Color32::from_gray(100), false), Color32::from_gray(100));
     }
 
     /// A lyrics font the listener chose stays on a line it covers in part; the app font

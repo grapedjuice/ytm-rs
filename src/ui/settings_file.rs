@@ -54,7 +54,7 @@ pub const KEYS: &[&str] = &[
 const NUMBERS: &[&str] = &[
     "smart_shuffle_every", "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
     "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity", "mini_scale",
-    "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level",
+    "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level", "podcast_speed",
 ];
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
@@ -370,6 +370,13 @@ mod tests {
     }
 
     #[test]
+    fn a_podcast_speed_goes_out_and_comes_back() {
+        let text = export(|k| (k == "podcast_speed").then(|| 1.5f32.to_string()));
+        assert_eq!(parse(&text), Ok(BTreeMap::from([("podcast_speed".to_owned(), "1.5".to_owned())])));
+        assert_eq!(parse(&text.replace("1.5", "fast")), Err(Bad::Value("podcast_speed".to_owned())));
+    }
+
+    #[test]
     fn every_preference_is_one_the_app_saves() {
         let sources = [include_str!("mod.rs"), include_str!("ratings.rs"), include_str!("mini.rs"), include_str!("lyric_prefs.rs")].concat();
         for k in KEYS {
@@ -384,7 +391,9 @@ mod tests {
         let special = ["eq_gains", "hidden_home_sections", "hidden_tracks", "hidden_song_titles", "hidden_artists", "discord", "flat_color", "anim_speed"];
         for k in KEYS.iter().filter(|k| !NUMBERS.contains(k) && !TEXT.contains(k) && !special.contains(k)) {
             let flag = [format!("\"{k}\", b("), format!("\"{k}\", if self."), format!("(\"{k}\", self.")];
-            assert!(flag.iter().any(|f| sources.contains(f.as_str())), "{k} isn't saved as 1 or 0");
+            // A number is saved as `self.x.to_string()`, which the last of these would take for a flag.
+            let saved = |l: &str| !l.contains(".to_string()") && flag.iter().any(|f| l.contains(f.as_str()));
+            assert!(sources.lines().any(saved), "{k} isn't saved as 1 or 0");
         }
     }
 

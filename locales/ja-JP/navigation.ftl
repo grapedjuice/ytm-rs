@@ -69,6 +69,7 @@ nav-showing-results-for = 「{ $query }」の検索結果を表示していま�
 nav-did-you-mean = もしかして：{ $query }
 nav-show-all = すべて表示
 nav-albums-singles = アルバム・シングル
+nav-other-versions = ほかのバージョン
 nav-from-library = ライブラリから
 nav-featured-on = 曲が収録されているプレイリスト
 nav-similar-artists = 関連アーティスト

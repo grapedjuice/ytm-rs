@@ -1586,6 +1586,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         library_list: None,
         playlists: Vec::new(),
         similar: Vec::new(),
+        stations: Vec::new(),
         name,
     };
     for s in sections {
@@ -1700,6 +1701,31 @@ fn parse_artist_releases(v: &Value, current: Option<&str>) -> anyhow::Result<Art
     anyhow::ensure!(empty || !cards.is_empty() || next.is_some(), "unrecognised artist releases page");
     anyhow::ensure!(!next.as_deref().is_some_and(|token| token.is_empty() || Some(token) == current), "invalid artist releases continuation");
     Ok((cards, next))
+}
+
+/// Live broadcasts and artist stations belonging to `artist_id`.
+/// YouTube Music's artist `browse` omits stations, so we search Videos in English for
+/// `"<artist> station"` (signed out) and keep only live items linked to `artist_id`.
+pub async fn artist_stations(api: &Api, artist_id: &str, artist_name: &str) -> anyhow::Result<Vec<Track>> {
+    if uploaded(artist_id) || artist_name.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let query = format!("{} station", artist_name.trim());
+    let v = api.call_in_english("search", json!({ "query": query, "params": Filter::Videos.params() }), false).await?;
+    let rows = search_rows(&v);
+    let tracks = rows.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]));
+    Ok(filter_artist_stations(tracks, artist_id))
+}
+
+fn filter_artist_stations(tracks: impl IntoIterator<Item = Track>, artist_id: &str) -> Vec<Track> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Track> = tracks
+        .into_iter()
+        .filter(|t| t.live.is_some() && t.artists.iter().any(|l| l.id.as_deref() == Some(artist_id)))
+        .filter(|t| seen.insert(t.id.clone()))
+        .collect();
+    out.sort_by_key(|t| matches!(t.live, Some(crate::model::LiveKind::Live)));
+    out
 }
 
 // ------------------------------------------------------------- radio and explore
@@ -2552,6 +2578,7 @@ fn parse_upload_artist(v: &Value, id: &str) -> Option<(ArtistPage, Option<String
         library_list: None,
         playlists: Vec::new(),
         similar: Vec::new(),
+        stations: Vec::new(),
     };
     Some((page, shelf.and_then(continuation)))
 }
@@ -7099,6 +7126,48 @@ mod tests {
             "subtitleBadges": live_badge_json("STATION"),
         });
         assert!(matches!(top_card(&top).unwrap().target, Target::Song(t) if t.live == Some(crate::model::LiveKind::Station)));
+    }
+
+    #[test]
+    fn filter_artist_stations_keeps_only_artists_own_live_items_with_stations_first() {
+        let mk = |id: &str, artist_id: &str, live: Option<crate::model::LiveKind>| Track {
+            id: id.into(),
+            artists: vec![Link { name: "A".into(), id: Some(artist_id.into()) }],
+            live,
+            ..Track::default()
+        };
+        let got = filter_artist_stations(
+            [
+                mk("non-live", "UCme", None),
+                mk("other-station", "UCother", Some(crate::model::LiveKind::Station)),
+                mk("my-live", "UCme", Some(crate::model::LiveKind::Live)),
+                mk("my-station", "UCme", Some(crate::model::LiveKind::Station)),
+                mk("my-station", "UCme", Some(crate::model::LiveKind::Station)),
+            ],
+            "UCme",
+        );
+        let ids: Vec<&str> = got.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["my-station", "my-live"]);
+    }
+
+    /// Run alone:
+    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::artist_stations_live --exact --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn artist_stations_live() {
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-artist-stations-test"));
+        for (id, name, expect_id) in [
+            ("UCy3zgWom-5AGypGX_FVTKpg", "Olivia Rodrigo", Some("liqwjH623lA")),
+            ("UCoUM-UJ7rirJYP8CQ0EIaHA", "Bruno Mars", Some("4J41KdZ3JR8")),
+        ] {
+            let got = artist_stations(&api, id, name).await.unwrap();
+            println!("{name}: {:?}", got.iter().map(|t| (&t.id, &t.title, t.live)).collect::<Vec<_>>());
+            if let Some(want) = expect_id {
+                assert!(got.iter().any(|t| t.id == want && t.live == Some(crate::model::LiveKind::Station)), "{name} missing {want}: {got:?}");
+            }
+        }
+        let fan_only = artist_stations(&api, "UC0VOyT2OCBKdQhF3BAbZ-1g", "Ariana Grande").await.unwrap();
+        assert!(fan_only.is_empty(), "third-party fan station leaked: {fan_only:?}");
     }
 
     /// What leads a few signed-out searches, as answered. Run alone:

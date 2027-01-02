@@ -13,6 +13,7 @@ ui-shuffle = Shuffle
 ui-shuffle-play = Shuffle play
 ui-repeat = Repeat
 ui-radio = Radio
+ui-station = Station
 ui-seek = Seek
 ui-loop-start = Start loop here
 ui-loop-end = End loop here

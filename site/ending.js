@@ -44,7 +44,7 @@
       const img = idle(n, l) || load(n);
       if (img.parentNode !== face) face.replaceChildren(img);
       face.style.setProperty("--zoom", `${zoom}%`); face.style.setProperty("--px", px); face.style.setProperty("--py", py);
-      await img.decode();
+      try { await img.decode(); } catch (e) { pool[n] = pool[n].filter((x) => x !== img); throw e; } // a broken one is not handed on
     };
     let turn = 0, next = letters.length - 1;
     // the next theme that looks different from the other three letters, if possible one whose picture is free. There is always
@@ -72,7 +72,12 @@
     const near = new IntersectionObserver(async (es) => {
       if (!es.some((e) => e.isIntersecting)) return;
       near.disconnect();
-      await Promise.all(letters.map((l) => dress(l, l.faces[0], l.pic).catch(() => {}).then(() => { l.busy = false; })));
+      await Promise.all(letters.map(async (l) => {
+        for (let tries = 0; tries < 4; tries++) {
+          try { await dress(l, l.faces[0], l.pic); break; } catch { l.pic = spare(l); } // a picture that doesn't load: another one
+        }
+        l.busy = false;
+      }));
       for (let n = letters.length; n < PICS.length; n++) await load(n).decode().catch(() => {}); // the rest, so that no swap waits for one
     }, { rootMargin: "100% 0px" });
     near.observe(mark);

@@ -430,6 +430,11 @@ pub fn text_dim() -> Color32 {
     Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
+/// Secondary text over a picture darkened for white text, as an artist's banner is.
+pub fn text_dim_on_picture(light: bool) -> Color32 {
+    if light { TEXT_DIM } else { text_dim() }
+}
+
 /// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Appearance {
@@ -1974,6 +1979,13 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An artist's banner is darkened in light mode too. Grey 127 is the palest it gets behind
+    /// the subscriber count: a white picture on the lowest banner.
+    #[test]
+    fn dim_text_on_a_picture_is_lighter_than_it_in_light_mode() {
+        assert!(luma(text_dim_on_picture(true)) > 127.0);
+    }
 
     /// A lyrics font the listener chose stays on a line it covers in part; the app font
     /// (and a theme's) still sets such a line in Inter whole.

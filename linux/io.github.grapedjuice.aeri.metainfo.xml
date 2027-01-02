@@ -97,8 +97,8 @@
         with real frosted glass where the theme has it. Use any bundled or installed font.
       </li>
       <li>
-        Your colours: the accent can follow the theme or your system, or be any colour you pick. A
-        theme.conf file can set every colour in the app, for tools like wallust and pywal to write.
+        Your colors: the accent can follow the theme or your system, or be any color you pick. A
+        theme.conf file can set every color in the app, for tools like wallust and pywal to write.
         Zoom makes everything bigger or smaller.
       </li>
     </ul>
@@ -148,11 +148,6 @@
         System-wide media shortcuts: play/pause, next, previous and volume work while another app is
         in front or the window is in the tray. Change them in Settings › Keyboard shortcuts.
       </li>
-      <li>
-        Automatic updates in the background for both the installed and portable versions, with
-        release notes when an update is ready. Pick the Nightly channel for builds of the newest
-        changes.
-      </li>
     </ul>
 
   </description>
@@ -201,10 +196,6 @@
     <control>keyboard</control>
     <control>touch</control>
   </supports>
-
-  <requires>
-    <internet>always</internet>
-  </requires>
 
   <releases>
     <release date="2026-12-30" version="0.5.2">
@@ -256,7 +247,7 @@
       <url type="details">https://github.com/grapedjuice/aeri/releases/tag/v0.2.30</url>
     </release>
     <release date="2026-11-02" version="0.2.29">
-      <url type="details">https://github.com/grapedjuice/aeri/releases/tag/v0.29.</url>
+      <url type="details">https://github.com/grapedjuice/aeri/releases/tag/v0.2.29</url>
     </release>
     <release date="2026-10-31" version="0.2.28">
       <url type="details">https://github.com/grapedjuice/aeri/releases/tag/v0.2.28</url>

@@ -104,14 +104,16 @@ where
             let state = state.clone();
             let event_handler = event_handler.clone();
 
-            move |_, _, (_trackid, position): (Path, i64)| {
+            move |_, _, (track_id, position): (Path, i64)| {
                 let state = state.lock().unwrap();
 
-                // According to the MPRIS specification:
-
-                // TODO: If the TrackId argument is not the same as the current
-                // trackid, the call is ignored as stale.
-                // (Maybe it should be optional?)
+                // A SetPosition naming any track other than the current one is ignored as stale.
+                let Some(current) = state.metadata_track.map(ServiceState::track_path) else {
+                    return Ok(());
+                };
+                if current != track_id {
+                    return Ok(());
+                }
 
                 if let Some(duration) = state.metadata.duration {
                     // If the Position argument is greater than the track length, do nothing.
@@ -411,4 +413,187 @@ fn register_method<F>(
         (event_handler.lock().unwrap())(event.clone());
         Ok(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::convert::TryFrom;
+
+    use dbus::arg::RefArg;
+    use dbus::message::MessageType;
+    use dbus_crossroads::Crossroads;
+
+    use super::super::controls::{OwnedMetadata, OwnedTrack};
+    use super::*;
+    use crate::{MediaPlayback, TrackListId};
+
+    fn metadata(duration: Option<Duration>) -> OwnedMetadata {
+        OwnedMetadata { duration: duration.map(|d| i64::try_from(d.as_micros()).unwrap()), ..Default::default() }
+    }
+
+    fn track(id: u64) -> OwnedTrack {
+        OwnedTrack { id: TrackListId(id), metadata: OwnedMetadata::default() }
+    }
+
+    struct Service {
+        state: Arc<Mutex<ServiceState>>,
+        events: Arc<Mutex<Vec<MediaControlEvent>>>,
+        crossroads: Crossroads,
+    }
+
+    impl Service {
+        fn new(current: Option<TrackListId>, duration: Option<Duration>) -> Self {
+            let mut state = ServiceState {
+                metadata: OwnedMetadata::default(),
+                metadata_dict: create_metadata_dict(&OwnedMetadata::default(), None),
+                metadata_track: None,
+                playback_status: MediaPlayback::Stopped,
+                playback_at: Instant::now(),
+                volume: 1.0,
+                shuffle: false,
+                loop_status: LoopStatus::None,
+                tracks: Vec::new(),
+                current_track: None,
+                playlists: Vec::new(),
+                active_playlist: None,
+            };
+            state.set_metadata(metadata(duration), current);
+            let state = Arc::new(Mutex::new(state));
+            let events: Arc<Mutex<Vec<MediaControlEvent>>> = Arc::new(Mutex::new(Vec::new()));
+            let sink = events.clone();
+            let handler = Arc::new(Mutex::new(move |event: MediaControlEvent| {
+                sink.lock().unwrap().push(event);
+            }));
+            let (crossroads, _signals) = register_methods(&state, &handler, "Aeri".to_owned(), None);
+            Self { state, events, crossroads }
+        }
+
+        fn publish_current(&self, current: Option<TrackListId>, duration: Option<Duration>) {
+            self.state.lock().unwrap().set_metadata(metadata(duration), current);
+        }
+
+        fn published_track_path(&mut self) -> Path<'static> {
+            let mut message = dbus::Message::call_with_args(
+                "org.mpris.MediaPlayer2",
+                "/org/mpris/MediaPlayer2",
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                ("org.mpris.MediaPlayer2.Player", "Metadata"),
+            );
+            message.set_serial(1);
+            let sent: RefCell<Vec<dbus::Message>> = RefCell::new(Vec::new());
+            self.crossroads.handle_message(message, &sent).unwrap();
+            let replies = sent.into_inner();
+            assert_eq!(replies.len(), 1, "Properties.Get sends no other message");
+            assert_eq!(replies[0].msg_type(), MessageType::MethodReturn, "Properties.Get returns the metadata");
+            let metadata: Variant<HashMap<String, Variant<Box<dyn RefArg>>>> = replies[0].read1().unwrap();
+            let path = metadata
+                .0
+                .get("mpris:trackid")
+                .and_then(|value| value.0.as_str())
+                .expect("the Player publishes mpris:trackid")
+                .to_owned();
+            Path::from(path)
+        }
+
+        fn call(&mut self, track_id: Path<'static>, position: i64) -> Vec<MediaControlEvent> {
+            self.events.lock().unwrap().clear();
+            let mut message = dbus::Message::call_with_args(
+                "org.mpris.MediaPlayer2",
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+                "SetPosition",
+                (track_id, position),
+            );
+            message.set_serial(1);
+            let sent: RefCell<Vec<dbus::Message>> = RefCell::new(Vec::new());
+            self.crossroads.handle_message(message, &sent).unwrap();
+            let replies = sent.into_inner();
+            assert_eq!(replies.len(), 1, "SetPosition sends no other message");
+            assert_eq!(replies[0].msg_type(), MessageType::MethodReturn, "SetPosition returns without an error");
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    #[test]
+    fn set_position_accepts_only_the_current_track_id() {
+        let current = TrackListId(7);
+        let other = TrackListId(8);
+        let mut service = Service::new(Some(current), Some(Duration::from_micros(1_000)));
+        let published = service.published_track_path();
+        assert_eq!(published, ServiceState::track_path(current));
+
+        let events = service.call(published.clone(), 250);
+        assert_eq!(events, vec![MediaControlEvent::SetPosition(MediaPosition(Duration::from_micros(250)))]);
+
+        // Every other spelling or identity is stale, whether or not it names a listed row.
+        for stale in [
+            ServiceState::track_path(other),
+            Path::from("/app/aeri/track/t07"),
+            Path::from("/app/aeri/track/t7x"),
+            Path::from("/org/mpris/MediaPlayer2/TrackList/t7"),
+            Path::from("/org/mpris/MediaPlayer2/TrackList/NoTrack"),
+            Path::from("/"),
+        ] {
+            let events = service.call(stale.clone(), 250);
+            assert!(events.is_empty(), "a SetPosition naming {} must be ignored", stale);
+        }
+        // Stale calls leave the current id accepted.
+        let events = service.call(published.clone(), 300);
+        assert_eq!(events, vec![MediaControlEvent::SetPosition(MediaPosition(Duration::from_micros(300)))]);
+
+        // Another row in the published track list is not the current track.
+        service
+            .state
+            .lock()
+            .unwrap()
+            .replace_track_list(vec![track(7), track(8)], Some(current));
+        let events = service.call(ServiceState::track_path(other), 250);
+        assert!(events.is_empty(), "a listed but not current track id is stale");
+        let events = service.call(published.clone(), 250);
+        assert_eq!(events, vec![MediaControlEvent::SetPosition(MediaPosition(Duration::from_micros(250)))]);
+
+        // After the current row advances, the earlier id is stale and the new one is current.
+        service.publish_current(Some(other), Some(Duration::from_micros(1_000)));
+        let next = service.published_track_path();
+        assert_eq!(next, ServiceState::track_path(other));
+        let events = service.call(published, 250);
+        assert!(events.is_empty(), "the previous current track id is stale");
+        let events = service.call(next, 250);
+        assert_eq!(events, vec![MediaControlEvent::SetPosition(MediaPosition(Duration::from_micros(250)))]);
+
+        // With no current row, nothing matches, not even the placeholder metadata publishes.
+        let mut no_current = Service::new(None, Some(Duration::from_micros(1_000)));
+        let placeholder = no_current.published_track_path();
+        let events = no_current.call(placeholder, 250);
+        assert!(events.is_empty(), "no track is current, so the placeholder track id is stale");
+        let events = no_current.call(ServiceState::track_path(current), 250);
+        assert!(events.is_empty(), "no track is current, so every track id is stale");
+    }
+
+    #[test]
+    fn set_position_accepts_only_a_valid_position_for_the_current_track() {
+        let current = TrackListId(7);
+        let mut service = Service::new(Some(current), Some(Duration::from_micros(1_000)));
+        let path = service.published_track_path();
+        for (position, accepted) in [(-1i64, false), (0, true), (500, true), (1_000, true), (1_001, false)] {
+            let events = service.call(path.clone(), position);
+            if accepted {
+                let micros = u64::try_from(position).unwrap();
+                assert_eq!(
+                    events,
+                    vec![MediaControlEvent::SetPosition(MediaPosition(Duration::from_micros(micros)))],
+                    "SetPosition({position})"
+                );
+            } else {
+                assert!(events.is_empty(), "SetPosition({}) must be ignored", position);
+            }
+        }
+
+        let mut unbounded = Service::new(Some(current), None);
+        let events = unbounded.call(path, 10_000_000);
+        assert_eq!(events, vec![MediaControlEvent::SetPosition(MediaPosition(Duration::from_micros(10_000_000)))]);
+    }
 }

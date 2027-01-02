@@ -2262,6 +2262,7 @@ fn all_downloaded(app: &mut App, id: &str) -> bool {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     crate::downloads::folder().hash(&mut h);
     crate::downloads::looks().hash(&mut h);
+    crate::downloads::per_list().hash(&mut h);
     o.c.tracks.iter().for_each(|t| t.id.hash(&mut h));
     let seen = h.finish();
     if let Some(&(s, all)) = app.all_downloaded.get(id)
@@ -2269,7 +2270,7 @@ fn all_downloaded(app: &mut App, id: &str) -> bool {
     {
         return all;
     }
-    let all = !o.c.tracks.is_empty() && crate::downloads::all_listed(&o.c.tracks);
+    let all = !o.c.tracks.is_empty() && crate::downloads::all_listed_in(id, &o.c.tracks);
     app.all_downloaded.insert(id.to_owned(), (seen, all));
     all
 }

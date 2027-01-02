@@ -12,9 +12,9 @@
 //! for that song: timed (LRC) when it has timing, unless the setting says otherwise.
 //!
 //! With `per_list` on, an album's or playlist's own download puts its songs in a folder
-//! of their own under the downloads folder. A song is saved once: one downloaded already
-//! (loose, or in another list's folder) stays where it is. With `per_artist` on too, an
-//! album's folder goes in one named after its artist.
+//! of their own under the downloads folder. Songs downloaded already (loose, or in
+//! another list's folder) stay where they are and are copied into the new folder too.
+//! With `per_artist` on too, an album's folder goes in one named after its artist.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,6 +29,12 @@ use crate::stream::Shared;
 
 mod moving;
 pub use moving::{Moved, Offer};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ListCopy {
+    list: String,
+    path: PathBuf,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
@@ -51,6 +57,9 @@ struct Entry {
     /// The album or playlist whose folder it was saved in (`ListFolder::id`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     list: Option<String>,
+    /// Other albums or playlists (`per_list`) whose folders also have a copy of this song.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copies: Vec<ListCopy>,
     /// The playlists kept downloaded (Liked Music too) it's on disk for, when none of it
     /// was the listener's asking. Empty: downloaded by hand, or before this was kept, and
     /// only ever deleted by hand.
@@ -62,6 +71,11 @@ impl Entry {
     /// Whether it's the song version of the music video `video_id`.
     fn stands_for(&self, video_id: &str) -> bool {
         self.stands_for.as_deref() == Some(video_id) || self.videos.iter().any(|v| v == video_id)
+    }
+
+    /// Primary path followed by any per-list copy paths.
+    fn all_paths(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.path.as_path()).chain(self.copies.iter().map(|c| c.path.as_path()))
     }
 }
 
@@ -300,10 +314,18 @@ pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, f
 fn look_for_files() -> Vec<PathBuf> {
     let (entries, since) = {
         let st = STATE.read().unwrap();
-        (st.index.iter().map(|(id, e)| (id.clone(), e.path.clone())).collect::<Vec<_>>(), st.saved.len())
+        let entries: Vec<_> = st
+            .index
+            .iter()
+            .map(|(id, e)| {
+                let copies: Vec<PathBuf> = e.copies.iter().map(|c| c.path.clone()).collect();
+                (id.clone(), e.path.clone(), copies)
+            })
+            .collect();
+        (entries, st.saved.len())
     };
-    let paths = entries.iter().map(|(_, p)| p.clone()).collect();
-    set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
+    let paths = entries.iter().flat_map(|(_, p, copies)| std::iter::once(p).chain(copies).cloned()).collect();
+    set_gone(entries.into_iter().filter(|(_, p, copies)| !p.is_file() && !copies.iter().any(|c| c.is_file())).map(|(id, p, _)| (id, p)).collect(), since);
     paths
 }
 
@@ -355,7 +377,12 @@ fn settled(path: &Path) -> PathBuf {
 
 /// `find`, with the index in hand.
 fn there(st: &State, e: &Entry) -> Option<PathBuf> {
-    [Some(&e.path), st.moved.get(&e.path)].into_iter().flatten().find(|p| p.is_file()).cloned()
+    std::iter::once(&e.path)
+        .chain(e.copies.iter().map(|c| &c.path))
+        .flat_map(|p| [Some(p), st.moved.get(p)])
+        .flatten()
+        .find(|p| p.is_file())
+        .cloned()
 }
 
 /// One write to a downloaded file at a time: a lyrics retag, a save replacing it, or its
@@ -536,14 +563,21 @@ pub fn set_opus_as_ogg(on: bool) {
     OPUS_AS_OGG.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// How many indexed downloads currently exist on disk with the given extension (e.g. `"opus"`).
+/// How many indexed downloads currently exist on disk with the given extension (e.g. `"opus"`),
+/// counting both primary files and per-list copies.
 pub fn count_opus_ext(ext: &str) -> usize {
     let st = STATE.read().unwrap_or_else(|e| e.into_inner());
-    st.index.values().filter(|e| e.path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(ext)) && e.path.exists()).count()
+    let mut seen = HashSet::new();
+    st.index
+        .values()
+        .flat_map(|e| std::iter::once(&e.path).chain(e.copies.iter().map(|c| &c.path)))
+        .filter(|p| p.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(ext)) && p.is_file() && seen.insert((*p).clone()))
+        .count()
 }
 
-/// Rename existing indexed downloads from extension `from` to `to` without re-encoding.
-/// Updates `downloads.json` and returns how many files were renamed.
+/// Rename existing indexed downloads (both primary files and per-list copies) from
+/// extension `from` to `to` without re-encoding. Updates `downloads.json` and returns
+/// how many files were renamed.
 pub fn rename_opus_ext(from: &str, to: &str) -> usize {
     let _staying = MOVING.read().unwrap_or_else(|e| e.into_inner());
     let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
@@ -551,28 +585,41 @@ pub fn rename_opus_ext(from: &str, to: &str) -> usize {
     let mut renamed = 0usize;
     {
         let mut st = STATE.write().unwrap_or_else(|e| e.into_inner());
-        let moved: Vec<(String, PathBuf, PathBuf)> = st
+        let mut seen = HashSet::new();
+        let moved: Vec<(PathBuf, PathBuf)> = st
             .index
-            .iter()
-            .filter_map(|(id, entry)| {
-                let ext = entry.path.extension()?.to_str()?;
-                if !ext.eq_ignore_ascii_case(from) || !entry.path.exists() {
+            .values()
+            .flat_map(|e| std::iter::once(&e.path).chain(e.copies.iter().map(|c| &c.path)))
+            .filter_map(|p| {
+                let ext = p.extension()?.to_str()?;
+                if !ext.eq_ignore_ascii_case(from) || !p.is_file() || !seen.insert(p.clone()) {
                     return None;
                 }
-                let next = entry.path.with_extension(to);
+                let next = p.with_extension(to);
                 if next.exists() {
                     return None;
                 }
-                Some((id.clone(), entry.path.clone(), next))
+                Some((p.clone(), next))
             })
             .collect();
-        for (id, old, new) in moved {
+        let mut changed = HashMap::new();
+        for (old, new) in moved {
             if std::fs::rename(&old, &new).is_ok() {
-                if let Some(entry) = st.index.get_mut(&id) {
-                    entry.path = new.clone();
-                }
-                st.moved.insert(old, new);
+                st.moved.insert(old.clone(), new.clone());
+                changed.insert(old, new);
                 renamed += 1;
+            }
+        }
+        if !changed.is_empty() {
+            for entry in st.index.values_mut() {
+                if let Some(new) = changed.get(&entry.path) {
+                    entry.path.clone_from(new);
+                }
+                for c in &mut entry.copies {
+                    if let Some(new) = changed.get(&c.path) {
+                        c.path.clone_from(new);
+                    }
+                }
             }
         }
     }
@@ -808,8 +855,16 @@ pub fn show_list(id: &str, tracks: &[Track]) {
     std::thread::spawn(move || {
         let (own, files) = {
             let st = STATE.read().unwrap();
-            let own: Vec<PathBuf> = st.index.values().filter(|e| e.list.as_deref() == Some(id.as_str())).map(|e| e.path.clone()).collect();
-            let files: Vec<PathBuf> = tracks.iter().filter_map(|t| entry_for(&st, t)).map(|e| e.path.clone()).collect();
+            let own: Vec<PathBuf> = st
+                .index
+                .values()
+                .flat_map(|e| {
+                    let primary = (e.list.as_deref() == Some(id.as_str())).then(|| e.path.clone());
+                    let copies = e.copies.iter().filter(|c| c.list == id).map(|c| c.path.clone());
+                    primary.into_iter().chain(copies)
+                })
+                .collect();
+            let files: Vec<PathBuf> = tracks.iter().filter_map(|t| entry_for(&st, t)).filter_map(|e| there(&st, e)).collect();
             (own, files)
         };
         let here = |v: Vec<PathBuf>| v.into_iter().filter(|p| p.is_file()).collect();
@@ -848,28 +903,66 @@ fn to_show(own: Vec<PathBuf>, files: Vec<PathBuf>, root: &Path) -> Option<Shown>
     files.into_iter().find(|f| f.parent() == Some(dir)).map(|f| Shown::File(f.clone()))
 }
 
+fn candidate_paths(st: &State, e: &Entry) -> Vec<PathBuf> {
+    std::iter::once(&e.path)
+        .chain(e.copies.iter().map(|c| &c.path))
+        .flat_map(|p| [Some(p), st.moved.get(p)])
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 /// The song's file, if it's downloaded and still there.
 pub fn path(video_id: &str) -> Option<PathBuf> {
-    let path = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone())?;
-    find(&path)
+    let candidates = {
+        let st = STATE.read().unwrap();
+        candidate_paths(&st, st.index.get(video_id)?)
+    };
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// The file of a downloaded song, or of a music video's song version: what its menu
 /// shows in the folder. Disk work.
 pub fn file_for(t: &Track) -> Option<PathBuf> {
     path(&t.id).or_else(|| {
-        let p = entry_for(&STATE.read().unwrap(), t).map(|e| e.path.clone());
-        find(&p?)
+        let candidates = {
+            let st = STATE.read().unwrap();
+            candidate_paths(&st, entry_for(&st, t)?)
+        };
+        candidates.into_iter().find(|p| p.is_file())
     })
+}
+
+/// All existing files of `video_id` on disk (primary and copies), resolved across moves.
+fn paths_of(video_id: &str) -> Vec<PathBuf> {
+    let candidates = {
+        let st = STATE.read().unwrap();
+        let Some(e) = st.index.get(video_id) else { return Vec::new() };
+        candidate_paths(&st, e)
+    };
+    let mut seen = HashSet::new();
+    candidates.into_iter().filter(|p| p.is_file() && seen.insert(p.clone())).collect()
 }
 
 /// Whether all these songs are downloaded, as last looked (no look at the files now, so
 /// it's quick enough for the UI thread; startup and Library › Downloads look).
 /// A music video counts when its song version is.
+#[cfg(test)]
 pub fn all_listed(tracks: &[Track]) -> bool {
     let st = STATE.read().unwrap();
     let videos = song_versions(&st, tracks);
     tracks.iter().all(|t| listed_now(&st, &videos, t))
+}
+
+/// Whether all these songs are downloaded (and, with `per_list` on, already have a file
+/// in `id`'s own folder), as last looked (see `all_listed`).
+pub fn all_listed_in(id: &str, tracks: &[Track]) -> bool {
+    let st = STATE.read().unwrap();
+    if !st.per_list {
+        let videos = song_versions(&st, tracks);
+        return tracks.iter().all(|t| listed_now(&st, &videos, t));
+    }
+    tracks.iter().all(|t| entry_for(&st, t).is_some_and(|e| e.list.as_deref() == Some(id) || e.copies.iter().any(|c| c.list == id)))
 }
 
 /// Whether this song is downloaded (or, a music video, its song version), as last looked
@@ -885,15 +978,20 @@ pub struct PlaybackFile {
     loudness_db: Option<f32>,
 }
 
+fn find_any(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths.iter().find_map(|p| find(p))
+}
+
 /// Playback prefers the listed upload, then a downloaded song version if allowed.
 /// The check uses either the last known availability or the file itself. Copy only
 /// the candidates so a disk check never holds the index lock.
-fn resolve_playback(id: &str, allow_song: bool, clean: bool, mut here: impl FnMut(&str, &Path, bool) -> bool) -> Option<PlaybackFile> {
+fn resolve_playback(id: &str, allow_song: bool, clean: bool, mut pick: impl FnMut(&str, &[PathBuf], bool) -> Option<PathBuf>) -> Option<PlaybackFile> {
     let candidates = {
         let st = STATE.read().unwrap();
-        let file = |id: &str, e: &Entry, song| (id.to_owned(), !st.gone.contains(id), PlaybackFile {
-            song, path: e.path.clone(), duration_ms: e.duration_ms, loudness_db: e.loudness_db,
-        });
+        let file = |id: &str, e: &Entry, song| {
+            let paths = e.all_paths().map(Path::to_path_buf).collect::<Vec<_>>();
+            (id.to_owned(), !st.gone.contains(id), paths, song, e.duration_ms, e.loudness_db)
+        };
         let own = st.index.get(id).map(|e| file(id, e, None));
         let songs = st.by_video.get(id).filter(|_| allow_song).into_iter().flatten().filter_map(|id| {
             let e = st.index.get(id)?;
@@ -902,17 +1000,23 @@ fn resolve_playback(id: &str, allow_song: bool, clean: bool, mut here: impl FnMu
         });
         own.into_iter().chain(songs).collect::<Vec<_>>()
     };
-    candidates.into_iter().find_map(|(id, listed, file)| here(&id, &file.path, listed).then_some(file))
+    candidates.into_iter().find_map(|(id, listed, paths, song, duration_ms, loudness_db)| {
+        let path = pick(&id, &paths, listed)?;
+        Some(PlaybackFile { song, path, duration_ms, loudness_db })
+    })
 }
 
 /// A kept playlist row's playability as last checked, without touching the disk.
 pub fn can_play(t: &Track, allow_song: bool, clean: bool) -> bool {
-    resolve_playback(&t.id, allow_song && t.music_video, clean, |_, _, listed| listed).is_some()
+    resolve_playback(&t.id, allow_song && t.music_video, clean, |_, paths, listed| {
+        listed.then(|| paths.first().cloned()).flatten()
+    })
+    .is_some()
 }
 
 /// The downloaded file playback can use. Disk work.
 pub fn playback_file(id: &str, allow_song: bool, clean: bool) -> Option<PlaybackFile> {
-    resolve_playback(id, allow_song, clean, |_, path, _| find(path).is_some())
+    resolve_playback(id, allow_song, clean, |_, paths, _| find_any(paths))
 }
 
 #[derive(Default)]
@@ -924,19 +1028,19 @@ pub struct CheckedPlaylist {
 /// Check only the files these rows could play, and keep each occurrence in order.
 pub fn check_playback_queue(tracks: Vec<Track>, picked: Option<usize>, allow_song: bool, clean: bool) -> CheckedPlaylist {
     let since = saves();
-    let mut checked = HashMap::new();
+    let mut checked: HashMap<String, (Vec<PathBuf>, Option<PathBuf>)> = HashMap::new();
     let mut queue = Vec::new();
     let mut start = picked.is_none().then_some(0);
     for (i, t) in tracks.into_iter().enumerate() {
-        let file = resolve_playback(&t.id, allow_song && t.music_video, clean, |id, path, _| {
-            if let Some((checked_path, here)) = checked.get(id)
-                && checked_path == path
+        let file = resolve_playback(&t.id, allow_song && t.music_video, clean, |id, paths, _| {
+            if let Some((checked_paths, found)) = checked.get(id)
+                && checked_paths == paths
             {
-                return *here;
+                return found.clone();
             }
-            let here = find(path).is_some();
-            checked.insert(id.to_owned(), (path.to_path_buf(), here));
-            here
+            let found = find_any(paths);
+            checked.insert(id.to_owned(), (paths.to_vec(), found.clone()));
+            found
         });
         if file.is_some() {
             if picked == Some(i) {
@@ -950,9 +1054,10 @@ pub fn check_playback_queue(tracks: Vec<Track>, picked: Option<usize>, allow_son
     let saved: HashSet<_> = st.saved.get(since..).unwrap_or_default().iter().cloned().collect();
     let mut missing = HashSet::new();
     let mut changed = false;
-    for (id, (path, here)) in checked {
-        if !saved.contains(&id) && st.index.get(&id).is_some_and(|e| e.path == path) {
-            if here {
+    for (id, (paths, found)) in checked {
+        let unchanged = st.index.get(&id).is_some_and(|e| e.all_paths().eq(paths.iter().map(PathBuf::as_path)));
+        if !saved.contains(&id) && unchanged {
+            if found.is_some() {
                 changed |= st.gone.remove(&id);
             } else {
                 changed |= st.gone.insert(id.clone());
@@ -977,7 +1082,7 @@ pub fn any_listed(tracks: &[Track]) -> bool {
 /// Whether songs were saved in the album or playlist `id`'s own folder, as last looked.
 pub fn has_list_folder(id: &str) -> bool {
     let st = STATE.read().unwrap();
-    st.index.iter().any(|(song, e)| e.list.as_deref() == Some(id) && !st.gone.contains(song))
+    st.index.iter().any(|(song, e)| (e.list.as_deref() == Some(id) || e.copies.iter().any(|c| c.list == id)) && !st.gone.contains(song))
 }
 
 /// A downloaded song of the album or playlist `id` whose file is here, so its cover can
@@ -991,7 +1096,7 @@ pub fn song_of_list(id: &str) -> Option<String> {
 /// album. The same one each time, so the cover doesn't change from frame to frame.
 fn list_song<'a>(index: &'a HashMap<String, Entry>, gone: &HashSet<String>, id: &str) -> Option<&'a str> {
     let on_album = |e: &Entry| e.track.as_ref().or(e.song.as_ref()).and_then(|t| t.album.as_ref()).and_then(|a| a.id.as_deref()) == Some(id);
-    let of_list = |e: &Entry| e.list.as_deref() == Some(id) || e.kept_for.iter().any(|l| l == id) || on_album(e);
+    let of_list = |e: &Entry| e.list.as_deref() == Some(id) || e.copies.iter().any(|c| c.list == id) || e.kept_for.iter().any(|l| l == id) || on_album(e);
     index.iter().filter(|(song, e)| !gone.contains(*song) && of_list(e)).map(|(song, _)| song.as_str()).min()
 }
 
@@ -1092,11 +1197,13 @@ pub fn all() -> Vec<Track> {
     let mut found: Vec<(std::time::SystemTime, Track)> = entries
         .into_iter()
         .filter_map(|(id, mut e)| {
-            let meta = std::fs::metadata(&e.path).ok().or_else(|| {
-                e.path = find(&e.path)?;
-                std::fs::metadata(&e.path).ok()
+            let meta = std::fs::metadata(&e.path).ok().filter(|m| m.is_file()).or_else(|| {
+                let p = find(&e.path).or_else(|| e.copies.iter().find_map(|c| find(&c.path)))?;
+                let meta = std::fs::metadata(&p).ok().filter(|m| m.is_file())?;
+                e.path = p;
+                Some(meta)
             });
-            let Some(meta) = meta.filter(|m| m.is_file()) else {
+            let Some(meta) = meta else {
                 missing.push((id, e.path));
                 return None;
             };
@@ -1417,22 +1524,24 @@ pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
 /// `save_lyrics`, when `keep` (asked once it's this write's turn) still wants it: an
 /// automatic look that finished after custom lyrics were saved doesn't write over them.
 pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, keep: impl FnOnce() -> bool) {
-    let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return };
+    let Some(file) = lyrics_file(video_id) else { return };
     if set.sources.is_empty() {
         return;
     }
     // The lyrics and the tag noted with them are written together, so a retag can't put
     // back what they replace.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    if keep() {
-        save_locked(&settled(&audio), &file, video_id, set, chosen_source);
+    let audios = paths_of(video_id);
+    if !audios.is_empty() && keep() {
+        save_locked_all(&audios, &file, video_id, set, chosen_source);
     }
 }
 
-/// Write `set` to the lyrics `file` and `audio`'s tag. Call with `WRITING` held. A tag
-/// that couldn't be written isn't noted: it's tried again the next time the song plays.
-fn save_locked(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) {
-    let tagged = tag_lyrics_locked(audio, video_id, set, chosen).map(tag_key);
+/// Write `set` to the lyrics `file` and every file's tag in `audios`. Call with `WRITING`
+/// held. A tag that couldn't be written isn't noted: it's tried again the next time the
+/// song plays.
+fn save_locked_all(audios: &[PathBuf], file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) {
+    let tagged = tag_lyrics_all_locked(audios, video_id, set, chosen).map(tag_key);
     let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged }).unwrap_or_default();
     let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(file, json));
     if let Err(e) = saved {
@@ -1447,18 +1556,27 @@ fn save_locked(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chose
 /// write's turn) no longer wants it, as when custom lyrics were saved again meanwhile.
 /// The saved lyrics that couldn't be removed are an error.
 pub fn reset_lyrics(video_id: &str, set: &LyricsSet, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
-    let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return Ok(()) };
-    reset_files(&audio, &file, video_id, set, chosen_source, keep)
+    let Some(file) = lyrics_file(video_id) else { return Ok(()) };
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let audios = paths_of(video_id);
+    if audios.is_empty() {
+        return Ok(());
+    }
+    reset_files_locked(&audios, &file, video_id, set, chosen_source, keep)
 }
 
+#[cfg(test)]
 fn reset_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    reset_files_locked(&[settled(audio)], file, video_id, set, chosen, keep)
+}
+
+fn reset_files_locked(audios: &[PathBuf], file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, keep: impl FnOnce() -> bool) -> std::io::Result<()> {
     if !keep() {
         return Ok(());
     }
-    let audio = &settled(audio);
     if !set.sources.is_empty() {
-        save_locked(audio, file, video_id, set, chosen);
+        save_locked_all(audios, file, video_id, set, chosen);
         return Ok(());
     }
     if set.incomplete {
@@ -1468,10 +1586,12 @@ fn reset_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chose
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    if let Some(container) = Container::of_path(audio)
-        && let Err(e) = write_lyrics(audio, container, None)
-    {
-        log::warn!("couldn't clear the lyrics tag of {}: {e:#}", audio.display());
+    for audio in audios {
+        if let Some(container) = Container::of_path(audio)
+            && let Err(e) = write_lyrics(audio, container, None)
+        {
+            log::warn!("couldn't clear the lyrics tag of {}: {e:#}", audio.display());
+        }
     }
     Ok(())
 }
@@ -1481,27 +1601,39 @@ fn reset_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chose
 /// couldn't be written is tried again. `custom` is read once it's this write's turn, so
 /// a reset or newer save meanwhile isn't undone.
 pub fn keep_custom_lyrics(video_id: &str, custom: impl FnOnce() -> Option<LyricsSet>) {
-    let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return };
-    keep_custom_files(&audio, &file, video_id, chosen_source, custom);
-}
-
-fn keep_custom_files(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, custom: impl FnOnce() -> Option<LyricsSet>) {
+    let Some(file) = lyrics_file(video_id) else { return };
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(set) = custom().filter(|s| !s.sources.is_empty()) else { return };
-    let audio = &settled(audio);
-    let json = |s: &LyricsSet| serde_json::to_value(s).ok();
-    match read_saved(file) {
-        Some(saved) if json(&saved.set) == json(&set) => {
-            sync_tag_locked(audio, file, video_id, chosen, saved, false);
-        }
-        _ => save_locked(audio, file, video_id, &set, chosen),
+    let audios = paths_of(video_id);
+    if !audios.is_empty() {
+        keep_custom_files_locked(&audios, &file, video_id, chosen_source, custom);
     }
 }
 
-/// Bring a downloaded song's lyrics tag in line with its saved lyrics.
+#[cfg(test)]
+fn keep_custom_files(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, custom: impl FnOnce() -> Option<LyricsSet>) {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    keep_custom_files_locked(&[settled(audio)], file, video_id, chosen, custom);
+}
+
+fn keep_custom_files_locked(audios: &[PathBuf], file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, custom: impl FnOnce() -> Option<LyricsSet>) {
+    let Some(set) = custom().filter(|s| !s.sources.is_empty()) else { return };
+    let json = |s: &LyricsSet| serde_json::to_value(s).ok();
+    match read_saved(file) {
+        Some(saved) if json(&saved.set) == json(&set) => {
+            sync_tag_locked_all(audios, file, video_id, chosen, saved, false);
+        }
+        _ => save_locked_all(audios, file, video_id, &set, chosen),
+    }
+}
+
+/// Bring a downloaded song's lyrics tag in line with its saved lyrics across all files.
 fn retag(video_id: &str) {
-    if let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) {
-        sync_tag(&audio, &file, video_id, chosen_source, true);
+    if let Some(file) = lyrics_file(video_id) {
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let audios = paths_of(video_id);
+        if let Some(saved) = (!audios.is_empty()).then(|| read_saved(&file)).flatten() {
+            sync_tag_locked_all(&audios, &file, video_id, chosen_source, saved, true);
+        }
     }
 }
 
@@ -1509,8 +1641,12 @@ fn retag(video_id: &str) {
 /// when the source its file's tag should hold has changed since it was written (the
 /// source order did, say), the tag follows. No lookup, and nothing written otherwise.
 pub fn follow_lyric_choice(video_id: &str) {
-    if let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) {
-        sync_tag(&audio, &file, video_id, chosen_source, false);
+    if let Some(file) = lyrics_file(video_id) {
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let audios = paths_of(video_id);
+        if let Some(saved) = (!audios.is_empty()).then(|| read_saved(&file)).flatten() {
+            sync_tag_locked_all(&audios, &file, video_id, chosen_source, saved, false);
+        }
     }
 }
 
@@ -1518,21 +1654,22 @@ pub fn follow_lyric_choice(video_id: &str) {
 /// picks isn't the one last tagged), and note the source there, leaving the file's age
 /// as it was: it still says when the lyrics were last looked up. True when it retagged;
 /// a tag that couldn't be written isn't noted.
+#[cfg(test)]
 fn sync_tag(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, always: bool) -> bool {
     // Read once it's this one's turn, so lyrics saved meanwhile aren't written over.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(saved) = read_saved(file) else { return false };
-    sync_tag_locked(&settled(audio), file, video_id, chosen, saved, always)
+    sync_tag_locked_all(&[settled(audio)], file, video_id, chosen, saved, always)
 }
 
 /// `sync_tag` with `WRITING` held and `saved` read from `file` under it.
-fn sync_tag_locked(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, mut saved: SavedLyrics, always: bool) -> bool {
+fn sync_tag_locked_all(audios: &[PathBuf], file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, mut saved: SavedLyrics, always: bool) -> bool {
     let behind = |saved: &SavedLyrics, key: &str| saved.tagged.as_deref() != Some(key);
     if !always && !behind(&saved, &tag_key(chosen(video_id, &saved.set))) {
         return false;
     }
-    // What's noted is the source the tag was just written from.
-    let Some(source) = tag_lyrics_locked(audio, video_id, &saved.set, chosen) else { return false };
+    // What's noted is the source the tag was just written from, once every file has it.
+    let Some(source) = tag_lyrics_all_locked(audios, video_id, &saved.set, chosen) else { return false };
     let key = tag_key(source);
     if behind(&saved, &key) {
         saved.tagged = Some(key);
@@ -1556,27 +1693,31 @@ fn tag_key(source: Option<Provider>) -> String {
     source.map_or("", |p| p.key()).to_owned()
 }
 
-/// Write the lyrics tag `video_id`'s file should have, when it has something else. Call
-/// with `WRITING` held: what it should hold is worked out once it's this one's turn, so a
+/// Write the lyrics tag `video_id`'s files should have, when they have something else. Call
+/// with `WRITING` held: what they should hold is worked out once it's this one's turn, so a
 /// write that waited can't put back a pick or setting that a write before it replaced.
-/// The source (`chosen` picks it) the tag was written from, or that it would be for a
-/// file that has none; None when the tag couldn't be written.
-fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<Option<Provider>> {
+/// The source (`chosen` picks it) the tags were written from, or that it would be for
+/// files that have none; None when any tag couldn't be written.
+fn tag_lyrics_all_locked(audios: &[PathBuf], video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<Option<Provider>> {
+    if audios.is_empty() {
+        return None;
+    }
     let source = chosen(video_id, set);
-    // Only .m4a, .opus, .mp3, .flac and .wav files are tagged (title, cover and all).
-    let Some(container) = Container::of_path(audio) else { return Some(source) };
     let want = {
         let c = CHOICE.read().unwrap();
         let shift = source.and_then(|p| c.offsets.get(&format!("{video_id}|{}", p.key()))).map_or(0, |s| (s * 1000.0).round() as i32);
         tag_text(set, source, file_lyrics(), shift)
     };
-    match write_lyrics(audio, container, want.as_deref()) {
-        Ok(()) => Some(source),
-        Err(e) => {
+    let mut all_ok = true;
+    for audio in audios {
+        // Only .m4a, .opus, .mp3, .flac and .wav files are tagged (title, cover and all).
+        let Some(container) = Container::of_path(audio) else { continue };
+        if let Err(e) = write_lyrics(audio, container, want.as_deref()) {
             log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
-            None
+            all_ok = false;
         }
     }
+    all_ok.then_some(source)
 }
 
 /// Set an .m4a, .opus, .mp3, .flac or .wav file's lyrics tag to `want` (none: no tag), when it holds
@@ -1662,7 +1803,7 @@ fn tag_text(set: &LyricsSet, source: Option<Provider>, mode: FileLyrics, shift_m
 
 /// A downloaded song's audio, as a complete stream buffer for playback.
 pub fn open(video_id: &str) -> Option<Arc<Shared>> {
-    let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
+    let file = resolve_playback(video_id, false, false, |_, paths, _| find_any(paths))?;
     let data = read_file(&STATE, &file.path, |p| std::fs::read(p)).ok()?;
     log::info!("{video_id}: playing the downloaded file");
     let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or_default();
@@ -1765,20 +1906,79 @@ fn save_as(t: &Track, ext: &str, duration_ms: u64, loudness_db: Option<f32>, sta
     {
         let mut st = STATE.write().unwrap();
         // Saved again, it stays the song version of the videos it was already.
-        let (mut first, mut videos, kept_for) = st.index.get(&t.id).map(|e| (e.stands_for.clone(), e.videos.clone(), e.kept_for.clone())).unwrap_or_default();
+        let (mut first, mut videos, copies, kept_for) = st.index.get(&t.id).map(|e| (e.stands_for.clone(), e.videos.clone(), e.copies.clone(), e.kept_for.clone())).unwrap_or_default();
         if let Some(v) = stands_for {
             add_video(&mut first, &mut videos, &v);
         }
         let song = first.is_some().then(|| t.clone());
         let track = Some(t.clone());
         st.gone.remove(&t.id);
-        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, kept_for });
+        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, copies, kept_for });
         st.saved.push(t.id.clone());
         st.relink();
     }
     drop(_writing);
     write_index();
     Ok(path)
+}
+
+/// Copy an already-downloaded song into `list`'s own folder when `per_list` is enabled
+/// and that folder doesn't already have it. Returns the new path if copied.
+pub fn copy_to_list(t: &Track, list: &ListFolder) -> anyhow::Result<Option<PathBuf>> {
+    let _staying = MOVING.read().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let (song_id, src, folder, taken) = {
+        let st = STATE.read().unwrap();
+        let Some((song_id, e)) = st.index.get_key_value(&t.id).or_else(|| {
+            t.music_video.then(|| st.by_video.get(&t.id)).flatten().into_iter().flatten().find_map(|id| st.index.get_key_value(id))
+        }) else {
+            return Ok(None);
+        };
+        let has_path = |p: &PathBuf| [Some(p), st.moved.get(p)].into_iter().flatten().any(|q| q.is_file());
+        if (e.list.as_deref() == Some(list.id.as_str()) && has_path(&e.path))
+            || e.copies.iter().any(|c| c.list == list.id && has_path(&c.path))
+        {
+            return Ok(None);
+        }
+        let Some(src) = there(&st, e) else {
+            return Ok(None);
+        };
+        let dirs = folders(&st.index);
+        let folder = list_dir(&dirs, &st.folder, list);
+        let taken: Vec<PathBuf> = std::iter::once(&e.path).chain(e.copies.iter().map(|c| &c.path)).cloned().collect();
+        (song_id.clone(), src, folder, taken)
+    };
+    std::fs::create_dir_all(&folder)?;
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("m4a");
+    let stem = src.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| file_stem(t));
+    let mut path = folder.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while path.exists() && !taken.contains(&path) {
+        path = folder.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    let part = path.with_extension(format!("{ext}.part"));
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if !STATE.read().unwrap().index.contains_key(&song_id) {
+        return Ok(None);
+    }
+    if let Err(e) = std::fs::copy(&src, &part).and_then(|_| std::fs::rename(&part, &path)) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.into());
+    }
+    {
+        let mut st = STATE.write().unwrap();
+        if let Some(e) = st.index.get_mut(&song_id) {
+            e.copies.retain(|c| c.list != list.id);
+            if !(e.list.as_deref() == Some(list.id.as_str()) && e.path == path) {
+                e.copies.push(ListCopy { list: list.id.clone(), path: path.clone() });
+            }
+        }
+    }
+    drop(_writing);
+    write_index();
+    LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(Some(path))
 }
 
 /// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
@@ -1795,23 +1995,66 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
 
 /// `delete`, with `WRITING` held and the index left to the caller to save.
 fn delete_held(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
-    let (path, shared) = {
+    let (path, paths) = {
         let st = STATE.read().unwrap();
         let Some(e) = st.index.get(video_id) else {
             return Ok(None);
         };
-        let path = there(&st, e).unwrap_or_else(|| e.path.clone());
-        let at = |e: &Entry| e.path == path || st.moved.get(&e.path) == Some(&path);
-        let shared = st.index.iter().any(|(id, e)| id != video_id && at(e));
-        (path, shared)
+        let primary = there(&st, e).unwrap_or_else(|| e.path.clone());
+        let resolved = |p: &PathBuf| [Some(p), st.moved.get(p)].into_iter().flatten().find(|q| q.is_file()).cloned().unwrap_or_else(|| p.clone());
+        let all_paths: Vec<PathBuf> = std::iter::once(&e.path)
+            .chain(e.copies.iter().map(|c| &c.path))
+            .map(resolved)
+            .filter(|p| {
+                let at = |other: &Entry| other.path == *p || st.moved.get(&other.path) == Some(p) || other.copies.iter().any(|c| c.path == *p || st.moved.get(&c.path) == Some(p));
+                !st.index.iter().any(|(id, other)| id != video_id && at(other))
+            })
+            .collect();
+        (primary, all_paths)
     };
     // Another song's file now has this name (this one's was moved away, and that one saved
     // in its place): only the entry goes.
-    if !shared {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+    let mut removed = Vec::new();
+    for p in &paths {
+        match std::fs::remove_file(p) {
+            Ok(()) => removed.push(p.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => removed.push(p.clone()),
+            Err(e) => {
+                if !removed.is_empty() {
+                    let changed = {
+                        let mut st = STATE.write().unwrap();
+                        let moved = st.moved.clone();
+                        let is_removed = |path: &PathBuf| {
+                            let resolved = [Some(path), moved.get(path)].into_iter().flatten().find(|q| q.is_file()).unwrap_or(path);
+                            removed.contains(path) || removed.contains(resolved)
+                        };
+                        if let Some(entry) = st.index.get_mut(video_id) {
+                            let prev_copies = entry.copies.len();
+                            entry.copies.retain(|c| !is_removed(&c.path));
+                            let mut changed = entry.copies.len() != prev_copies;
+                            if is_removed(&entry.path) {
+                                changed = true;
+                                if !entry.copies.is_empty() {
+                                    let next = entry.copies.remove(0);
+                                    entry.path = next.path;
+                                    entry.list = Some(next.list);
+                                } else {
+                                    st.index.remove(video_id);
+                                    st.gone.remove(video_id);
+                                    st.relink();
+                                }
+                            }
+                            changed
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        write_index();
+                    }
+                }
+                return Err(e.into());
+            }
         }
     }
     if let Some(l) = lyrics_file(video_id) {
@@ -1879,15 +2122,22 @@ pub fn clear_kept(ids: &[String]) {
     }
 }
 
+/// The list folder ID corresponding to a `kept_for` key (`"LM <account> <channel>"` -> `"LM"`).
+fn list_id_of(kept_id: &str) -> &str {
+    if kept_id == "LM" || kept_id.starts_with("LM ") { "LM" } else { kept_id }
+}
+
 /// The playlists kept downloaded are `kept`, and `lists` the songs each lists, read whole.
 /// A song on disk for a playlist no longer kept is the listener's from then on, as
 /// stopping keeps what's downloaded. With every kept playlist in `lists`, the songs saved
-/// for them take on each that lists them and let go of each that doesn't, and one none
-/// of its playlists lists any more is taken off disk; with any missing, nothing else is
-/// done. With the setting off, every song is the listener's. Returns the songs deleted.
+/// for them take on each that lists them and let go of each that doesn't, any copy in a
+/// folder of a kept playlist that let it go is removed while another kept playlist still
+/// keeps it, and one none of its playlists lists any more is taken off disk; with any
+/// missing, nothing else is done. With the setting off, every song is the listener's.
+/// Returns the songs deleted.
 pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, PathBuf)> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let (freed, changed) = {
+    let RelistResult { freed, dropped_lists, mut changed } = {
         let mut st = STATE.write().unwrap();
         let lists: Vec<(&str, HashSet<&str>)> = lists.iter().map(|(id, songs)| (id.as_str(), songs.iter().map(String::as_str).collect())).collect();
         let whole = kept.iter().all(|k| lists.iter().any(|(id, _)| id == k));
@@ -1904,9 +2154,19 @@ pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, 
             Err(e) => log::warn!("{id}: not kept downloaded any more, but couldn't be deleted: {e:#}"),
         }
     }
+    let mut copies_changed = false;
+    for (id, dropped) in &dropped_lists {
+        if drop_list_copies(id, dropped) {
+            changed = true;
+            copies_changed = true;
+        }
+    }
     drop(_writing);
     if changed {
         write_index();
+    }
+    if !deleted.is_empty() || copies_changed {
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if !deleted.is_empty() {
         log::info!("deleted {} songs no playlist kept downloaded lists any more", deleted.len());
@@ -1914,10 +2174,94 @@ pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, 
     deleted
 }
 
+/// Remove files of `id` in the folders of `dropped` playlists (while `id` remains on disk
+/// for other kept playlists), promoting a surviving copy to primary if the primary file's
+/// folder was among `dropped`. Called with `WRITING` held. Returns whether the index
+/// changed.
+fn drop_list_copies(id: &str, dropped: &[String]) -> bool {
+    let (primary_drop, copy_drops, shared_paths, can_drop) = {
+        let st = STATE.read().unwrap();
+        let Some(e) = st.index.get(id) else { return false };
+        let resolve = |p: &PathBuf| [Some(p), st.moved.get(p)].into_iter().flatten().find(|q| q.is_file()).cloned().unwrap_or_else(|| p.clone());
+        let drop_primary = e.list.as_deref().is_some_and(|l| dropped.iter().any(|d| d == l));
+        let primary_disk = resolve(&e.path);
+        let primary_survives = !drop_primary && primary_disk.is_file();
+        let mut surviving_copy = false;
+        let mut copy_drops = Vec::new();
+        for c in &e.copies {
+            if dropped.iter().any(|d| d == &c.list) {
+                copy_drops.push((c.path.clone(), resolve(&c.path)));
+            } else if resolve(&c.path).is_file() {
+                surviving_copy = true;
+            }
+        }
+        // Keep at least one file on disk when another kept playlist still lists the song.
+        if (!primary_survives && !surviving_copy) || (!drop_primary && copy_drops.is_empty()) || (drop_primary && !surviving_copy) {
+            return false;
+        }
+        let mut check_paths: Vec<PathBuf> = copy_drops.iter().map(|(_, d)| d.clone()).collect();
+        if drop_primary {
+            check_paths.push(primary_disk.clone());
+        }
+        let shared_paths: HashSet<PathBuf> = check_paths
+            .into_iter()
+            .filter(|p| {
+                let at = |other: &Entry| other.path == *p || st.moved.get(&other.path) == Some(p) || other.copies.iter().any(|c| c.path == *p || st.moved.get(&c.path) == Some(p));
+                st.index.iter().any(|(other_id, other)| other_id != id && at(other))
+            })
+            .collect();
+        (drop_primary.then(|| (e.path.clone(), primary_disk)), copy_drops, shared_paths, true)
+    };
+    if !can_drop {
+        return false;
+    }
+    let remove_one = |disk: &Path| {
+        if shared_paths.contains(disk) {
+            return true;
+        }
+        match std::fs::remove_file(disk) {
+            Ok(()) => true,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(err) => {
+                log::warn!("{id}: couldn't delete {} after leaving playlist: {err:#}", disk.display());
+                false
+            }
+        }
+    };
+    let removed_copies: Vec<PathBuf> = copy_drops.into_iter().filter(|(_, disk)| remove_one(disk)).map(|(orig, _)| orig).collect();
+    let removed_primary = primary_drop.is_some_and(|(_, disk)| remove_one(&disk));
+    if removed_copies.is_empty() && !removed_primary {
+        return false;
+    }
+    let mut st = STATE.write().unwrap();
+    let State { index, moved, .. } = &mut *st;
+    let Some(e) = index.get_mut(id) else { return false };
+    let prev_copies = e.copies.len();
+    e.copies.retain(|c| !removed_copies.contains(&c.path));
+    let mut changed = e.copies.len() != prev_copies;
+    if removed_primary {
+        let on_disk = |p: &PathBuf| [Some(p), moved.get(p)].into_iter().flatten().any(|q| q.is_file());
+        if let Some(pos) = e.copies.iter().position(|c| on_disk(&c.path)).or_else(|| (!e.copies.is_empty()).then_some(0)) {
+            let next = e.copies.remove(pos);
+            e.path = next.path;
+            e.list = Some(next.list);
+            changed = true;
+        }
+    }
+    changed
+}
+
+struct RelistResult {
+    freed: Vec<String>,
+    dropped_lists: Vec<(String, Vec<String>)>,
+    changed: bool,
+}
+
 /// `relist`'s look through the index, with `lists` none when not all are there. Returns
-/// the songs no kept playlist wants any more, and whether anything changed.
-fn relist_index(index: &mut HashMap<String, Entry>, kept: &[String], lists: Option<&[(&str, HashSet<&str>)]>) -> (Vec<String>, bool) {
-    let (mut freed, mut changed) = (Vec::new(), false);
+/// the songs no kept playlist wants any more, the `(song_id, dropped_list_ids)` for songs
+/// still kept by another playlist, and whether anything changed.
+fn relist_index(index: &mut HashMap<String, Entry>, kept: &[String], lists: Option<&[(&str, HashSet<&str>)]>) -> RelistResult {
+    let (mut freed, mut dropped_lists, mut changed) = (Vec::new(), Vec::new(), false);
     for (id, e) in index.iter_mut().filter(|(_, e)| !e.kept_for.is_empty()) {
         if e.kept_for.iter().any(|l| !kept.contains(l)) {
             e.kept_for.clear();
@@ -1925,6 +2269,7 @@ fn relist_index(index: &mut HashMap<String, Entry>, kept: &[String], lists: Opti
             continue;
         }
         let Some(lists) = lists else { continue };
+        let mut dropped = Vec::new();
         for (list, listed) in lists {
             let lists_it = listed.contains(id.as_str()) || e.stands_for.iter().chain(&e.videos).any(|v| listed.contains(v.as_str()));
             let had = e.kept_for.iter().any(|l| l == list);
@@ -1933,15 +2278,22 @@ fn relist_index(index: &mut HashMap<String, Entry>, kept: &[String], lists: Opti
                 changed = true;
             } else if !lists_it && had {
                 e.kept_for.retain(|l| l != list);
+                dropped.push(list_id_of(list).to_owned());
                 changed = true;
             }
         }
         if e.kept_for.is_empty() {
             freed.push(id.clone());
+        } else {
+            dropped.retain(|d| !e.kept_for.iter().any(|k| list_id_of(k) == d));
+            if !dropped.is_empty() {
+                dropped_lists.push((id.clone(), dropped));
+            }
         }
     }
     freed.sort();
-    (freed, changed)
+    dropped_lists.sort_by(|a, b| a.0.cmp(&b.0));
+    RelistResult { freed, dropped_lists, changed }
 }
 
 /// "Artists - Title", safe as a Windows file name.
@@ -2002,7 +2354,14 @@ fn list_dir(dirs: &HashSet<(PathBuf, Option<String>)>, root: &Path, list: &ListF
 
 /// The folders songs are in, each with the list it's for (none: not a list's).
 fn folders(index: &HashMap<String, Entry>) -> HashSet<(PathBuf, Option<String>)> {
-    index.values().filter_map(|e| Some((e.path.parent()?.to_path_buf(), e.list.clone()))).collect()
+    index
+        .values()
+        .flat_map(|e| {
+            let primary = e.path.parent().map(|p| (p.to_path_buf(), e.list.clone()));
+            let copies = e.copies.iter().filter_map(|c| Some((c.path.parent()?.to_path_buf(), Some(c.list.clone()))));
+            primary.into_iter().chain(copies)
+        })
+        .collect()
 }
 
 /// The same folder: on Windows, whatever the case of its letters.
@@ -2805,7 +3164,7 @@ mod tests {
     }
 
     fn entry(path: PathBuf, list: Option<&str>) -> Entry {
-        Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned), kept_for: Vec::new() }
+        Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned), copies: Vec::new(), kept_for: Vec::new() }
     }
 
     /// An album's or playlist's cover stands in from one of its downloaded songs: saved in
@@ -2905,9 +3264,10 @@ mod tests {
 
         // A lets go of all but the music video whose song version this is; B, loaded too,
         // lists two of them.
-        let (freed, changed) = relist_index(&mut index, &kept, Some(&[("A", set(&["video"])), ("B", set(&["shared", "joined"]))]));
+        let RelistResult { freed, dropped_lists, changed } = relist_index(&mut index, &kept, Some(&[("A", set(&["video"])), ("B", set(&["shared", "joined"]))]));
         assert!(changed);
         assert_eq!(freed, ["only_a"]);
+        assert_eq!(dropped_lists, [("joined".to_owned(), vec!["A".to_owned()]), ("shared".to_owned(), vec!["A".to_owned()])]);
         assert_eq!(lists_of(&index, "shared"), ["B"], "B still lists it");
         assert_eq!(lists_of(&index, "joined"), ["B"], "B lists it too, so it's B's now");
         assert_eq!(lists_of(&index, "song"), ["A"], "A lists its music video");
@@ -2917,11 +3277,12 @@ mod tests {
         assert!(lists_of(&index, "unkept").is_empty());
 
         // Not all of them there: nothing's let go, as a song may have moved to the one missing.
-        let (freed, changed) = relist_index(&mut index, &kept, None);
-        assert!(freed.is_empty() && !changed);
+        let RelistResult { freed, dropped_lists, changed } = relist_index(&mut index, &kept, None);
+        assert!(freed.is_empty() && dropped_lists.is_empty() && !changed);
         // Then neither lists anything: each lets go of its own.
-        let (freed, _) = relist_index(&mut index, &kept, Some(&[("A", set(&[])), ("B", set(&[]))]));
+        let RelistResult { freed, dropped_lists, .. } = relist_index(&mut index, &kept, Some(&[("A", set(&[])), ("B", set(&[]))]));
         assert_eq!(freed, ["joined", "shared", "song"], "only_a was let go before: it's the listener's or gone by now");
+        assert!(dropped_lists.is_empty());
     }
 
     #[test]
@@ -2993,7 +3354,43 @@ mod tests {
         assert_eq!((path("a"), path("c")), (Some(a.clone()), Some(c.clone())));
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
+
+        // Copying an already-downloaded song to another list's folder places a copy there
+        // without changing the primary entry, and deleting removes both files.
+        let c_copy = copy_to_list(&song("c", "C"), &mix("PL2")).unwrap().unwrap();
+        assert_eq!(c_copy.parent(), Some(&*music.join("Mix (2)")));
+        assert!(c.is_file() && c_copy.is_file());
+        assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), None);
+        assert_eq!(copy_to_list(&song("c", "C"), &mix("PL2")).unwrap(), None);
+        // If the primary file disappears while a copy survives, `path` and `all` still
+        // find the song, and `copy_to_list` restores the primary file without duplicating it in `copies`.
+        std::fs::remove_file(&c).unwrap();
+        assert_eq!(path("c"), Some(c_copy.clone()));
+        assert!(all().iter().any(|t| t.id == "c") && is_listed(&song("c", "C")));
+        assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), Some(c.clone()));
+        assert!(c.is_file());
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert_eq!(written["c"].copies.iter().map(|c| c.list.as_str()).collect::<Vec<_>>(), ["PL2"]);
+        let copy_d = copy_to_list(&song("a", "Same"), &mix("PL3")).unwrap().unwrap();
+        assert!(has_list_folder("PL3") && copy_d.is_file());
+        assert_eq!(delete("a").unwrap(), Some(a.clone()));
+        assert!(!a.exists() && !copy_d.exists() && !has_list_folder("PL3"));
+        // Re-save "a" so the rest of the test's assertions on "a" stay intact.
+        let a = save(&song("a", "Same"), b"not mp4", 61_000, None, None, Some("va".into()), None).unwrap();
+        link_video("a", "vb");
+        link_video("a", "vc");
+        link_video("a", "vd");
+        let _ = &a;
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
+        // With `per_list` on, `all_listed_in` requires every song (including a music video's
+        // song version) to be in that list's folder, not merely downloaded elsewhere.
+        set_per_list(true);
+        assert!(all_listed_in("PL1", &[song("c", "C"), song("e", "E")]));
+        assert!(!all_listed_in("PL2", &[song("c", "C"), song("d", "D"), song("e", "E")]));
+        assert!(all_listed_in("PL2", &[song("c", "C"), song("d", "D")]));
+        assert!(!all_listed_in("PL2", &[song("a", "Same")]));
+        set_per_list(false);
+        assert!(all_listed_in("PL2", &[song("a", "Same")]));
         // A row's mark: the song itself, or a music video whose song version is downloaded.
         let video = |id: &str| Track { music_video: true, ..song(id, "V") };
         assert!(is_listed(&song("c", "C")) && is_listed(&video("vc")));
@@ -3204,6 +3601,7 @@ mod tests {
         // a version the playback setting doesn't allow.
         assert!(can_play(&song("c", "C"), true, false));
         std::fs::remove_file(&c).unwrap();
+        std::fs::remove_file(&c_copy).unwrap();
         let c = song("c", "C");
         let a = song("a", "Same");
         let tracks = vec![a.clone(), c.clone(), vc.clone(), a];
@@ -3305,7 +3703,76 @@ mod tests {
         clear_kept(&ids(&["both"]));
         assert!(relist(&both_kept, &[("PLk".into(), Vec::new()), ("PLj".into(), Vec::new())]).is_empty());
         assert!(both.exists());
+
+        // Kept song in two playlists with per-list copies: leaving one removes only its copy,
+        // including when the dropped list held the primary file (promoting the surviving copy).
+        let s_primary = save(&song("kp", "KP"), b"not mp4", 0, None, None, None, Some(&mix("PLp1"))).unwrap();
+        let s_copy = copy_to_list(&song("kp", "KP"), &mix("PLp2")).unwrap().unwrap();
+        tag_kept("kp", &s_primary, &kept(&["PLp1", "PLp2"]));
+        // Leaving PLp2 removes s_copy while s_primary stays.
+        assert!(relist(&kept(&["PLp1", "PLp2"]), &[("PLp1".into(), ids(&["kp"])), ("PLp2".into(), Vec::new())]).is_empty());
+        assert!(s_primary.is_file() && !s_copy.exists());
+        // Copy back to PLp2, then leave PLp1: s_primary is deleted and s_copy promoted.
+        let s_copy = copy_to_list(&song("kp", "KP"), &mix("PLp2")).unwrap().unwrap();
+        assert!(relist(&kept(&["PLp1", "PLp2"]), &[("PLp1".into(), ids(&["kp"])), ("PLp2".into(), ids(&["kp"]))]).is_empty());
+        assert!(relist(&kept(&["PLp1", "PLp2"]), &[("PLp1".into(), Vec::new()), ("PLp2".into(), ids(&["kp"]))]).is_empty());
+        assert!(!s_primary.exists() && s_copy.is_file());
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert_eq!(written["kp"].path, s_copy);
+        assert_eq!(written["kp"].list.as_deref(), Some("PLp2"));
+        assert!(written["kp"].copies.is_empty());
+        // Leaving the last kept playlist deletes the promoted file too.
+        assert_eq!(relist(&kept(&["PLp1", "PLp2"]), &[("PLp1".into(), Vec::new()), ("PLp2".into(), Vec::new())]).len(), 1);
+        assert!(!s_copy.exists());
         set_cleanup(false);
+
+        // Deleting a playlist's primary folder keeps the song playable from another list's copy.
+        let rp_track = song("rp", "RP");
+        let rp_main = save(&rp_track, b"not mp4", 0, None, None, None, Some(&mix("PLr1"))).unwrap();
+        let rp_copy = copy_to_list(&rp_track, &mix("PLr2")).unwrap().unwrap();
+        std::fs::remove_dir_all(rp_main.parent().unwrap()).unwrap();
+        assert!(!rp_main.exists() && rp_copy.is_file());
+        assert_eq!(playback_file("rp", false, false).map(|f| f.path), Some(rp_copy.clone()));
+        assert!(open("rp").is_some());
+        STATE.write().unwrap().gone.insert("rp".into());
+        let checked = check_playback_queue(vec![rp_track.clone()], Some(0), false, false);
+        assert_eq!(checked.queue.map(|(q, i)| (q.len(), i)), Some((1, 0)));
+        assert!(checked.missing.is_empty());
+        assert!(can_play(&rp_track, false, false));
+        std::fs::remove_file(&rp_copy).unwrap();
+        assert!(playback_file("rp", false, false).is_none());
+        assert!(open("rp").is_none());
+        let checked = check_playback_queue(vec![rp_track.clone()], Some(0), false, false);
+        assert!(checked.queue.is_none());
+        assert_eq!(checked.missing, HashSet::from(["rp".to_owned()]));
+        assert!(!can_play(&rp_track, false, false));
+
+        // Lyrics updates and `.opus` -> `.ogg` rename touch both the primary file and copies.
+        let op_main = save(&song("op", "OP"), OPUS_WEBM, 1_010, None, None, None, Some(&mix("PLo1"))).unwrap();
+        let op_copy = copy_to_list(&song("op", "OP"), &mix("PLo2")).unwrap().unwrap();
+        assert_eq!((op_main.extension().and_then(|e| e.to_str()), op_copy.extension().and_then(|e| e.to_str())), (Some("opus"), Some("opus")));
+        assert_eq!(count_opus_ext("opus"), 3); // "o" + op_main + op_copy
+        assert_eq!(rename_opus_ext("opus", "ogg"), 3);
+        let op_main_ogg = op_main.with_extension("ogg");
+        let op_copy_ogg = op_copy.with_extension("ogg");
+        assert!(!op_main.exists() && !op_copy.exists() && op_main_ogg.is_file() && op_copy_ogg.is_file());
+        assert_eq!(count_opus_ext("opus"), 0);
+        assert_eq!(count_opus_ext("ogg"), 3);
+        let line = |text: &str| crate::lyrics::Line { start: 0, dur: 1000, text: text.into(), ..Default::default() };
+        let lrc_a = crate::lyrics::Lyrics { lines: vec![line("first")], sync: crate::lyrics::Sync::Line, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let lrc_b = crate::lyrics::Lyrics { lines: vec![line("second")], sync: crate::lyrics::Sync::Line, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        save_lyrics("op", &LyricsSet { sources: vec![lrc_a, lrc_b], ..Default::default() });
+        assert!(read_tags(&op_main_ogg).unwrap().lyrics.as_deref().is_some_and(|l| l.contains("first")));
+        assert!(read_tags(&op_copy_ogg).unwrap().lyrics.as_deref().is_some_and(|l| l.contains("first")));
+        let all_providers = || Provider::ALL.iter().map(|p| (*p, true)).collect();
+        set_lyric_choice(all_providers(), HashMap::from([("op".to_owned(), Provider::LrclibSynced)]), HashMap::new());
+        follow_lyric_choice("op");
+        set_lyric_choice(all_providers(), HashMap::new(), HashMap::new());
+        assert!(read_tags(&op_main_ogg).unwrap().lyrics.as_deref().is_some_and(|l| l.contains("second")));
+        assert!(read_tags(&op_copy_ogg).unwrap().lyrics.as_deref().is_some_and(|l| l.contains("second")));
+        reset_lyrics("op", &LyricsSet::default(), || true).unwrap();
+        assert_eq!(read_tags(&op_main_ogg).unwrap().lyrics, None);
+        assert_eq!(read_tags(&op_copy_ogg).unwrap().lyrics, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

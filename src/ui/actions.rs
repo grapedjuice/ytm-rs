@@ -186,7 +186,7 @@ impl App {
             // All of it here already: at once. Otherwise its songs are fetched in full first.
             Action::QueueCollection(Target::Album(id) | Target::Playlist(id), next) if self.opened(&id).is_some_and(|o| o.complete) => {
                 let tracks = self.opened(&id).map(|o| o.c.tracks.clone()).unwrap_or_default();
-                self.queue_tracks(tracks, next);
+                self.queue_tracks(tracks, next, self.playlist_source(Some(&id)));
             }
             Action::QueueCollection(target, next) => {
                 // One answer each: an ask whose answer never came (it failed) gives way.
@@ -260,9 +260,9 @@ impl App {
             Action::Open(Target::Playlist(id)) => self.go(Page::Playlist(id)),
             Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
             Action::OpenLink(link, queue) => self.open_link(link, queue),
-            Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
-            Action::PlayNext(t) => {
-                let entry = super::jam::host_entry(self, t, true);
+            Action::PlayNext(t, _) | Action::Enqueue(t, _) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
+            Action::PlayNext(t, playlist) => {
+                let entry = super::jam::host_entry(self, t, true).with_playlist(self.playlist_source(playlist.as_deref()));
                 let start = self.queue.play_next(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
@@ -272,8 +272,8 @@ impl App {
                     self.prefetch_next();
                 }
             }
-            Action::Enqueue(t) => {
-                let entry = super::jam::host_entry(self, t, false);
+            Action::Enqueue(t, playlist) => {
+                let entry = super::jam::host_entry(self, t, false).with_playlist(self.playlist_source(playlist.as_deref()));
                 let next = self.queue.upcoming().map(|t| t.id.clone());
                 let start = if self.queue_up_next { self.queue.enqueue_up_next(entry) } else { self.queue.enqueue(entry) };
                 super::jam::reorder(self);
@@ -325,10 +325,10 @@ impl App {
             }
             Action::RadioChip(mix) => self.pick_radio_chip(mix),
             Action::Undo => self.undo(),
-            Action::QueueInsert { gap, track } => {
+            Action::QueueInsert { gap, track, playlist } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                let entry = super::jam::host_entry(self, track, false);
+                let entry = super::jam::host_entry(self, track, false).with_playlist(self.playlist_source(playlist.as_deref()));
                 self.queue.insert_at(gap, entry);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
@@ -765,7 +765,7 @@ impl App {
             (Link::Page(target), _) => return self.apply(Action::Open(target.clone())),
             (Link::Jam(code), _) => return jam::open_link(self, code.clone()),
             (Link::Theme(id), _) => return self.ask_theme_link(id.clone()),
-            (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t)),
+            (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t, None)),
             (Link::Song { list: None, .. }, Some(t)) => return self.play_from_link(&link, |app| app.play_linked(t)),
             (Link::Song { .. }, _) if queue => return self.backend.request(Req::Link { link, to: LinkUse::Queue }),
             (Link::Song { list, .. }, _) => {
@@ -832,7 +832,7 @@ impl App {
 
     /// An album's or playlist's songs after the current one (`next`), in their order, or at
     /// the end of the queue, ahead of autoplay's. Nothing playing, they start.
-    pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
+    pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool, source: Option<std::sync::Arc<super::queue::PlaylistSource>>) {
         let hidden = self.hide_explicit;
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
         if tracks.is_empty() {
@@ -845,7 +845,7 @@ impl App {
             return;
         }
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
-        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
+        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0).with_playlist(source.clone())).collect();
         let was_next = self.queue.upcoming().map(|t| t.id.clone());
         let start = if !next && self.queue_up_next {
             self.queue.add_many_up_next(entries)

@@ -2,6 +2,7 @@
 //! (see `lists`), and what arrives.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::backend::{Collection, Req};
 use crate::model::{Card, ShelfKind, Target, Track};
@@ -9,7 +10,7 @@ use crate::ytm::Duplicates;
 
 use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start, Taken};
 use super::pages::thousands;
-use super::queue::{Entry, QueueFill, QueueList, Row};
+use super::queue::{Entry, PlaylistSource, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
 /// "Playing from" for a playlist: a podcast's id says it's one, so this holds after a
@@ -23,6 +24,21 @@ fn playlist_label(id: &str, opened_show: bool) -> &'static str {
 }
 
 impl App {
+    pub(super) fn playlist_source(&self, id: Option<&str>) -> Option<Arc<PlaylistSource>> {
+        let id = id?;
+        let target = Target::Playlist(id.to_owned());
+        let (_, title) = self.source_label_and_name(&target)?;
+        self.queue_playlist(&target, title)
+    }
+
+    pub(super) fn queue_playlist(&self, target: &Target, title: String) -> Option<Arc<PlaylistSource>> {
+        let Target::Playlist(id) = target else { return None };
+        if id == LIBRARY_SONGS || title.trim().is_empty() || crate::ytm::is_show(id) || self.opened(id).is_some_and(|o| o.c.is_album || o.c.is_show()) {
+            return None;
+        }
+        Some(Arc::new(PlaylistSource { id: id.clone(), title }))
+    }
+
     /// What the queue was started from, while the song playing is one of it: what kind
     /// of thing it is, its name, and where it opens (if it has a page to open).
     pub(super) fn playing_from(&self) -> Option<(&'static str, String, Option<super::PlayingOrigin>)> {
@@ -365,10 +381,19 @@ impl App {
             Some(Target::Playlist(id)) => self.opened(id).map(|o| &o.c).filter(|c| same_rows(c, &tracks)),
             _ => None,
         };
-        match kept {
-            Some(c) => tracks.into_iter().zip(&c.set_ids).map(|(t, s)| Entry::listed(t, &c.id, s.clone())).collect(),
-            None => tracks.into_iter().map(Entry::from).collect(),
-        }
+        let source = self.playing_playlist();
+        tracks.into_iter().enumerate().map(|(i, t)| {
+            let entry = match kept {
+                Some(c) => Entry::listed(t, &c.id, c.set_ids[i].clone()),
+                None => Entry::from(t),
+            };
+            entry.with_playlist(source.clone())
+        }).collect()
+    }
+
+    pub(super) fn playing_playlist(&self) -> Option<Arc<PlaylistSource>> {
+        let Target::Playlist(id) = self.queue_source.as_ref()? else { return None };
+        self.playlist_source(Some(id))
     }
 
     /// Where `row` is in your own playlist, when Remove from playlist can take it out
@@ -647,7 +672,8 @@ impl App {
 
     /// The next songs of a playlist played before all of it was in join the queue.
     fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
-        let tracks: Vec<Entry> = tracks.into_iter().zip(set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, id, s)).collect();
+        let source = self.playing_playlist();
+        let tracks: Vec<Entry> = tracks.into_iter().zip(set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, id, s).with_playlist(source.clone())).collect();
         let playing_it = self.queue_source == Some(Target::Playlist(id.to_owned()));
         self.fill_queue_with(id, load, tracks, more, playing_it);
     }

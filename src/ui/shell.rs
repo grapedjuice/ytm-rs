@@ -3836,7 +3836,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None => (None, false),
             };
             let remove = own_row(entry).map(widgets::RemoveFrom::Queued);
-            let o = widgets::RowOpts { current, added, smart_shuffle, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
+            let playlist = if app.queue_playlists && !picking && added.is_none() { entry.playlist.clone() } else { None };
+            let o = widgets::RowOpts { current, added, playlist, smart_shuffle, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
             // toggles, and with Double-click to play highlights it alone: the playing row
@@ -3857,9 +3858,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             queue_dropped(ui, salt, playing());
             acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
-        if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
+        if movable && let Some((gap, track, playlist)) = row_drag::receive(ui, drag, list, rows) {
             queue_dropped(ui, salt, playing());
-            acts.push(Action::QueueInsert { gap, track });
+            acts.push(Action::QueueInsert { gap, track, playlist });
         }
         // Room under the last song for the pick bar or floating Reshuffle pill, so it scrolls clear.
         let show_reshuffle = !picking && !phone_plays && queue_state.shuffled() && movable && queue_state.index.map_or(queue.len(), |i| i + 1) + 1 < queue.len();

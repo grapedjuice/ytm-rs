@@ -331,8 +331,9 @@ pub enum Action {
     Open(Target),
     /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
     OpenLink(Link, bool),
-    PlayNext(Track),
-    Enqueue(Track),
+    /// Optional playlist ID from the row that supplied the song.
+    PlayNext(Track, Option<String>),
+    Enqueue(Track, Option<String>),
     Radio(Track),
     /// An album's, playlist's or artist's own mix: its first song, then the mix.
     Mix(Track, String),
@@ -359,7 +360,7 @@ pub enum Action {
     QueueMove { from: usize, gap: usize, id: String, entry: Option<String> },
     /// A song dragged in from another list, let go at the gap between songs `gap` (see
     /// `Queue::insert_at`).
-    QueueInsert { gap: usize, track: Track },
+    QueueInsert { gap: usize, track: Track, playlist: Option<String> },
     Seek(f32),
     /// A-B repeat: the playing song's loop starts, or ends, at this many seconds.
     LoopStart(f32),
@@ -1132,6 +1133,7 @@ pub struct App {
     /// Now playing can show Up next in a column beside the lyrics.
     np_queue_beside: bool,
     np_playlist: bool,
+    queue_playlists: bool,
     /// The player bar leaves while now playing shows lyrics (`nowplaying::tuck_bar`), how far
     /// out of the window it is (0..1), and when something last held it there.
     lyrics_hide_bar: bool,
@@ -2067,6 +2069,7 @@ impl App {
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
+            queue_playlists: get("queue_playlists").is_some_and(|v| v == "1"),
             np_playlist: get("np_playlist").is_some_and(|v| v == "1"),
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
             np_look: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
@@ -4105,6 +4108,7 @@ impl App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
+        storage.set_string("queue_playlists", b(self.queue_playlists));
         storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
         storage.set_string("np_look", self.np_look.key().to_owned());
@@ -4349,6 +4353,8 @@ struct AccountCache {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Session {
     queue: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playlists: Vec<(queue::PlaylistSource, Vec<usize>)>,
     index: usize,
     position_ms: u64,
     duration_ms: u64,
@@ -4361,6 +4367,10 @@ struct Session {
     /// Shuffled: the order to go back to, so shuffle is still on after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unshuffled: Option<Vec<String>>,
+    /// Shuffled: positions in `queue` in their unshuffled order, so duplicate songs keep
+    /// their own places across a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unshuffled_rows: Vec<usize>,
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
@@ -4896,6 +4906,84 @@ mod session_tests {
         assert_eq!(back.stands_for.as_deref(), Some("u6Pr452s_2s"));
     }
 
+    #[test]
+    fn playlist_names_belong_to_local_queue_positions_even_after_a_restart() {
+        let song = |id: &str| Track { id: id.into(), title: id.into(), ..Default::default() };
+        let copy = |name: &str| queue::Entry::from(song("same")).with_playlist(Some(Arc::new(queue::PlaylistSource {
+            id: format!("PL{name}"),
+            title: name.into(),
+        })));
+        let mut q = queue::Queue::new(Repeat::Off);
+        let mut songs: Vec<_> = (0..80).map(|i| song(&i.to_string())).collect();
+        songs.push(song("now"));
+        q.replace(songs, 80, None);
+        q.enqueue(copy("First"));
+        q.play_next(copy("Second"));
+        q.insert_at(82, copy("Third"));
+        q.add_many(vec![copy("First"), copy("First")], false);
+        q.enqueue(song("unknown"));
+
+        let (queue, index) = q.saved().unwrap();
+        assert!(index < 80);
+        // Only tracks leave this computer. The local session carries the names separately.
+        assert!(!serde_json::to_string(&queue).unwrap().contains("First"));
+        let session = Session { queue, index, playlists: q.saved_playlists(), ..serde_json::from_str(r#"{"queue":[],"index":0,"position_ms":0,"duration_ms":0}"#).unwrap() };
+        assert_eq!(session.playlists.len(), 3);
+        let s: Session = serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
+        let mut back = queue::Queue::new(Repeat::Off);
+        back.adopt(queue::restored(s.queue, &s.radio, s.playlists, &s.unshuffled_rows), s.index, None);
+        let names = |q: &queue::Queue| q.entries.iter().filter(|e| e.track.id == "same")
+            .map(|e| e.playlist.as_ref().unwrap().title.clone()).collect::<Vec<_>>();
+        let expected = ["Second", "Third", "First", "First", "First"];
+        assert!(back.entries.last().unwrap().playlist.is_none());
+        assert_eq!(names(&back), expected);
+        back.toggle_shuffle_with_history(true);
+        // Force a swap of duplicate copies so the test fails if unshuffling relies only on track ids.
+        let dup_rows: Vec<usize> = back.entries.iter().enumerate().filter(|(_, e)| e.track.id == "same").map(|(i, _)| i).collect();
+        let (a, b) = (dup_rows[0], dup_rows.iter().copied().find(|&i| back.entries[i].playlist != back.entries[dup_rows[0]].playlist).unwrap());
+        back.entries.swap(a, b);
+        // Save while shuffled, restore after a restart, then turn shuffle off.
+        let (saved_q, saved_i) = back.saved().unwrap();
+        let shuffled_session = Session {
+            queue: saved_q,
+            index: saved_i,
+            playlists: back.saved_playlists(),
+            unshuffled: back.saved_order(),
+            unshuffled_rows: back.saved_unshuffled_rows(),
+            ..serde_json::from_str(r#"{"queue":[],"index":0,"position_ms":0,"duration_ms":0}"#).unwrap()
+        };
+        let shuffled_json = serde_json::to_string(&shuffled_session).unwrap();
+        let restored_s: Session = serde_json::from_str(&shuffled_json).unwrap();
+        let mut after_restart = queue::Queue::new(Repeat::Off);
+        after_restart.adopt(
+            queue::restored(restored_s.queue, &restored_s.radio, restored_s.playlists, &restored_s.unshuffled_rows),
+            restored_s.index,
+            restored_s.unshuffled,
+        );
+        // Both in-memory and post-restart unshuffle restore each duplicate copy to its original place.
+        back.toggle_shuffle();
+        assert_eq!(names(&back), expected);
+        after_restart.toggle_shuffle();
+        assert_eq!(names(&after_restart), expected);
+
+        // Older ID-only sessions (without `unshuffled_rows`) still load and unshuffle.
+        let legacy_json = serde_json::json!({
+            "queue": [song("b"), song("a")],
+            "index": 0,
+            "position_ms": 0,
+            "duration_ms": 0,
+            "unshuffled": ["a", "b"],
+        })
+        .to_string();
+        let legacy: Session = serde_json::from_str(&legacy_json).unwrap();
+        assert!(legacy.unshuffled_rows.is_empty());
+        let mut legacy_q = queue::Queue::new(Repeat::Off);
+        legacy_q.adopt(queue::restored(legacy.queue, &legacy.radio, legacy.playlists, &legacy.unshuffled_rows), legacy.index, legacy.unshuffled);
+        legacy_q.toggle_shuffle();
+        let legacy_ids: Vec<&str> = legacy_q.entries.iter().map(|e| e.track.id.as_str()).collect();
+        assert_eq!(legacy_ids, ["a", "b"]);
+    }
+
     /// Autoplay's songs are still autoplay's after a restart: songs added go ahead of them, and
     /// a mix takes them out, but not the same song added by hand.
     #[test]
@@ -4917,7 +5005,7 @@ mod session_tests {
         // Explicit songs were hidden since: they go, and the marks stay on their songs.
         let mut back = queue::Queue::new(Repeat::Off);
         back.hide_explicit = true;
-        back.adopt(queue::with_radio(s.queue, &s.radio), s.index, None);
+        back.adopt(queue::restored(s.queue, &s.radio, s.playlists, &s.unshuffled_rows), s.index, None);
         back.restore_queued(s.queued);
         assert_eq!(back.current().unwrap().id, "now");
         let to_come = |q: &queue::Queue| ids(q).split_off(q.index.unwrap() + 1);
@@ -4932,7 +5020,7 @@ mod session_tests {
         back.add_radio("now", vec![track("m1")]);
         assert_eq!(to_come(&back), ["r2", "x", "m1"]);
         // A place past the end names nothing.
-        assert!(queue::with_radio(vec![track("a")], &[1, 9]).iter().all(|e| !e.radio));
+        assert!(queue::restored(vec![track("a")], &[1, 9], vec![], &[]).iter().all(|e| !e.radio));
     }
 }
 

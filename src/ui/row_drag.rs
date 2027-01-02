@@ -22,6 +22,7 @@ pub struct RowDrag {
     /// The row picked up.
     from: usize,
     track: Track,
+    playlist: Option<String>,
     entry: Option<String>,
     /// The frame its list last showed it: a list that went away ended the drag.
     seen: u64,
@@ -75,14 +76,18 @@ impl Rows {
 /// stay on top and clicks still reach them; only a real drag lands here. Not for a
 /// finger, where dragging scrolls (see `finger`).
 pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track) {
-    grip_track(ui, drag, list, i, t, None);
+    grip_list(ui, drag, list, i, t, None);
+}
+
+pub fn grip_list(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, playlist: Option<&str>) {
+    grip_track(ui, drag, list, i, t, None, playlist);
 }
 
 pub fn grip_entry(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, entry: &Entry) {
-    grip_track(ui, drag, list, i, &entry.track, entry.jam_id());
+    grip_track(ui, drag, list, i, &entry.track, entry.jam_id(), entry.playlist.as_ref().map(|p| p.id.as_str()));
 }
 
-fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>) {
+fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>, playlist: Option<&str>) {
     let id = list.with(("grip", i));
     let finger = finger(ui);
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
@@ -97,7 +102,7 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
         let grip = ui.interact(rect, id, Sense::DRAG);
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
-            *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr() });
+            *drag = Some(RowDrag { list, from: i, track: t.clone(), playlist: playlist.map(str::to_owned), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr() });
         }
     }
     // The picked-up row stays dimmed in its old place.
@@ -162,7 +167,7 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
 /// queue, from an album or search results): shows where the song held over it would go,
 /// and gives the song and the gap it goes to once let go there. Call it before building the
 /// list the drag came from, which would otherwise end the drag first.
-pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<(usize, Track)> {
+pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<(usize, Track, Option<String>)> {
     if !live(ui, drag) || drag.as_ref().is_some_and(|d| d.list == list) {
         return None;
     }
@@ -172,7 +177,7 @@ pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Opt
     let h = row_height(ui);
     let gap = rows.gap_at(p.y, h);
     if !down {
-        return drag.take().map(|d| (gap, d.track));
+        return drag.take().map(|d| (gap, d.track, d.playlist));
     }
     line(ui, rows.gap_y(gap, h, ui.spacing().item_spacing.y), ui.max_rect().x_range(), rows.accent);
     let speed = edge_speed(p.y, clip.top(), clip.bottom());
@@ -301,7 +306,7 @@ fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{SCROLL_EDGE, SCROLL_SPEED, edge_speed, gap_at};
-    use super::{Dropped, Over, RowDrag, Rows, carry, feedback, grip, note_pointer, receive, target};
+    use super::{Dropped, Over, RowDrag, Rows, carry, feedback, grip_list, note_pointer, receive, target};
     use crate::model::Track;
     use crate::ui::widgets::{RowOpts, row_height, track_row, visible_rows};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, RawInput, pos2, vec2};
@@ -337,7 +342,7 @@ mod tests {
         /// A list that takes songs dragged in (the queue), built before this one as the
         /// queue is, with 5 rows of its own; and what landed in it, at which gap.
         inbox: Option<Rect>,
-        received: Vec<(usize, String)>,
+        received: Vec<(usize, String, Option<String>)>,
     }
 
     impl List {
@@ -364,8 +369,8 @@ mod tests {
                     let (drag, received) = (&mut self.drag, &mut self.received);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                         ui.set_clip_rect(rect);
-                        if let Some((g, t)) = receive(ui, drag, egui::Id::unique("test-inbox"), rows) {
-                            received.push((g, t.id));
+                        if let Some((g, t, playlist)) = receive(ui, drag, egui::Id::unique("test-inbox"), rows) {
+                            received.push((g, t.id, playlist));
                         }
                     });
                 }
@@ -386,8 +391,8 @@ mod tests {
                     let mut acts = Vec::new();
                     let (songs, drag, clicked) = (&self.songs, &mut self.drag, &mut self.clicked);
                     visible_rows(ui, songs.len(), |ui, i| {
-                        grip(ui, drag, id, i, &songs[i]);
-                        let o = RowOpts { number: None, playlist_number: None, show_album: false, plays_col: false, plays: None, dur_w: 52.0, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, smart_shuffle: false, pick: false, selected: None, focused: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false };
+                        grip_list(ui, drag, id, i, &songs[i], Some("PLsource"));
+                        let o = RowOpts { number: None, playlist_number: None, show_album: false, plays_col: false, plays: None, dur_w: 52.0, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, playlist: None, smart_shuffle: false, pick: false, selected: None, focused: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false };
                         if track_row(ui, &songs[i], &o, &mut acts).clicked() {
                             clicked.push(i);
                         }
@@ -502,7 +507,7 @@ mod tests {
     #[test]
     fn a_drag_left_behind_by_another_list_doesnt_block_a_new_one() {
         let mut l = List::new(40);
-        l.drag = Some(RowDrag { list: egui::Id::unique("gone"), from: 0, track: song(0), entry: None, seen: 0 });
+        l.drag = Some(RowDrag { list: egui::Id::unique("gone"), from: 0, track: song(0), playlist: None, entry: None, seen: 0 });
         l.pick_up(1, 300.0);
         l.glide_to(l.on_row(5, 300.0));
         l.button(false);
@@ -713,7 +718,7 @@ mod tests {
         l.glide_to(pos2(700.0, 3.0 * l.row + 5.0));
         l.button(false);
         l.frame(vec![]);
-        assert_eq!(l.received, [(3, "song2".to_owned())]);
+        assert_eq!(l.received, [(3, "song2".to_owned(), Some("PLsource".to_owned()))]);
         assert!(l.dropped.is_empty() && l.landed.is_empty());
         assert!(l.drag.is_none());
     }

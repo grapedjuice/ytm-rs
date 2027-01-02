@@ -871,8 +871,8 @@ impl App {
                     };
                 }
             }
-            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
-            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::PlayNext, .. } => self.apply(Action::PlayNext(t)),
+            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t, None)),
+            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::PlayNext, .. } => self.apply(Action::PlayNext(t, None)),
             Resp::Link { found: Err(e), to: LinkUse::Queue | LinkUse::PlayNext, .. } => self.toast(e),
             Resp::Link { link, found, .. } => {
                 // Unless something else was asked for meanwhile.
@@ -910,13 +910,15 @@ impl App {
                     self.queue_source = Some(target);
                     self.played_radio = None;
                     if shuffled {
-                        self.play_shuffled(tracks, None);
+                        let source = self.playing_playlist();
+                        let entries: Vec<_> = tracks.into_iter().map(|t| super::queue::Entry::from(t).with_playlist(source.clone())).collect();
+                        self.play_shuffled(entries, None);
                     } else {
                         self.play_list(tracks, 0);
                     }
                 } else if let Some(i) = self.queue_pending.iter().position(|(p, _)| *p == target) {
                     let (_, next) = self.queue_pending.remove(i);
-                    self.queue_tracks(tracks, next);
+                    self.queue_tracks(tracks, next, self.queue_playlist(&target, title));
                 }
             }
             Resp::Liked { video_id, like, other } => {
@@ -1654,6 +1656,10 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.queue_list = None;
+        self.played_title = None;
+        for entry in &mut self.queue.entries {
+            entry.playlist = None;
+        }
         self.played_search = None;
         self.played_radio = None;
         self.play_pending = None;

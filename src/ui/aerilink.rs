@@ -934,7 +934,7 @@ impl App {
                     self.prefetch_next();
                 }
             }
-            Cmd::Add { track, next } => self.apply(if next { Action::PlayNext(*track) } else { Action::Enqueue(*track) }),
+            Cmd::Add { track, next } => self.apply(if next { Action::PlayNext(*track, None) } else { Action::Enqueue(*track, None) }),
         }
         Ok(())
     }

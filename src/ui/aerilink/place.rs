@@ -154,8 +154,8 @@ impl App {
                 | Action::QueueNext(_)
                 | Action::QueueMove { .. }
                 | Action::QueueInsert { .. }
-                | Action::PlayNext(_)
-                | Action::Enqueue(_)
+                | Action::PlayNext(_, _)
+                | Action::Enqueue(_, _)
         );
         // A new queue is still made here, and goes to the phone with this.
         if changes_queue && !self.queue_is_phones() {
@@ -189,20 +189,20 @@ impl App {
                     self.phone_moves(from, gap);
                 }
             }
-            Action::PlayNext(ref t) | Action::Enqueue(ref t) | Action::QueueInsert { track: ref t, .. } if self.hide_explicit && t.explicit => return Some(a),
+            Action::PlayNext(ref t, _) | Action::Enqueue(ref t, _) | Action::QueueInsert { track: ref t, .. } if self.hide_explicit && t.explicit => return Some(a),
             // With nothing there, it's what plays.
-            Action::PlayNext(_) | Action::Enqueue(_) if self.queue.index.is_none() => return Some(a),
-            Action::PlayNext(t) => {
+            Action::PlayNext(_, _) | Action::Enqueue(_, _) if self.queue.index.is_none() => return Some(a),
+            Action::PlayNext(t, _) => {
                 if self.phone_adds(vec![t], true) {
                     self.toast(crate::tr!("status-playing-next"));
                 }
             }
-            Action::Enqueue(t) => {
+            Action::Enqueue(t, _) => {
                 if self.phone_adds(vec![t], false) {
                     self.toast(crate::tr!("status-added-queue"));
                 }
             }
-            Action::QueueInsert { gap, track } => {
+            Action::QueueInsert { gap, track, .. } => {
                 let places = &self.phones.put.places;
                 // It joins after the song playing, and goes from there to where it was dropped.
                 let next = self.queue.index.and_then(|i| places.get(i)).map_or(0, |p| p + 1);

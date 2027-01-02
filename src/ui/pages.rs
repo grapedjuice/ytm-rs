@@ -2571,7 +2571,7 @@ fn artist_buttons<'a>(ui: &mut Ui, a: &ArtistPage, songs: impl Iterator<Item = &
                 acts.push(radio(first, &a.mix));
             }
         if let Some(station) = a.stations.iter().find(|t| t.live == Some(crate::model::LiveKind::Station))
-            && pill(ui, crate::tr!("ui-station"), Some(icon::RADIO), false).clicked()
+            && widgets::custom_pill(ui, crate::tr!("ui-station"), false, |ui, c, fg| super::vector::lucide(ui, super::vector::RADIO_TOWER, c, 17.0, fg)).clicked()
         {
             acts.push(Action::Play(vec![station.clone()], 0));
         }

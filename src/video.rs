@@ -664,6 +664,7 @@ pub struct Player {
     shared: Arc<Shared>,
     status: Arc<AudioStatus>,
     height: u32,
+    live: bool,
 }
 
 impl Player {
@@ -676,6 +677,7 @@ impl Player {
     /// `http` makes the client for its requests, on its own thread.
     fn start_with(kind: Kind, http: fn() -> reqwest::Client, stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh, hls_first: Arc<AtomicBool>) -> Self {
         let height = stream.height;
+        let live = stream.live;
         let shared = Arc::new(Shared::default());
         let (s, clock) = (shared.clone(), status.clone());
         std::thread::Builder::new()
@@ -690,12 +692,17 @@ impl Player {
                 }
             })
             .expect("a thread for the video");
-        Self { shared, status, height }
+        Self { shared, status, height, live }
     }
 
     /// How tall the stream it plays is: the quality it plays at.
     pub fn height(&self) -> u32 {
         self.height
+    }
+
+    /// Whether this player decodes a live HLS broadcast rather than a seekable file.
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 
     /// The frame to show now, if a newer one than the last is due.
@@ -1755,6 +1762,7 @@ impl Renewal<'_> {
             Ok((http, fresh)) if self.stream.live => {
                 if fresh.live && !fresh.url.is_empty() {
                     log::info!("live video playlist refreshed");
+                    self.count.set(self.count.get() + 1);
                     Some((http, fresh))
                 } else {
                     log::warn!("live video refresh: it's not a live stream now");
@@ -2103,7 +2111,7 @@ mod tests {
         let rx = waiting_thread(shared.clone(), 2);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
         let status = Arc::new(AudioStatus::default());
-        let player = Player { shared: shared.clone(), status, height: 0 };
+        let player = Player { shared: shared.clone(), status, height: 0, live: false };
         // Nothing due yet (the clock is at 0), but the thread is told to look again.
         assert!(player.take_due().is_none());
         drop(player);
@@ -2274,6 +2282,28 @@ mod tests {
             assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
         }
         assert!(renewal.renew(&rt, "", renewal.for_file()).is_none() && renewal.used_up(renewal.for_file()));
+    }
+
+    #[test]
+    fn live_renewal_counts_successful_refreshes_against_limit() {
+        let app = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let stream = VideoStream { live: true, size: None, url: "https://example.invalid/live.m3u8".into(), ..file_at(String::new(), 0) };
+        let refresh: Refresh = Box::new({
+            let (stream, app) = (stream.clone(), app.handle().clone());
+            move |_| {
+                let stream = stream.clone();
+                app.spawn(async move { Ok((reqwest::Client::new(), stream)) })
+            }
+        });
+        let renewal = Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
+        for _ in 0..MAX_REFRESHES {
+            assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
+        }
+        assert!(renewal.used_up(renewal.for_file()));
+        assert!(renewal.renew(&rt, "", renewal.for_file()).is_none());
+        renewal.count.set(0);
+        assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
     }
 
     #[test]

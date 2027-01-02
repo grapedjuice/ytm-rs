@@ -1341,7 +1341,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         // Not the last song's, which nothing here switches back to, nor one still on its way,
         // nor a live stream (its segments roll past and its fetcher doesn't rest).
         let current = app.current().filter(|_| !app.is_live()).filter(|t| t.id == id || app.music_videos.get(&t.id).and_then(Option::as_ref).is_some_and(|m| m.video.id == id));
-        app.resting_video = player.filter(|p| !p.failed()).zip(current).map(|(player, song)| {
+        app.resting_video = player.filter(|p| !p.failed() && !p.is_live()).zip(current).map(|(player, song)| {
             player.rest();
             (song.id.clone(), id, player)
         });
@@ -3123,7 +3123,7 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         // Switched back to from its song: it goes on. Paused, it starts over: the picture for
         // now was already taken, and the next one never comes due.
         let moving = app.playing() || app.buffering;
-        let rested = app.resting_video.take().filter(|(_, id, p)| moving && !app.is_live() && *id == track.id && !p.failed()).map(|(.., player)| player);
+        let rested = app.resting_video.take().filter(|(_, id, p)| moving && !app.is_live() && *id == track.id && !p.failed() && !p.is_live()).map(|(.., player)| player);
         if rested.is_none() {
             app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
         }

@@ -959,8 +959,6 @@ impl App {
     /// audio and video start together instead of audio continuing from stale buffered segments.
     pub(super) fn resume_play(&mut self) {
         if restarts_live_on_resume(self.is_live(), self.playing(), self.buffering) {
-            self.video = None;
-            self.resting_video = None;
             self.play_current_at(Duration::ZERO, false);
         } else if !self.is_live() || self.playing() {
             self.audio.send(AudioCmd::Resume);
@@ -1306,6 +1304,12 @@ impl App {
         };
         self.queue.started();
         self.clear_staged();
+        // Live HLS video follows the audio clock from 0:00, so drop any live player from the
+        // previous generation (e.g. resume or recovery after Interrupted).
+        if self.is_live() || self.video.as_ref().and_then(|(_, p, _)| p.as_ref()).is_some_and(crate::video::Player::is_live) {
+            self.video = None;
+            self.resting_video = None;
+        }
         self.resume_at = None;
         self.resume_counts = false;
         self.ended = false;

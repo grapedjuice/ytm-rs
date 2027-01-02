@@ -534,6 +534,8 @@ impl Background {
         let prev = shown.hand_over(&art, blend);
         shown.light = art.light();
         drop(shown);
+        // A picture still waiting is in `prev` by now, and would be painted over the new art.
+        *self.live.lock().unwrap() = None;
         *self.pending.lock().unwrap() = Some((prev, art));
     }
 
@@ -1281,6 +1283,22 @@ mod tests {
             let plain = after_dim * grade((1.0 - t) * spot(&prev, i) + t * spot(&cur, i));
             assert!((plain - before).abs() > 0.05, "spot {i}: mixing by blend alone jumps too");
         }
+    }
+
+    /// Nothing is painted while the window is hidden, so what was set there waits for the
+    /// next paint, where a video's picture goes over the art: one from before the art must
+    /// be gone by then, or the song before's stays up (#1667). One set after it still shows.
+    #[test]
+    fn new_art_replaces_a_picture_still_waiting() {
+        let bg = Background { gl: Default::default(), pending: Default::default(), shown: Default::default(), live: Default::default(), wgpu: true };
+        bg.set_live(flat(200, 0.8));
+        bg.set_art(flat(40, 0.1), 1.0);
+        assert!(bg.live.lock().unwrap().is_none());
+        let pending = bg.pending.lock().unwrap().clone().unwrap();
+        assert_eq!((pending.0.rgba[0], pending.1.rgba[0]), (200, 40));
+
+        bg.set_live(flat(90, 0.3));
+        assert_eq!(bg.live.lock().unwrap().as_ref().unwrap().rgba[0], 90);
     }
 
     #[test]

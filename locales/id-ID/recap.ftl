@@ -16,6 +16,7 @@ recap-this-computer = Semua orang di PC ini
 recap-play-story = Putar cerita
 recap-share-card = Kartu untuk dibagikan
 recap-error = Riwayat mendengarkan tidak dapat dibaca
+recap-history-updating = Riwayat mendengarkan sedang diperbarui. Coba lagi sebentar lagi.
 recap-empty = Belum ada yang diputar pada rentang ini
 recap-empty-all = Belum ada yang diputar
 recap-empty-desc = Rekap Anda terisi saat Anda mendengarkan di komputer ini. Lagu 30 detik atau lebih dihitung sebagai pemutaran setelah Anda mendengar setengahnya, atau 4 menit.

@@ -19,6 +19,23 @@ use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice, jam
 /// How long a SponsorBlock skip takes to show in the position: no second one meanwhile.
 const SKIP_SETTLE: Duration = Duration::from_millis(1500);
 
+/// How long to wait before asking again for the plays the Most played sort goes by, after a
+/// read failed (the history file may still be locked by another writer).
+const PLAY_COUNTS_RETRY: Duration = Duration::from_secs(5);
+
+/// The plays the Most played sort goes by, read off the UI thread: a history with many
+/// plays takes a moment to count, and the frame loop must not wait for it.
+#[derive(Default)]
+pub(super) struct PlayCounts {
+    /// What came back, if anything yet.
+    ready: Option<Arc<HashMap<String, u32>>>,
+    /// Which change of the history the read going on (or the last one) was for.
+    asked: Option<u64>,
+    rx: Option<crossbeam_channel::Receiver<anyhow::Result<HashMap<String, u32>>>>,
+    /// When a failed read may be tried again.
+    retry_at: Option<std::time::Instant>,
+}
+
 enum Start {
     Usual,
     Swap,
@@ -62,6 +79,13 @@ fn has_song_version(play_songs: bool, music_video: bool, jam: bool) -> bool {
     play_songs && !jam && music_video
 }
 
+/// Whether the listening history may read what plays now as another song: only once what
+/// was picked is playing. A switch still held paused (`resume_at`), or a stream not started
+/// yet, has played nothing as that upload.
+fn may_retag(resume_pending: bool, started: bool) -> bool {
+    !resume_pending && started
+}
+
 /// Whether a track plays as its song version: the switch chose Song, or the setting asks
 /// for songs, and it has one.
 fn as_song_version(play_songs: bool, setting: bool, choice: Option<bool>, music_video: bool, jam: bool) -> bool {
@@ -95,6 +119,13 @@ fn reopens_for_jam(buffering: bool, info: Option<&crate::quality::StreamInfo>) -
     buffering || from_source(info)
 }
 
+/// The video a track is known to have without looking one up: the liked one it's listed for,
+/// or a podcast episode's own, as YouTube has an episode's sound and picture in one upload.
+fn own_video(t: &Track) -> Option<Track> {
+    let id = t.stands_for.as_ref().or_else(|| crate::ytm::is_episode(t).then_some(&t.id))?;
+    Some(Track { id: id.clone(), video: true, stands_for: None, ..t.clone() })
+}
+
 /// Whether what plays is a file of one of the user's sources.
 fn from_source(info: Option<&crate::quality::StreamInfo>) -> bool {
     info.is_some_and(|i| matches!(i.origin, crate::quality::Origin::Source { .. }))
@@ -125,7 +156,7 @@ fn shown_stream_info(info: Option<crate::quality::StreamInfo>, destination: &cra
     info.filter(|_| !destination.is_remote() && !elsewhere)
 }
 
-fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
+pub(super) fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
     lyrics.lines.iter().any(|x| {
         !x.instrumental
             && !x.text.trim().is_empty()
@@ -164,17 +195,44 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String, Opt
     Some((settled, send))
 }
 
+fn effective_roman_language<'a>(lyrics: &'a Lyrics, detected: Option<&'a str>) -> Option<&'a str> {
+    lyrics
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .or_else(|| detected.map(str::trim).filter(|l| !l.is_empty()))
+        .or_else(|| crate::translate::dominant_script_language(lyrics.lines.iter().filter(|l| !l.instrumental).map(|l| l.text.as_str())))
+}
+
 impl App {
     pub fn current(&self) -> Option<&Track> {
         self.queue.current()
     }
 
     pub(super) fn romanize_lyrics(&self, lyrics: &Lyrics) -> bool {
-        self.show_roman && !self.lyric_prefs.skips_romanization(lyrics.language.as_deref())
+        if !self.show_roman {
+            return false;
+        }
+        if self.lyric_prefs.skip_romanization.is_empty() {
+            return true;
+        }
+        let detected = self
+            .lyrics_extras
+            .as_ref()
+            .filter(|e| self.lyrics.as_ref().is_some_and(|(id, _)| e.video_id == *id) && e.source == lyrics.provider.key())
+            .and_then(|e| e.extras.detected_lang.as_deref());
+        !self.lyric_prefs.skips_romanization(effective_roman_language(lyrics, detected))
+    }
+
+    /// The answer to the last request for `lyrics`' romanization, once it's in.
+    pub(super) fn romanization_in(&self, id: &str, lyrics: &Lyrics) -> Option<&super::LyricsExtras> {
+        let asked = self.extras_asked.as_ref().is_some_and(|a| a.roman && a.lyrics.0 == id && a.lyrics.1 == lyrics.provider.key());
+        self.lyrics_extras.as_ref().filter(|e| asked && e.generation == self.lyrics_extras_gen && e.video_id == id && e.source == lyrics.provider.key())
     }
 
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
-    fn lyric_choice(&self) -> Option<&Lyrics> {
+    pub(super) fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
         self.lyric_prefs
             .choose(id, set)
@@ -241,9 +299,23 @@ impl App {
     /// What actually plays: the current track, or the song version standing in for it.
     /// Lyrics, SponsorBlock, Last.fm, Discord, media controls and Now playing's actions go
     /// by this (timing, length and title are the upload's own); lists and the queue keep
-    /// the track as listed.
+    /// the track as listed. An episode showing its video is as listed here too: it's the same
+    /// upload, and liked or queued from here as a video, it would start as one later.
     pub(super) fn playing_track(&self) -> Option<&Track> {
-        self.playing_as().or(self.current())
+        self.playing_as().filter(|_| !self.shows_own_video()).or(self.current())
+    }
+
+    /// Whether an episode shows its own video: the same upload stands in for it.
+    pub(super) fn shows_own_video(&self) -> bool {
+        self.playing_as().is_some_and(|v| self.current_id() == Some(v.id.as_str()))
+    }
+
+    /// An episode whose video won't load goes back to Song, and the sound plays on.
+    pub(super) fn drop_own_video(&mut self) {
+        if self.shows_own_video() {
+            self.playing_as = None;
+            self.video_choice = None;
+        }
     }
 
     /// The heart for what's playing. YouTube Music keeps a music video's like and its
@@ -263,6 +335,18 @@ impl App {
     /// while a phone plays, whose song this computer's player knows nothing of.
     pub(super) fn is_live(&self) -> bool {
         !self.phone_plays() && self.audio.status.is_live(self.generation)
+    }
+
+    /// Broadcast badge kind for the currently playing live stream, preserving `Station`
+    /// when YouTube Music labeled it as an artist station.
+    pub(super) fn live_kind(&self) -> Option<crate::model::LiveKind> {
+        self.is_live().then(|| {
+            [self.current(), self.playing_as()]
+                .into_iter()
+                .flatten()
+                .find_map(|t| t.live)
+                .unwrap_or(crate::model::LiveKind::Live)
+        })
     }
 
     /// What the audio playing here is (codec, bitrate, where it came from), once the song
@@ -325,8 +409,13 @@ impl App {
         // The switch did something: its choice is for this play, the setting for the next.
         self.choose_video(video);
         let at = shifted(self.current_at(), -self.video_offset());
+        // An episode's video is the same upload: only the picture goes, and the sound plays on.
+        let same_upload = self.shows_own_video();
         self.playing_as = None;
         self.resume_as_song = false;
+        if same_upload {
+            return;
+        }
         if self.playing() || self.buffering {
             self.play_current_at(at, false);
         } else {
@@ -547,14 +636,15 @@ impl App {
         self.played_radio = Some(radio_name);
         // Asked for even with a top-up still on its way, whose answer is then dropped: it
         // was for the queue this one replaces, and may be the song's radio, not the mix.
-        self.ask_radio(seed, mix);
+        self.ask_radio(seed, mix, false);
     }
 
-    /// Ask for `seed`'s radio (or `mix`'s) for the queue, as the one now awaited.
-    fn ask_radio(&mut self, seed: Track, mix: Option<String>) {
+    /// Ask for `seed`'s radio (or `mix`'s, or its `related` songs) for the queue, as the
+    /// one now awaited.
+    fn ask_radio(&mut self, seed: Track, mix: Option<String>, related: bool) {
         self.radio_asks += 1;
         self.radio_pending = Some(self.radio_asks);
-        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
+        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, related, ask: self.radio_asks });
     }
 
     /// A chip over Up next: its mix takes the place of the radio songs to come once it's
@@ -565,7 +655,7 @@ impl App {
             return;
         }
         let Some(seed) = self.current().cloned() else { return };
-        self.ask_radio(seed, Some(mix.clone()));
+        self.ask_radio(seed, Some(mix.clone()), false);
         self.radio_chip = Some((self.radio_asks, mix));
     }
 
@@ -607,7 +697,7 @@ impl App {
         }
         let Some(t) = self.current().cloned() else { return };
         self.smart_seed = Some(t.id.clone());
-        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
+        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, related: false, ask: 0 });
     }
 
     /// The queue was replaced (`played`): its song starts.
@@ -787,8 +877,8 @@ impl App {
                 if self.ask_phone(crate::aerilink::Cmd::Pause { moved: false }) {
                     return;
                 }
-                // Nor does a list still coming in play on when its next songs arrive.
-                self.queue.started();
+                // Nor does the queue play on when its next songs arrive.
+                self.stop_waiting();
                 // The audio thread's pause doesn't hold back a song still loading: it would
                 // start once it came. Call it off, to wait where it was for Play.
                 if self.buffering {
@@ -824,12 +914,21 @@ impl App {
         } else if on {
             if self.resume_at.is_some() {
                 self.toggle();
-            } else if !self.buffering {
+            } else if !self.buffering && !self.wait_again() {
                 self.audio.send(AudioCmd::Resume);
             }
-        } else if self.buffering {
+        } else {
+            self.pause();
+        }
+    }
+
+    /// Pause, also what would only start later: a song still loading, or the ones awaited at
+    /// the queue's end. The audio thread's pause holds back neither.
+    pub(super) fn pause(&mut self) {
+        if self.buffering {
             self.call_off_loading(self.starting_at);
         } else {
+            self.stop_waiting();
             self.audio.send(AudioCmd::Pause);
         }
     }
@@ -913,12 +1012,19 @@ impl App {
 
     /// The song's download failed partway: pick it up where it stopped from a fresh
     /// stream, rather than letting it end early and skip to the next one. If that keeps
-    /// failing, stay on the song, ready to resume from there.
+    /// failing, or the song is paused, stay on it, ready to resume from there.
     pub(super) fn recover(&mut self, at: Duration, failure: crate::stream::DownloadFailure) {
         const MAX_RECOVERIES: u32 = 3;
         let reason = failure.reason;
         if failure.offer_backup && self.offer_backup_stream(at) {
             log::warn!("playback interrupted at {at:?} ({reason}); offering the backup stream");
+            return;
+        }
+        // A seek while paused ran into it: the song waits there, and Play opens a fresh stream.
+        if self.audio.status.left_paused() {
+            log::warn!("playback interrupted at {at:?} ({reason}) while paused; waiting for Play");
+            self.audio.send(AudioCmd::StopAt(at));
+            self.hold_interrupted_track(at);
             return;
         }
         if self.recoveries < MAX_RECOVERIES {
@@ -948,7 +1054,7 @@ impl App {
 
     fn hold_interrupted_track(&mut self, at: Duration) {
         // Stop would also reset the position to 0:00.
-        self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+        self.audio.status.show_waiting_at(at);
         self.resume_at = Some(at);
         self.buffering = false;
     }
@@ -969,7 +1075,7 @@ impl App {
     /// The video on show, when one is: the music video playing, or the one picked on a
     /// song's switch. Lyrics are timed to the song, so they don't go with it.
     pub(super) fn shown_video(&self) -> Option<&Track> {
-        let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active() && !self.phone_plays())?;
+        let t = self.playing_as().or(self.current()).filter(|t| t.has_video() && !self.jam.active() && !self.phone_plays())?;
         (self.video_on() || self.playing_as().is_some()).then_some(t)
     }
 
@@ -987,6 +1093,11 @@ impl App {
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<crate::ytm::MusicVideo> {
         let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?.clone();
+        // An episode of a podcast added by its RSS feed plays from the feed's own file:
+        // YouTube has no video of it.
+        if self.audio.status.stream_info(self.generation).is_some_and(|i| i.origin == crate::quality::Origin::Podcast) {
+            return None;
+        }
         self.song_video_of(&t)
     }
 
@@ -1001,9 +1112,7 @@ impl App {
             if self.music_videos.len() >= 1000 {
                 self.music_videos.clear();
             }
-            if let Some(id) = &t.stands_for {
-                // A video liked on YouTube, listed as its matched song: that video is its own.
-                let video = Track { id: id.clone(), video: true, stands_for: None, ..t.clone() };
+            if let Some(video) = own_video(&t) {
                 self.music_videos.insert(t.id, Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
             } else {
                 self.music_videos.insert(t.id.clone(), None);
@@ -1084,7 +1193,13 @@ impl App {
         let Some(listed) = self.current_id().map(str::to_owned) else { return };
         self.choose_video(true);
         let at = shifted(self.current_at(), found.offset_ms);
+        let same_upload = found.video.id == listed;
         self.playing_as = Some(PlayingAs { generation: self.generation, listed, song: found.video });
+        // An episode's video is the same upload: the picture joins the sound playing already.
+        if same_upload {
+            self.request_segments();
+            return;
+        }
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
@@ -1170,6 +1285,7 @@ impl App {
             *g = self.generation;
         }
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.status.play_asked();
         let shown = carried.clone().unwrap_or_else(|| track.clone());
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
@@ -1245,7 +1361,7 @@ impl App {
         if self.repeats_one() {
             self.play_current();
         } else {
-            self.next();
+            self.go_on();
         }
         if self.generation == before {
             self.listening.plays_on();
@@ -1368,7 +1484,13 @@ impl App {
         if playing && !heard && self.lyrics_ask.waiting() {
             ctx.request_repaint_after(super::lyrics_ask::STALLED);
         }
-        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        // A remote control client shows them with this window covered or in the tray too.
+        let elsewhere = self.remote.wants_lyrics();
+        let seen = super::lyrics_ask::Seen {
+            on_screen: self.lyrics_on_screen() || (elsewhere && heard),
+            hidden: self.window_hidden && !elsewhere,
+            playing: heard,
+        };
         match self.lyrics_ask.poll(now, seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
@@ -1398,9 +1520,14 @@ impl App {
         if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && !self.phone_plays() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
-            self.ask_radio(t, None);
-            self.radio_top_up = Some(self.radio_asks);
+            self.ask_top_up(t, self.autoplay_related);
         }
+    }
+
+    /// Autoplay's songs after `t`: its `related` ones or its radio.
+    pub(super) fn ask_top_up(&mut self, t: Track, related: bool) {
+        self.ask_radio(t, None, related);
+        self.radio_top_up = Some(self.radio_asks);
     }
 
     pub(crate) fn set_eq(&self) {
@@ -1567,7 +1694,7 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
-                        self.next();
+                        self.go_on();
                     }
                 }
                 if self.generation == before {
@@ -1598,6 +1725,9 @@ impl App {
         self.buffering = false;
         self.seek_drag = None;
         let track = self.current().cloned().unwrap_or(staged.track);
+        if !self.audio.status.is_live(generation) {
+            self.queue.clear_live(&track.id);
+        }
         // Gapless is on by default: most songs of a playlist played through start here.
         self.note_list_place(&track.id);
         let shown = match staged.song {
@@ -1632,7 +1762,11 @@ impl App {
         if !report && self.listening.carry_on(self.generation) {
             return;
         }
-        let Some(song) = self.heard_song().map(crate::history::Song::of) else { return };
+        let Some(mut song) = self.heard_song().map(crate::history::Song::of) else { return };
+        // A music video played as its song version: lists hold it under the video's ID.
+        if let Some(listed) = self.playing_as.as_ref().filter(|p| p.generation == self.generation && p.listed != song.id) {
+            song.listed = Some(listed.listed.clone());
+        }
         let context = self.play_context();
         let account = self.backend.history_account();
         self.listening.begin(self.generation, song, account, context);
@@ -1677,11 +1811,15 @@ impl App {
 
     /// Every frame: the listening history notes a stop and the song version a music
     /// video turned out to play as, and what it has to say is shown.
-    pub(super) fn sync_history(&mut self) {
+    pub(super) fn sync_history(&mut self, ctx: &egui::Context) {
         self.name_kept_song();
         let note = self.listening.frame(self.generation);
-        let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
-        if self.listening.wants_song(song)
+        // What actually plays: the song version standing in for a music video, or the video
+        // itself again after the switch back (its own length goes with it). Only once what
+        // was picked is playing: a switch still paused (`resume_at`), or loading, has played
+        // nothing as that upload yet.
+        let song = may_retag(self.resume_at.is_some(), self.audio.status.started(self.generation)).then(|| self.heard_song()).flatten();
+        if self.listening.wants_song(self.current_id(), song)
             && let Some(song) = song.map(crate::history::Song::of)
         {
             self.listening.retag(song);
@@ -1694,6 +1832,70 @@ impl App {
             Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}
+        }
+        self.sync_play_counts(ctx);
+    }
+
+    /// The plays the Most played sort goes by, read again whenever the history changes.
+    /// The read runs on its own thread; what comes back is taken on a later frame.
+    fn sync_play_counts(&mut self, ctx: &egui::Context) {
+        let changes = self.listening.changes();
+        if let Some(rx) = &self.play_counts.rx {
+            match rx.try_recv() {
+                Ok(Ok(plays)) => {
+                    self.play_counts.ready = Some(Arc::new(plays));
+                    self.play_counts.rx = None;
+                    // The revision this read was asked for; a newer change is read again below.
+                    self.play_counts_at = self.play_counts.asked;
+                }
+                Ok(Err(e)) => {
+                    log::warn!("history: couldn't count plays: {e:#}");
+                    self.play_counts.rx = None;
+                    // The last counts stay; try again in a while, not on every frame.
+                    self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {}
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.play_counts.rx = None;
+                    self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                }
+            }
+        }
+        if let Some(ready) = &self.play_counts.ready {
+            self.find.plays = Arc::clone(ready);
+        }
+        if self.play_counts.rx.is_some() || self.play_counts_at == Some(changes) {
+            return;
+        }
+        // Only count when a list is sorted by Most played; the counts are read when one is picked.
+        if !self.find.uses_most_played() {
+            return;
+        }
+        if let Some(at) = self.play_counts.retry_at {
+            let now = std::time::Instant::now();
+            if now < at {
+                // Paused, nothing else may ask for a frame: one is asked for when the retry is due.
+                ctx.request_repaint_after(at - now);
+                return;
+            }
+        }
+        self.play_counts.retry_at = None;
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (dir, backend) = (self.backend.data_dir().to_owned(), self.backend.clone());
+        let spawned = std::thread::Builder::new().name("play-counts".into()).spawn(move || {
+            let _ = tx.send(crate::history::play_counts(&dir));
+            backend.wake();
+        });
+        match spawned {
+            Ok(_) => {
+                self.play_counts.asked = Some(changes);
+                self.play_counts.rx = Some(rx);
+            }
+            Err(e) => {
+                log::warn!("history: couldn't start the play counts thread: {e}");
+                self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                ctx.request_repaint_after(PLAY_COUNTS_RETRY);
+            }
         }
     }
 
@@ -1768,6 +1970,29 @@ impl App {
         }
     }
 
+    /// Settings › Content › Personalized search results: the search shown is asked for again
+    /// in the order picked, and one gone back to is too. Always, even signed out or on its
+    /// Library tab: an answer still on its way in the other order is dropped
+    /// (`Resp::Search`), so one in this order has to follow. Not by `refresh`, which would
+    /// clear what's typed in the settings' search.
+    pub(super) fn set_personal_search(&mut self) {
+        let super::Page::Search(q) = &self.page else {
+            self.search = None;
+            return;
+        };
+        let req = self.search_req(q);
+        let waits = self.scope_for(q) == crate::ytm::Scope::Everywhere && self.search.as_ref().is_none_or(|s| &s.query != q);
+        // A load of its own: the one before, should it fail, doesn't end this one's wait.
+        let load = self.next_load();
+        // Nothing to show meanwhile: the page waits for this one, as on Try again.
+        if waits {
+            self.page_load = load;
+            self.loading = true;
+            self.load_failed = false;
+        }
+        self.backend.request_load(req, load);
+    }
+
     /// Settings › Music videos › Show music videos on Home: re-fetch Home with or without
     /// music videos, and strip any already shown when turned off.
     pub(super) fn set_home_videos(&mut self) {
@@ -1835,7 +2060,7 @@ impl App {
         if !self.sponsorblock || self.segments.is_some() {
             return;
         }
-        let Some(video_id) = segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()).map(str::to_owned) else { return };
+        let Some(video_id) = segments_for(self.sponsorblock, self.song_lookup(), self.playing_as().or(self.current())).map(str::to_owned) else { return };
         self.backend.request(Req::Segments { video_id });
     }
 
@@ -1846,7 +2071,7 @@ impl App {
             return;
         }
         let Some((id, segs)) = &self.segments else { return };
-        if segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()) != Some(id.as_str()) {
+        if segments_for(self.sponsorblock, self.song_lookup(), self.playing_as().or(self.current())) != Some(id.as_str()) {
             return;
         }
         // A seek takes a moment to show in the position: don't send it twice, but look again
@@ -1914,20 +2139,79 @@ impl App {
         self.queue.advance_past(&self.hiding)
     }
 
+    /// Next, as asked for. At the queue's end with autoplay's next song taken out or still on
+    /// its way, playback waits for one.
     pub(super) fn next(&mut self) {
+        if self.go_on() {
+            return;
+        }
+        self.top_up();
+        // Autoplay's own is dropped when it comes, once Autoplay is off.
+        if self.radio_pending.is_some() && (self.autoplay || self.radio_pending != self.radio_top_up) {
+            self.wait_for_autoplay();
+        }
+    }
+
+    /// On to the next song, if there's one: false at the queue's end, where the song playing
+    /// plays on.
+    pub(super) fn go_on(&mut self) -> bool {
         if self.jam.guest() {
-            return jam::request(self, crate::jam::Cmd::Skip);
+            jam::request(self, crate::jam::Cmd::Skip);
+            return true;
         }
         if self.ask_phone(crate::aerilink::Cmd::Next) {
-            return;
+            return true;
         }
         if !self.advance_skipping_hidden() {
-            return;
+            return false;
         }
         let ending = self.handoff;
         self.handoff = ending || self.crossfade_skips;
         self.play_current();
         self.handoff = ending;
+        true
+    }
+
+    /// Nothing to advance to yet: the song stops (a buffered play too), and playback goes on
+    /// if more of the playlist or an autoplay queue arrives.
+    fn wait_for_autoplay(&mut self) {
+        self.note_where_left();
+        self.left_from = None;
+        self.clear_staged();
+        self.generation = self.alloc_generation();
+        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.send(AudioCmd::Stop);
+        self.buffering = false;
+        self.seek_drag = None;
+        self.resume_at = Some(Duration::ZERO);
+        self.resume_counts = true;
+        self.ended = true;
+        self.top_up();
+    }
+
+    /// Whether playback goes on by itself once more songs join the queue.
+    pub(super) fn waiting(&self) -> bool {
+        self.ended || self.queue.fill.as_ref().is_some_and(|f| f.ran_out)
+    }
+
+    /// Paused at the queue's end: more songs still join it, but don't start by themselves.
+    pub(super) fn stop_waiting(&mut self) {
+        if self.waiting() {
+            self.queue.call_off(self.generation);
+        }
+        self.queue.started();
+        self.ended = false;
+    }
+
+    /// Play after a pause that called off the wait for more songs: on to them, or waiting
+    /// again. False when there's nothing to go on to, so the song here plays.
+    pub(super) fn wait_again(&mut self) -> bool {
+        if !self.queue.take_called_off(self.generation) {
+            return false;
+        }
+        let before = self.generation;
+        self.next();
+        self.generation != before || (self.resume_at.is_some() && self.waiting())
     }
 
     pub(super) fn skip_disliked(&mut self) {
@@ -1937,23 +2221,10 @@ impl App {
         let generation = self.generation;
         // With just this track in the queue, Repeat all would play it again.
         if self.queue.repeat != Repeat::All || self.queue.entries.len() > 1 || self.queue.fill.is_some() {
-            self.next();
+            self.go_on();
         }
         if self.generation == generation {
-            // Nothing to advance to yet. Cancel a buffered play too, and carry on
-            // if more of the playlist or an autoplay queue arrives.
-            self.note_where_left();
-            self.left_from = None;
-            self.clear_staged();
-            self.generation = self.alloc_generation();
-            self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-            self.audio.send(AudioCmd::Stop);
-            self.buffering = false;
-            self.seek_drag = None;
-            self.resume_at = Some(Duration::ZERO);
-            self.resume_counts = true;
-            self.ended = true;
-            self.top_up();
+            self.wait_for_autoplay();
         }
     }
 
@@ -1981,10 +2252,12 @@ impl App {
         if self.ask_phone(crate::aerilink::Cmd::Seek(at)) {
             return;
         }
+        // Play is for this song now.
+        self.queue.called_off = None;
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
-            self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+            self.audio.status.show_waiting_at(at);
         } else {
             self.audio.send(AudioCmd::Seek(at));
         }
@@ -2001,6 +2274,10 @@ impl App {
         if self.toggle_phone() {
             return;
         }
+        let playing = self.playing();
+        if (!playing || self.resume_at.is_some()) && self.wait_again() {
+            return;
+        }
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
@@ -2008,9 +2285,12 @@ impl App {
             self.play_current_at(at, report);
             return;
         }
-        let playing = self.playing();
         // The media controls catch up in `logic` once the player has switched.
-        self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+        if playing {
+            self.pause();
+        } else {
+            self.audio.send(AudioCmd::Resume);
+        }
     }
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).
@@ -2033,6 +2313,32 @@ impl App {
         // Off can leave the song playing last, so autoplay's songs are wanted now.
         self.top_up();
         self.prefetch_next();
+    }
+
+    /// Current shuffle mode for the active queue (`Smart` collapses to `On` when
+    /// Smart shuffle is disabled or playback is on a connected phone).
+    pub(super) fn shuffle_state(&self) -> super::ShuffleState {
+        if self.queue.shuffled() {
+            if self.smart_shuffle_enabled && !self.phone_plays() && self.smart_shuffle {
+                super::ShuffleState::Smart
+            } else {
+                super::ShuffleState::On
+            }
+        } else {
+            super::ShuffleState::Off
+        }
+    }
+
+    /// Next shuffle mode in the 3-state (`Off -> On -> Smart -> Off`) or 2-state
+    /// (`Off -> On -> Off`) cycle.
+    pub(super) fn next_shuffle_state(&self) -> super::ShuffleState {
+        next_shuffle_state(self.shuffle_state(), self.smart_shuffle_enabled && !self.phone_plays())
+    }
+
+    /// Advance the active queue to the next shuffle mode (`Off -> On -> Smart -> Off`,
+    /// or `Off -> On -> Off` when Smart shuffle is disabled or playing on a phone).
+    pub(super) fn cycle_shuffle(&mut self) {
+        self.set_shuffle_mode(self.next_shuffle_state());
     }
 
     /// Set the active queue's 3-state shuffle mode (Off / On / Smart), preserving jam,
@@ -2089,6 +2395,14 @@ impl App {
         // Off can leave the song playing last, so autoplay's songs are wanted now.
         self.top_up();
         self.prefetch_next();
+    }
+}
+
+fn next_shuffle_state(mode: super::ShuffleState, smart_ok: bool) -> super::ShuffleState {
+    match (mode, smart_ok) {
+        (super::ShuffleState::Off, _) => super::ShuffleState::On,
+        (super::ShuffleState::On, true) => super::ShuffleState::Smart,
+        (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
     }
 }
 
@@ -2151,8 +2465,18 @@ fn make_room<T>(map: &mut HashMap<String, T>, playing: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
+    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, may_retag, own_video, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    /// The play's song is only retagged once what was picked is playing: a switch held paused,
+    /// or a stream not started yet, leaves the history as it was recorded.
+    #[test]
+    fn a_switch_is_retagged_only_once_it_plays() {
+        assert!(may_retag(false, true));
+        assert!(!may_retag(true, false));
+        assert!(!may_retag(true, true), "paused: the previous upload was the last to play");
+        assert!(!may_retag(false, false), "not started yet");
+    }
 
     #[test]
     fn a_full_map_is_let_go_but_for_what_plays() {
@@ -2218,7 +2542,7 @@ mod tests {
         let here = Destination::Local(None);
         assert_eq!(shown_stream_info(info(), &here, false), info());
         assert_eq!(shown_stream_info(info(), &Destination::Local(Some("usb".into())), false), info());
-        for kind in [Kind::Chromecast, Kind::AirPlay] {
+        for kind in Kind::ALL {
             assert_eq!(shown_stream_info(info(), &Destination::Remote { kind, members: vec!["tv".into()] }, false), None);
         }
         assert_eq!(shown_stream_info(info(), &here, true), None);
@@ -2356,6 +2680,33 @@ mod tests {
         assert!(!super::needs_extras(&lyrics, "en", true, false));
     }
 
+    #[test]
+    fn effective_roman_language_uses_metadata_then_detected_then_script() {
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+        let mut lyrics = Lyrics {
+            lines: vec![
+                Line { text: "আমি বাংলায় গান গাই".into(), ..Default::default() },
+                Line { text: "नमस्ते".into(), instrumental: true, ..Default::default() },
+            ],
+            sync: Sync::Line,
+            provider: Provider::LrclibSynced,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        // No source metadata and no translation detected: falls back to script (ignoring instrumental lines).
+        assert_eq!(super::effective_roman_language(&lyrics, None), Some("bn"));
+        // Detected language overrides script (e.g. shared-script languages like Ukrainian vs Russian or Assamese vs Bengali).
+        assert_eq!(super::effective_roman_language(&lyrics, Some("as")), Some("as"));
+        // Blank source metadata falls through to detected language, then script.
+        lyrics.language = Some("  ".into());
+        assert_eq!(super::effective_roman_language(&lyrics, Some("uk")), Some("uk"));
+        assert_eq!(super::effective_roman_language(&lyrics, None), Some("bn"));
+        // Source metadata takes priority when present.
+        lyrics.language = Some("bn-BD".into());
+        assert_eq!(super::effective_roman_language(&lyrics, Some("en")), Some("bn-BD"));
+    }
+
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video
     /// behind.
     fn songs_only(play_songs: bool, setting: bool, stands_for: bool) -> bool {
@@ -2379,6 +2730,23 @@ mod tests {
         assert!(video_on(false, Some(true)));
         assert!(!as_song_version(true, false, Some(true), true, false));
         assert!(shows_video_switch(songs_only(true, false, false), Some(true), true, false, false, false));
+    }
+
+    /// An episode's video is its own upload, a liked video's the one it's listed for, and any
+    /// other song's has to be looked up.
+    #[test]
+    fn an_episodes_video_is_the_episode_itself() {
+        let by = |id: &str| vec![crate::model::Link { name: "Radiolab".into(), id: Some(id.into()) }];
+        let episode = Track { artists: by("MPSPPL1"), duration: Some(3780), ..track("episode", false, false) };
+        let video = own_video(&episode).unwrap();
+        assert!(video.has_video() && !episode.has_video());
+        assert_eq!(video, Track { video: true, ..episode });
+
+        let liked = Track { stands_for: Some("liked-video".into()), ..track("song", false, false) };
+        let video = own_video(&liked).unwrap();
+        assert_eq!((video.id.as_str(), video.has_video(), video.stands_for), ("liked-video", true, None));
+
+        assert_eq!(own_video(&Track { artists: by("UC1"), ..track("song", false, false) }), None);
     }
 
     #[test]
@@ -2470,6 +2838,7 @@ mod tests {
             round: false,
             links: vec![],
             album: None,
+            album_explicit: false,
         };
         let shelf = |title: &str, own: bool, speed_dial: bool, cards: Vec<Card>| Shelf {
             title: title.into(),
@@ -2499,7 +2868,7 @@ mod tests {
 
     #[test]
     fn not_interested_goes_from_every_home_shelf() {
-        let card = |target: Target| Card { title: String::new(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let card = |target: Target| Card { title: String::new(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None, album_explicit: false };
         let song = |id: &str| Target::Song(track(id, false, false));
         let shelf = |title: &str, kind: ShelfKind| Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind };
         let playlist = |id: &str| Target::Playlist(id.into());
@@ -2556,5 +2925,29 @@ mod pending_link_tests {
         // An album only opens its page.
         assert!(!plays(&Link::Elsewhere(Item::SpotifyAlbum("6eUW0wxWtzkFdaEFsTJto6".into()))));
         assert!(!plays(&Link::SpotifyPlaylist("37i9dQZF1DXcBWIGoYBM5M".into())));
+    }
+
+    #[test]
+    fn shuffle_cycle_follows_three_or_two_state_order() {
+        use super::super::ShuffleState::{Off, On, Smart};
+
+        // 3-state cycle when Smart shuffle is available.
+        let mut s = Off;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            s = next_shuffle_state(s, true);
+            seen.push(s);
+        }
+        assert_eq!(seen, [On, Smart, Off, On]);
+
+        // 2-state cycle when Smart shuffle is disabled or playing on a phone.
+        let mut s = Off;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            s = next_shuffle_state(s, false);
+            seen.push(s);
+        }
+        assert_eq!(seen, [On, Off, On]);
+        assert_eq!(next_shuffle_state(Smart, false), Off);
     }
 }

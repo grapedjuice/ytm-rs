@@ -27,6 +27,11 @@ themes-installed = インストール済み
 themes-remove = 削除
 themes-update-available = 更新あり
 themes-import = テーマファイルをインポート
+themes-community = コミュニティのテーマ
+themes-popular = 人気
+themes-new = 新着
+themes-show-more = もっと見る
+themes-all-installed = これらはすべてインストール済みです。
 themes-browse = すべてのテーマを見る
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] { $count } 回ダウンロード
     }
 themes-by-and-downloads = 作者：{ $name } · { $downloads }
+themes-by-and-age = { $name } 作 · { $age }
+themes-age-today = 今日
+themes-age-yesterday = 昨日
+themes-age-days =
+    { $count ->
+        [one] { $count } 日前
+       *[other] { $count } 日前
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } 週間前
+       *[other] { $count } 週間前
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } か月前
+       *[other] { $count } か月前
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } 年前
+       *[other] { $count } 年前
+    }
 themes-link-install = このテーマをインストール
 themes-applied = テーマ「{ $name }」を適用しました
 themes-installed-toast = 「{ $name }」をインストールしました

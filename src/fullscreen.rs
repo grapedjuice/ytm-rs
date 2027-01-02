@@ -41,6 +41,73 @@ pub fn work_area() -> Option<egui::Rect> {
     None
 }
 
+#[cfg(not(windows))]
+type MonitorsFn = Box<dyn Fn() -> Vec<(egui::Rect, f32)> + Send + Sync>;
+
+/// Register the non-Windows monitor-list hook, from `main`.
+#[cfg(not(windows))]
+pub fn set_monitors(list: impl Fn() -> Vec<(egui::Rect, f32)> + Send + Sync + 'static) {
+    let _ = MONITORS.set(Box::new(list));
+}
+
+#[cfg(not(windows))]
+static MONITORS: std::sync::OnceLock<MonitorsFn> = std::sync::OnceLock::new();
+
+#[cfg(any(not(windows), test))]
+fn pick_monitor(monitors: &[(egui::Rect, f32)], rect: egui::Rect, scale: f32, in_points: bool) -> Option<egui::Rect> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let to_cmp = |r: egui::Rect, s: f32| {
+        if in_points {
+            let s = s.max(0.01);
+            egui::Rect::from_min_max(r.min / s, r.max / s)
+        } else {
+            r
+        }
+    };
+    let q = to_cmp(rect, scale);
+    let center = q.center();
+    if let Some(&(m, _)) = monitors.iter().find(|&&(m, s)| to_cmp(m, s).contains(center)) {
+        return Some(m);
+    }
+    monitors
+        .iter()
+        .copied()
+        .max_by(|&(a, sa), &(b, sb)| {
+            let ca = to_cmp(a, sa);
+            let cb = to_cmp(b, sb);
+            let oa = ca.intersect(q);
+            let ob = cb.intersect(q);
+            let area = |r: egui::Rect| if r.is_positive() { r.width() * r.height() } else { 0.0 };
+            area(oa)
+                .total_cmp(&area(ob))
+                .then_with(|| cb.center().distance_sq(center).total_cmp(&ca.center().distance_sq(center)))
+        })
+        .map(|(m, _)| m)
+}
+
+/// Bounds (work area on Windows, monitor rect on macOS/X11) of the monitor containing
+/// `rect` (in physical pixels at `scale`), in physical pixels. None on Wayland or when
+/// no monitor info is available.
+pub fn work_area_for(rect: egui::Rect, scale: f32) -> Option<egui::Rect> {
+    #[cfg(windows)]
+    {
+        let _ = scale;
+        imp::work_area_for(rect)
+    }
+    #[cfg(not(windows))]
+    {
+        if crate::wayland_window() {
+            return None;
+        }
+        let monitors = MONITORS.get()?();
+        // On macOS, winit multiplies each monitor's logical position by its own scale,
+        // so a Retina and a non-Retina monitor overlap in physical pixels: compare in points.
+        pick_monitor(&monitors, rect, scale, cfg!(target_os = "macos"))
+    }
+}
+
 /// The work area of the monitor most of `rect` (physical pixels) is on. None where it's on
 /// none, or the app can't ask.
 pub fn work_area_at(rect: egui::Rect) -> Option<egui::Rect> {
@@ -68,7 +135,6 @@ fn kept_in(area: egui::Rect, at: egui::Pos2, size: egui::Vec2) -> egui::Rect {
     let size = size.min(area.size());
     egui::Rect::from_min_size(at.min(area.max - size).max(area.min), size)
 }
-
 /// The refresh rate (Hz) of the monitor the window is on. None where the app can't ask.
 pub fn refresh_rate() -> Option<f64> {
     #[cfg(windows)]
@@ -260,6 +326,16 @@ mod imp {
         })
     }
 
+    pub fn work_area_for(rect: egui::Rect) -> Option<egui::Rect> {
+        let q = RECT { left: rect.left() as i32, top: rect.top() as i32, right: rect.right() as i32, bottom: rect.bottom() as i32 };
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: plain query; `q` and `info` are ours and sized.
+        unsafe { GetMonitorInfoW(MonitorFromRect(&q, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then(|| {
+            let r = info.rcWork;
+            egui::Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32), egui::pos2(r.right as f32, r.bottom as f32))
+        })
+    }
+
     pub fn set_window_shape(shape: Option<(i32, i32, i32, i32, i32)>) -> bool {
         use windows::Win32::Graphics::Dwm::{
             DWM_WINDOW_CORNER_PREFERENCE, DWMNCRENDERINGPOLICY, DWMNCRP_DISABLED, DWMNCRP_USEWINDOWSTYLE, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
@@ -405,8 +481,26 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::kept_in;
+    use super::{kept_in, pick_monitor};
     use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn pick_monitor_compares_in_points_for_mixed_dpi_macos() {
+        // Retina primary (logical 0..1440 x 0..900 -> physical 0..2880 x 0..1800 at 2x)
+        // beside a non-Retina secondary (logical & physical 1440..3360 x 0..1080 at 1x).
+        let retina = Rect::from_min_max(pos2(0.0, 0.0), pos2(2880.0, 1800.0));
+        let non_retina = Rect::from_min_max(pos2(1440.0, 0.0), pos2(3360.0, 1080.0));
+        let monitors = [(retina, 2.0), (non_retina, 1.0)];
+
+        // Window on non-Retina at x=1600 (1x): overlaps Retina's physical rect (0..2880)
+        // but in logical points (1600) lies strictly on the non-Retina screen.
+        let on_non_retina = Rect::from_min_size(pos2(1600.0, 200.0), vec2(400.0, 112.0));
+        assert_eq!(pick_monitor(&monitors, on_non_retina, 1.0, true), Some(non_retina));
+
+        // Window on Retina at physical x=2000 (2x -> logical 1000): lies on Retina.
+        let on_retina = Rect::from_min_size(pos2(2000.0, 1400.0), vec2(800.0, 224.0));
+        assert_eq!(pick_monitor(&monitors, on_retina, 2.0, true), Some(retina));
+    }
 
     #[test]
     fn a_window_moved_to_its_monitor_is_all_on_it() {

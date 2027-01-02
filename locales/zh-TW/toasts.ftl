@@ -23,6 +23,8 @@ cast-refused = 它不肯開始播放（如果它是立體聲組合或群組的�
 cast-unreachable = 它連不到這部電腦（可能是防火牆擋住了）
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = 已和 Chromecast 喇叭斷線
+dlna-refused = 不讓這部電腦播放（如果裝置螢幕有跳出詢問，請在那邊允許）
+dlna-lost = DLNA 喇叭已停止播放
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

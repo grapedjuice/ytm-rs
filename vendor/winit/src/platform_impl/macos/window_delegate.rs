@@ -937,6 +937,13 @@ impl WindowDelegate {
             NSPoint::new(position.x, position.y),
             self.window().frame().size,
         ));
+        // ytm-rs: a child window moves by its parent, which brings it along. Moved alone, it
+        // leaves the parent behind, and dragging the parent then stops at the screen's top early.
+        if let Some(parent) = unsafe { self.window().parentWindow() } {
+            let (from, origin) = (self.window().frame().origin, parent.frame().origin);
+            let to = NSPoint::new(origin.x + point.x - from.x, origin.y + point.y - from.y);
+            return unsafe { parent.setFrameOrigin(to) };
+        }
         unsafe { self.window().setFrameOrigin(point) };
     }
 

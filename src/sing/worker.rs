@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
+use half::f16;
+use half::slice::HalfFloatSliceExt;
+use half::vec::HalfFloatVecExt;
+use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 use realfft::num_complex::Complex32;
@@ -45,12 +49,33 @@ fn main(args: &[OsString]) -> anyhow::Result<()> {
     lower_priority();
     end_with_app();
 
-    let mut sep = Mdx::load(&runtime, Path::new(model_file), model, ep, threads)?;
+    let env = environment(&runtime, ep)?;
+    let load = |half| Mdx::load(&env, Path::new(model_file), model, ep, threads, half);
+    // On DirectML in 16-bit floats, half the memory. Not every GPU has them, and some get
+    // them wrong: the model as it is then.
+    let mut half = ep == Ep::DirectMl;
+    let mut sep = match load(half) {
+        Err(e) if half => {
+            eprintln!("sing worker: no 16-bit floats: {e:#}");
+            half = false;
+            load(half)?
+        }
+        r => r?,
+    };
     let mut out = BufWriter::with_capacity(1 << 20, std::io::stdout().lock());
     proto::write_ready(&mut out, ep.code())?;
     let mut input = BufReader::with_capacity(1 << 20, std::io::stdin().lock());
     while let Some((rate, l, r)) = proto::read_request(&mut input)? {
-        match separate(&mut sep, rate, &l, &r) {
+        let mut vocal = separate(&mut sep, rate, &l, &r);
+        if half && let Err(e) = &vocal {
+            eprintln!("sing worker: 16-bit floats failed: {e:#}");
+            half = false;
+            // Its memory goes back before the other takes its own.
+            drop(sep);
+            sep = load(half)?;
+            vocal = separate(&mut sep, rate, &l, &r);
+        }
+        match vocal {
             Ok((vl, vr)) => proto::write_vocal(&mut out, &vl, &vr)?,
             // Unrecoverable for this session (DirectML's device lost, say): the app
             // starts another worker, on the CPU if this one was on the GPU.
@@ -120,11 +145,22 @@ pub fn resample(l: &[f32], r: &[f32], from: u32, to: u32) -> anyhow::Result<(Vec
     Ok((out.iter().step_by(2).copied().collect(), out.iter().skip(1).step_by(2).copied().collect()))
 }
 
+/// ONNX Runtime, loaded from `runtime`: once in a process.
+fn environment(runtime: &Path, ep: Ep) -> anyhow::Result<Environment> {
+    let lib = runtime.join(super::install::RUNTIME_LIB);
+    if ep == Ep::DirectMl {
+        ort::util::preload_dylib(runtime.join("DirectML.dll")).map_err(|e| anyhow!("{e}")).context("load DirectML.dll")?;
+    }
+    ort::init_from(&lib).map_err(|e| anyhow!("load {}: {e}", lib.display()))?.with_name("ytm-rs-sing").build().map_err(|e| anyhow!("{e}"))
+}
+
 /// MDX-Net: the STFT is outside the graph. Input and output `[1, 4, dim_f, dim_t]` with
 /// channels (L re, L im, R re, R im), periodic Hann, hop 1024, centered (reflect pad).
 struct Mdx {
     s: Session,
     m: &'static Model,
+    /// The model runs in 16-bit floats.
+    half: bool,
     fwd: Arc<dyn RealToComplex<f32>>,
     inv: Arc<dyn ComplexToReal<f32>>,
     win: Vec<f32>,
@@ -133,14 +169,9 @@ struct Mdx {
 }
 
 impl Mdx {
-    fn load(runtime: &Path, model_file: &Path, m: &'static Model, ep: Ep, threads: usize) -> anyhow::Result<Self> {
-        let lib = runtime.join(super::install::RUNTIME_LIB);
-        if ep == Ep::DirectMl {
-            ort::util::preload_dylib(runtime.join("DirectML.dll")).map_err(|e| anyhow!("{e}")).context("load DirectML.dll")?;
-        }
-        let env = ort::init_from(&lib).map_err(|e| anyhow!("load {}: {e}", lib.display()))?.with_name("ytm-rs-sing").build().map_err(|e| anyhow!("{e}"))?;
+    fn load(env: &Environment, model_file: &Path, m: &'static Model, ep: Ep, threads: usize, half: bool) -> anyhow::Result<Self> {
         let e = |e: ort::Error<ort::session::builder::SessionBuilder>| anyhow!("{e}");
-        let mut b = Session::builder(&env)
+        let mut b = Session::builder(env)
             .map_err(|e| anyhow!("{e}"))?
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
             .map_err(e)?
@@ -157,15 +188,36 @@ impl Mdx {
                 .map_err(e)?,
             #[cfg(target_os = "macos")]
             Ep::CoreMl => b.with_intra_threads(threads).map_err(e)?.with_execution_providers([ort::ep::CoreML::default().build().error_on_failure()]).map_err(e)?,
-            _ => b.with_intra_threads(threads).map_err(e)?.with_inter_threads(1).map_err(e)?.with_intra_op_spinning(false).map_err(e)?,
+            // Without the memory arena and the pattern laid out in it: they take more than the
+            // model works in, and keep it all between segments, 2.6 GB with All vocals.
+            _ => b
+                .with_intra_threads(threads)
+                .map_err(e)?
+                .with_inter_threads(1)
+                .map_err(e)?
+                .with_intra_op_spinning(false)
+                .map_err(e)?
+                .with_memory_pattern(false)
+                .map_err(e)?
+                .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+                .map_err(e)?,
         };
-        let s = b.commit_from_file(model_file).map_err(|e| anyhow!("{e}"))?;
+        let s = if half {
+            // An operation the GPU can't do in 16 bits would go to the CPU, far slower:
+            // the session fails instead.
+            b = b.with_disable_cpu_fallback().map_err(e)?;
+            let model = std::fs::read(model_file).with_context(|| format!("read {}", model_file.display()))?;
+            b.commit_from_memory(&super::fp16::from_f32(&model)?)
+        } else {
+            b.commit_from_file(model_file)
+        }
+        .map_err(|e| anyhow!("{e}"))?;
         let inp = s.inputs().first().ok_or_else(|| anyhow!("model without inputs"))?.name().to_string();
         let out = s.outputs().first().ok_or_else(|| anyhow!("model without outputs"))?.name().to_string();
         let mut p = RealFftPlanner::<f32>::new();
         let n = m.n_fft;
         let win = (0..n).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / n as f32).cos()).collect();
-        Ok(Self { fwd: p.plan_fft_forward(n), inv: p.plan_fft_inverse(n), s, m, win, inp, out })
+        Ok(Self { fwd: p.plan_fft_forward(n), inv: p.plan_fft_inverse(n), s, m, half, win, inp, out })
     }
 
     fn seg_len(&self) -> usize {
@@ -236,10 +288,20 @@ impl Mdx {
                 }
             }
         }
-        let tensor = Tensor::from_array(([1usize, 4, df, dt], data)).map_err(|e| anyhow!("{e}"))?;
+        let shape = [1usize, 4, df, dt];
+        let tensor = if self.half {
+            Tensor::from_array((shape, Vec::<f16>::from_f32_slice(&data))).map(Tensor::into_dyn)
+        } else {
+            Tensor::from_array((shape, data)).map(Tensor::into_dyn)
+        }
+        .map_err(|e| anyhow!("{e}"))?;
         let outs = self.s.run(ort::inputs![self.inp.as_str() => tensor]).map_err(|e| anyhow!("{e}"))?;
-        let y = outs[self.out.as_str()].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?.1.to_vec();
+        let out = &outs[self.out.as_str()];
+        let y = if self.half { out.try_extract_tensor::<f16>().map(|(_, y)| y.to_f32_vec()) } else { out.try_extract_tensor::<f32>().map(|(_, y)| y.to_vec()) }.map_err(|e| anyhow!("{e}"))?;
         drop(outs);
+        if self.half && !y.iter().all(|v| v.is_finite()) {
+            bail!("model output that isn't numbers");
+        }
         if y.len() != 4 * df * dt {
             bail!("model output of {} values, not {}", y.len(), 4 * df * dt);
         }

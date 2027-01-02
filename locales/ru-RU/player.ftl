@@ -105,6 +105,12 @@ player-sleep-minutes = { $minutes } мин
 player-sleep-song-end = Конец трека
 player-search-lyrics = Поиск текста…
 player-reset-lyrics = Вернуть автоматический текст
+np-look-theme = Обложка
+np-look-record = Пластинка
+np-look-poster = Постер
+np-look-words = Только текст
+np-look-previous = Предыдущий вид
+np-look-next = Следующий вид
 # Sing: turns the singer down so you can sing along
 sing = Петь
 sing-tip = Подпевайте: приглушите вокал

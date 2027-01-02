@@ -105,6 +105,12 @@ player-sleep-minutes = { $minutes } דק׳
 player-sleep-song-end = סוף השיר
 player-search-lyrics = חיפוש מילים…
 player-reset-lyrics = חזרה למילים האוטומטיות
+np-look-theme = עטיפה
+np-look-record = תקליט
+np-look-poster = פוסטר
+np-look-words = רק מילים
+np-look-previous = מראה קודם
+np-look-next = מראה הבא
 # Sing: turns the singer down so you can sing along
 sing = שירה
 sing-tip = לשיר יחד: להנמיך את הזמר

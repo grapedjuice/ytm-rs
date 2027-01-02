@@ -1,31 +1,34 @@
 //! Where the music plays, "Play on": one of this computer's sound cards, or speakers on the
-//! network. Those come in kinds (`Kind`), each its own way of playing (AirPlay for now;
-//! Sonos and Chromecast to come). A device found several ways (a Sonos speaker answers
-//! AirPlay too) is one `Receiver` with several `ways`, known by its MAC address.
+//! network. Those come in kinds (`Kind`), each its own way of playing (Sonos is to come). A
+//! device found several ways (a Sonos speaker answers AirPlay too) is one `Receiver` with
+//! several `ways`, known by its MAC address, or where it is if it doesn't give that.
 //!
 //! A network destination is a group of speakers played on together, one kind of them
 //! only: their own system keeps them in step, which nothing could across systems. For now
 //! a group is always one speaker.
 
+use std::net::IpAddr;
 use std::time::Duration;
 
-use crate::{airplay, chromecast};
+use crate::{airplay, chromecast, dlna};
 
 /// A system network speakers play by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     AirPlay,
     Chromecast,
+    Dlna,
 }
 
 impl Kind {
     /// Most wanted first: a speaker found several ways plays the first of them it has.
-    pub const ALL: [Self; 2] = [Self::AirPlay, Self::Chromecast];
+    pub const ALL: [Self; 3] = [Self::AirPlay, Self::Chromecast, Self::Dlna];
 
     fn key(self) -> &'static str {
         match self {
             Self::AirPlay => "airplay",
             Self::Chromecast => "chromecast",
+            Self::Dlna => "dlna",
         }
     }
 
@@ -38,13 +41,14 @@ impl Kind {
         match self {
             Self::AirPlay => "AirPlay",
             Self::Chromecast => "Chromecast",
+            Self::Dlna => "DLNA",
         }
     }
 
     pub fn icon(self) -> char {
         match self {
             Self::AirPlay => crate::theme::icon::AIRPLAY,
-            Self::Chromecast => crate::theme::icon::CAST,
+            Self::Chromecast | Self::Dlna => crate::theme::icon::CAST,
         }
     }
 
@@ -53,6 +57,7 @@ impl Kind {
         std::num::NonZero::new(match self {
             Self::AirPlay => airplay::RATE,
             Self::Chromecast => chromecast::RATE,
+            Self::Dlna => dlna::RATE,
         })
         .unwrap()
     }
@@ -62,6 +67,7 @@ impl Kind {
         match self {
             Self::AirPlay => airplay::LATENCY,
             Self::Chromecast => chromecast::LATENCY,
+            Self::Dlna => dlna::LATENCY,
         }
     }
 }
@@ -125,7 +131,7 @@ impl Destination {
         self.kind().is_some()
     }
 
-    /// Whether `id` (a sound card's, or a `Receiver`'s) is in it.
+    /// Whether `id` (a sound card's, or one of a `Receiver`'s) is in it.
     pub fn has(&self, id: &str) -> bool {
         match self {
             Self::Local(card) => card.as_deref() == Some(id),
@@ -144,6 +150,7 @@ impl Destination {
 pub enum Way {
     AirPlay(airplay::Speaker),
     Chromecast(chromecast::Speaker),
+    Dlna(dlna::Speaker),
 }
 
 impl Way {
@@ -151,6 +158,31 @@ impl Way {
         match self {
             Self::AirPlay(_) => Kind::AirPlay,
             Self::Chromecast(_) => Kind::Chromecast,
+            Self::Dlna(_) => Kind::Dlna,
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::AirPlay(s) => &s.id,
+            Self::Chromecast(s) => &s.id,
+            Self::Dlna(s) => &s.id,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::AirPlay(s) => &s.name,
+            Self::Chromecast(s) => &s.name,
+            Self::Dlna(s) => &s.name,
+        }
+    }
+
+    fn ip(&self) -> IpAddr {
+        match self {
+            Self::AirPlay(s) => s.ip(),
+            Self::Chromecast(s) => s.ip(),
+            Self::Dlna(s) => s.ip(),
         }
     }
 }
@@ -174,6 +206,12 @@ impl Receiver {
     pub fn best(&self) -> Kind {
         self.ways.first().map_or(Kind::AirPlay, Way::kind)
     }
+
+    /// Its id, and what else it goes by: it may have been picked while it was only found
+    /// another way.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.id.as_str()).chain(self.ways.iter().map(Way::id))
+    }
 }
 
 /// The kind to play `members` together by: the most wanted one they all have.
@@ -191,12 +229,14 @@ pub fn all_have(members: &[Receiver], kind: Kind) -> bool {
 pub fn set_allowed(on: bool) {
     airplay::set_allowed(on);
     chromecast::set_allowed(on);
+    dlna::set_allowed(on);
 }
 
 /// Starts looking for speakers, if that's allowed: they come and go in `receivers()`.
 pub fn discover() {
     airplay::discover();
     chromecast::discover();
+    dlna::discover();
 }
 
 /// Stops looking for speakers, forgetting the ones found, until `discover` again: for
@@ -204,19 +244,32 @@ pub fn discover() {
 pub fn stop_looking() {
     airplay::stop();
     chromecast::stop();
+    dlna::stop();
+}
+
+/// The app quits, and the speakers playing stop. AirPlay ones do by themselves, with nothing
+/// sent to them any more.
+pub fn quit() {
+    dlna::quit();
 }
 
 /// The speakers on the network, by name: each device once, however many ways it's found.
 pub fn receivers() -> Vec<Receiver> {
+    let airplay = airplay::speakers().into_iter().map(Way::AirPlay);
+    let chromecast = chromecast::speakers().into_iter().map(Way::Chromecast);
+    listed(airplay.chain(chromecast).chain(dlna::speakers().into_iter().map(Way::Dlna)))
+}
+
+/// `ways` by the device they play on.
+fn listed(ways: impl IntoIterator<Item = Way>) -> Vec<Receiver> {
     let mut all: Vec<Receiver> = Vec::new();
-    let found = airplay::speakers()
-        .into_iter()
-        .map(|s| (s.id.clone(), s.name.clone(), Way::AirPlay(s)))
-        .chain(chromecast::speakers().into_iter().map(|s| (s.id.clone(), s.name.clone(), Way::Chromecast(s))));
-    for (id, name, way) in found {
-        match all.iter_mut().find(|r| r.id == id) {
+    for way in ways {
+        // A DLNA speaker's id isn't a MAC address, so it's told by where it is: the one at a
+        // device found another way is that device.
+        let there = |r: &Receiver| way.kind() == Kind::Dlna && r.way(Kind::Dlna).is_none() && r.ways.iter().any(|w| w.ip() == way.ip());
+        match all.iter_mut().find(|r| r.id == way.id() || there(r)) {
             Some(r) => r.ways.push(way),
-            None => all.push(Receiver { id, name, ways: vec![way] }),
+            None => all.push(Receiver { id: way.id().to_owned(), name: way.name().to_owned(), ways: vec![way] }),
         }
     }
     for r in &mut all {
@@ -229,13 +282,14 @@ pub fn receivers() -> Vec<Receiver> {
 /// The speakers of `members` that are on the network, if all are.
 pub fn find_all(members: &[String]) -> Option<Vec<Receiver>> {
     let all = receivers();
-    members.iter().map(|m| all.iter().find(|r| &r.id == m).cloned()).collect()
+    members.iter().map(|m| all.iter().find(|r| r.ids().any(|id| id == m)).cloned()).collect()
 }
 
 /// A network destination connected to, ready to play.
 pub enum Session {
     AirPlay(Box<airplay::Session>),
     Chromecast(Box<chromecast::Session>),
+    Dlna(Box<dlna::Session>),
 }
 
 impl Session {
@@ -253,6 +307,10 @@ impl Session {
                 let Some(Way::Chromecast(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no Chromecast speaker") };
                 chromecast::Session::connect(speaker).map(Box::new).map(Self::Chromecast)
             }
+            Kind::Dlna => {
+                let Some(Way::Dlna(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no DLNA speaker") };
+                dlna::Session::connect(speaker).map(Box::new).map(Self::Dlna)
+            }
         }
     }
 
@@ -261,6 +319,7 @@ impl Session {
         match self {
             Self::AirPlay(s) => s.volume(),
             Self::Chromecast(s) => s.volume(),
+            Self::Dlna(s) => s.volume(),
         }
     }
 
@@ -273,6 +332,7 @@ impl Session {
         match self {
             Self::AirPlay(s) => s.play(source, lost).map(Stream::AirPlay),
             Self::Chromecast(s) => s.play(source, has_track, lost).map(Stream::Chromecast),
+            Self::Dlna(s) => s.play(source, has_track, lost).map(Stream::Dlna),
         }
     }
 }
@@ -282,6 +342,7 @@ pub fn describe(kind: Kind, e: &anyhow::Error) -> String {
     match kind {
         Kind::AirPlay => airplay::describe(e),
         Kind::Chromecast => chromecast::describe(e),
+        Kind::Dlna => dlna::describe(e),
     }
 }
 
@@ -289,6 +350,7 @@ pub fn describe(kind: Kind, e: &anyhow::Error) -> String {
 pub enum Stream {
     AirPlay(airplay::Stream),
     Chromecast(chromecast::Stream),
+    Dlna(dlna::Stream),
 }
 
 impl Stream {
@@ -297,16 +359,42 @@ impl Stream {
         match self {
             Self::AirPlay(s) => s.flush(),
             Self::Chromecast(s) => s.flush(),
+            Self::Dlna(s) => s.flush(),
         }
     }
 
-    /// Whether they pause themselves, keeping what they have (AirPlay 2): playing again
-    /// picks up where they stopped, with no flush.
+    /// Whether they come for the music themselves, a stream at a time: a flush is a new one,
+    /// and nothing takes the mixer's samples till they fetch it.
+    pub fn fetches(&self) -> bool {
+        !matches!(self, Self::AirPlay(_))
+    }
+
+    /// On ones that `fetches`, cuts off the song they play, for silence till `track_ready`.
+    pub fn wait_for_track(&self) {
+        match self {
+            Self::AirPlay(_) => {}
+            Self::Chromecast(s) => s.wait_for_track(),
+            Self::Dlna(s) => s.wait_for_track(),
+        }
+    }
+
+    /// The next song is in the mixer.
+    pub fn track_ready(&self) {
+        match self {
+            Self::AirPlay(_) => {}
+            Self::Chromecast(s) => s.track_ready(),
+            Self::Dlna(s) => s.track_ready(),
+        }
+    }
+
+    /// Whether they pause themselves, keeping what they have (AirPlay 2, and DLNA speakers
+    /// that can): playing again picks up where they stopped, with no flush.
     pub fn pauses(&self) -> bool {
         match self {
             Self::AirPlay(s) => s.pauses(),
             // A flush starts it over, as quick as a pause of its own would be.
             Self::Chromecast(_) => false,
+            Self::Dlna(s) => s.pauses(),
         }
     }
 
@@ -314,6 +402,7 @@ impl Stream {
         match self {
             Self::AirPlay(s) => s.pause(),
             Self::Chromecast(_) => {}
+            Self::Dlna(s) => s.pause(),
         }
     }
 
@@ -321,6 +410,7 @@ impl Stream {
         match self {
             Self::AirPlay(s) => s.resume(),
             Self::Chromecast(_) => {}
+            Self::Dlna(s) => s.resume(),
         }
     }
 
@@ -329,6 +419,7 @@ impl Stream {
         match self {
             Self::AirPlay(s) => s.set_volume(v),
             Self::Chromecast(s) => s.set_volume(v),
+            Self::Dlna(s) => s.set_volume(v),
         }
     }
 }
@@ -366,7 +457,32 @@ mod tests {
         assert_eq!(Destination::parse("remote:airplay:"), Destination::Local(None));
         // A kind from a newer version isn't taken for a sound card.
         assert_eq!(Destination::parse("remote:sonos:rincon_5caafd0a1b2c"), Destination::Local(None));
-        let pair = Destination::Remote { kind: Kind::Chromecast, members: vec!["0123456789abcdef0123456789abcdef".into()] };
-        assert_eq!(Destination::parse(&pair.key()), pair);
+        for kind in Kind::ALL {
+            let picked = Destination::Remote { kind, members: vec!["0123456789abcdef0123456789abcdef".into()] };
+            assert_eq!(Destination::parse(&picked.key()), picked);
+        }
+    }
+
+    #[test]
+    fn a_device_found_several_ways_is_listed_once() {
+        let airplay = Way::AirPlay(airplay::Speaker::fake("5caafd0a1b2c", "Kitchen", [10, 0, 0, 5]));
+        let dlna = |id: &str, name: &str, ip| Way::Dlna(dlna::Speaker::fake(id, name, ip));
+        let found = listed([
+            airplay.clone(),
+            Way::Chromecast(chromecast::Speaker::fake("c1", "Den", [10, 0, 0, 6])),
+            // A DLNA speaker's id says nothing of the others': it's the one at the same address.
+            dlna("d1", "Kitchen (DLNA)", [10, 0, 0, 5]),
+            dlna("d2", "bedroom", [10, 0, 0, 7]),
+        ]);
+        let names: Vec<_> = found.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["bedroom", "Den", "Kitchen"]);
+        let kitchen = &found[2];
+        assert_eq!(kitchen.ways, [airplay, dlna("d1", "Kitchen (DLNA)", [10, 0, 0, 5])]);
+        assert_eq!((kitchen.id.as_str(), kitchen.best()), ("5caafd0a1b2c", Kind::AirPlay));
+        // Picked as a DLNA speaker, before the other way it plays was found, it's still that.
+        assert!(kitchen.ids().any(|id| id == "d1"));
+        assert_eq!((found[0].id.as_str(), found[0].best()), ("d2", Kind::Dlna));
+        // Several on one computer are several.
+        assert_eq!(listed([dlna("d3", "One", [10, 0, 0, 8]), dlna("d4", "Two", [10, 0, 0, 8])]).len(), 2);
     }
 }

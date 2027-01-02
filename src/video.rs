@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::audio::AudioStatus;
 use crate::h264::{Decoder, Kind, Planes};
 use crate::innertube::VideoStream;
+use crate::stream::{MAX_REFRESHES, VISIONOS_REFRESHES};
 
 /// Frames kept ready: under half a second, about 30 MB at 720p.
 const READY: usize = 12;
@@ -584,6 +585,8 @@ struct Shared {
     taken: Condvar,
     stop: AtomicBool,
     failed: AtomicBool,
+    /// Nothing shows it for now: the thread waits, whatever the clock does (`Player::rest`).
+    resting: AtomicBool,
 }
 
 /// Without a word from the UI, a paused video's thread looks this often whether the clock
@@ -602,6 +605,16 @@ impl Shared {
             return;
         }
         drop(self.taken.wait_timeout(frames, most).unwrap());
+    }
+
+    /// Waits for as long as it rests. Whether it did.
+    fn rested(&self) -> bool {
+        let resting = || self.resting.load(Ordering::Relaxed) && !self.stop.load(Ordering::Relaxed);
+        if !resting() {
+            return false;
+        }
+        drop(self.taken.wait_while(self.frames.lock().unwrap(), |_| resting()).unwrap());
+        true
     }
 
     /// The earliest frame still to show, or `last_out` with none waiting.
@@ -680,6 +693,26 @@ impl Player {
         due
     }
 
+    /// Nothing shows it for now: no more is fetched or decoded until `resume`, which goes on
+    /// where the clock is by then, sooner than one that starts over.
+    pub fn rest(&self) {
+        self.shared.resting.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resting(&self) -> bool {
+        self.shared.resting.load(Ordering::Relaxed)
+    }
+
+    pub fn resume(&self) {
+        let now = self.status.position_smooth().as_secs_f64();
+        // The pictures from before would flash by.
+        let mut frames = self.shared.frames.lock().unwrap();
+        frames.retain(|f| f.pts >= now - LATE);
+        self.shared.resting.store(false, Ordering::Relaxed);
+        drop(frames);
+        self.shared.took();
+    }
+
     /// It can't play: the picture stays.
     pub fn failed(&self) -> bool {
         self.shared.failed.load(Ordering::Relaxed)
@@ -743,7 +776,7 @@ fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &Aud
         Ok(segments.into_iter().map(|(start, url)| (Fragment { offset: 0, size: 0, start }, url)).unzip())
     };
     // The header and the index after it, in one request: the file's first bytes, which
-    // even a network that refuses the rest of it gets.
+    // come even where the rest of it is refused.
     let (mut track, mut fragments) = match download(0, stream.index.1).all().and_then(|start| file_track(&start, stream)) {
         Ok(found) => found,
         Err(e) if stream.hls.is_some() && !shared.stop.load(Ordering::Relaxed) => {
@@ -788,6 +821,9 @@ fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &Aud
     // What came up deeper in.
     let mut halt = None;
     'play: while !shared.stop.load(Ordering::Relaxed) {
+        if shared.rested() && shared.stop.load(Ordering::Relaxed) {
+            break;
+        }
         let clock = status.position_smooth().as_secs_f64();
         let seek = match halt.take() {
             None => seek_target(&fragments, next, clock, shared.showing_from(reached.last_out)),
@@ -841,7 +877,8 @@ fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &Aud
                             Ok(found) => found,
                             Err(hls_e) => return Err(e.context(format!("and HLS: {hls_e:#}"))),
                         };
-                        if !hls_first.swap(true, Ordering::Relaxed) {
+                        // A refresh that failed says nothing of the next file.
+                        if renewal.used_up(renewal.for_file()) && !hls_first.swap(true, Ordering::Relaxed) {
                             log::warn!("visionOS file streams are refused here partway; playing HLS from now on");
                         }
                         log::warn!("video: file refused at {:.1} s; playing HLS from there", f.start);
@@ -948,7 +985,7 @@ fn hls_segment(rt: &tokio::runtime::Runtime, http: &RefCell<reqwest::Client>, us
             continue;
         }
         if crate::stream::is_forbidden(&e) {
-            let Some((fresh_http, fresh)) = renewal.renew(rt, &urls[i]) else { return Err(e) };
+            let Some((fresh_http, fresh)) = renewal.renew(rt, &urls[i], MAX_REFRESHES) else { return Err(e) };
             let Some(master) = fresh.hls.as_deref() else { return Err(e) };
             let segments = match rt.block_on(crate::innertube::hls_video(&fresh_http, master, &fresh.user_agent, fresh.height)) {
                 Ok(segments) => segments,
@@ -1035,12 +1072,16 @@ fn put_up(picture: Planes<'_>, pts: f64, clock: f64, colors: Colors, shared: &Sh
     let frame = Frame { pts, image: to_image(picture, colors) };
     // Paused, or decoding ahead: wait with this frame for room.
     loop {
+        let rested = shared.rested();
         if shared.stop.load(Ordering::Relaxed) {
             return ControlFlow::Break(Halt::Stop);
         }
         let now = status.position_smooth().as_secs_f64();
         if let Some(at) = seek_target(fragments, current, now, shared.showing_from(pts).min(pts)) {
             return ControlFlow::Break(Halt::Seek(at));
+        }
+        if rested && pts < now - LATE {
+            return ControlFlow::Continue(());
         }
         if shared.frames.lock().unwrap().len() < READY {
             break;
@@ -1088,19 +1129,29 @@ struct Renewal<'a> {
     stream: &'a VideoStream,
     refresh: &'a Refresh,
     shared: &'a Shared,
-    /// Fresh URLs since any bytes came: past `MAX_REFRESHES` another won't help either.
+    /// Fresh URLs since any bytes came: past so many (`for_file`) another won't help either.
     count: Cell<u32>,
 }
 
 impl Renewal<'_> {
-    /// The very same file at a fresh URL, for the `refused` one, and the client to fetch it with; `None` when there's none to be had, or once stopped.
-    fn renew(&self, rt: &tokio::runtime::Runtime, refused: &str) -> Option<(reqwest::Client, VideoStream)> {
+    /// How many fresh URLs the file gets, as the audio's does.
+    fn for_file(&self) -> u32 {
+        if self.stream.made_for.is_some() { VISIONOS_REFRESHES } else { MAX_REFRESHES }
+    }
+
+    /// Whether `most` fresh URLs were refused in a row.
+    fn used_up(&self, most: u32) -> bool {
+        self.count.get() >= most
+    }
+
+    /// The very same file at a fresh URL, for the `refused` one, and the client to fetch it with; `None` when there's none to be had, after `most` in a row, or once stopped.
+    fn renew(&self, rt: &tokio::runtime::Runtime, refused: &str, most: u32) -> Option<(reqwest::Client, VideoStream)> {
         // `same_file` would turn any down.
         if self.stream.size.is_none() {
             log::warn!("video URL refused, and not refreshed: the file's size isn't known");
             return None;
         }
-        if self.count.get() >= crate::stream::MAX_REFRESHES {
+        if self.used_up(most) {
             log::warn!("video URL still refused after {} refreshes", self.count.get());
             return None;
         }
@@ -1108,7 +1159,6 @@ impl Renewal<'_> {
         if stopped() {
             return None;
         }
-        self.count.set(self.count.get() + 1);
         let mut task = (self.refresh)(refused);
         let fresh = rt.block_on(async {
             loop {
@@ -1129,6 +1179,7 @@ impl Renewal<'_> {
             }
             Ok((http, fresh)) => {
                 log::info!("video URL refreshed after 403");
+                self.count.set(self.count.get() + 1);
                 Some((http, fresh))
             }
             Err(e) => {
@@ -1200,7 +1251,7 @@ impl Download<'_> {
                         continue;
                     }
                     if crate::stream::is_forbidden(&e) {
-                        let Some((http, fresh)) = self.renewal.renew(self.rt, &self.url.borrow()) else { return Err(e) };
+                        let Some((http, fresh)) = self.renewal.renew(self.rt, &self.url.borrow(), self.renewal.for_file()) else { return Err(e) };
                         *self.http.borrow_mut() = http;
                         *self.url.borrow_mut() = fresh.url;
                         *self.user_agent.borrow_mut() = fresh.user_agent;
@@ -1505,7 +1556,7 @@ mod tests {
     }
 
     fn file_at(url: String, size: u64) -> VideoStream {
-        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199), user_agent: "agent 0".into(), hls: None }
+        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199), user_agent: "agent 0".into(), hls: None, made_for: None }
     }
 
     /// Downloads a file of 1000 bytes whose `n`th URL (0: the first) is refused from byte
@@ -1513,6 +1564,11 @@ mod tests {
     /// altogether to any client but the one that came with them, and each is to any user
     /// agent but its own. What came of it, and how many fresh URLs were asked for.
     fn download_refused(serves: fn(usize) -> usize, change: fn(&mut VideoStream)) -> (anyhow::Result<Vec<u8>>, usize) {
+        download_refused_from(None, serves, change)
+    }
+
+    /// `download_refused`, of a file whose first URL was made for `made_for`.
+    fn download_refused_from(made_for: Option<Arc<crate::innertube::MadeFor>>, serves: fn(usize) -> usize, change: fn(&mut VideoStream)) -> (anyhow::Result<Vec<u8>>, usize) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -1556,7 +1612,7 @@ mod tests {
         });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let http = RefCell::new(reqwest::Client::builder().no_proxy().build().unwrap());
-        let stream = file_at(format!("{base}/file0?ip=192.0.2.1"), 1000);
+        let stream = VideoStream { made_for, ..file_at(format!("{base}/file0?ip=192.0.2.1"), 1000) };
         let (url, user_agent) = (RefCell::new(stream.url.clone()), RefCell::new(stream.user_agent.clone()));
         let renewal = Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
         // In two requests, as a video's fragments are: the second goes on with what the first got.
@@ -1594,7 +1650,40 @@ mod tests {
         let e = got.unwrap_err();
         assert!(crate::stream::is_forbidden(&e), "{e:#}");
         assert_no_url(&e);
-        assert_eq!(asked, crate::stream::MAX_REFRESHES as usize);
+        assert_eq!(asked, MAX_REFRESHES as usize);
+        // visionOS's file gets more, each made for a new visitor ID: the last may be the one.
+        let visionos = || Some(Arc::new(crate::innertube::MadeFor::new("id".into(), "")));
+        let (got, asked) = download_refused_from(visionos(), |_| 400, |_| {});
+        assert!(crate::stream::is_forbidden(&got.unwrap_err()));
+        assert_eq!(asked, VISIONOS_REFRESHES as usize);
+        let (got, _) = download_refused_from(visionos(), |n| if n < VISIONOS_REFRESHES as usize { 400 } else { 1000 }, |_| {});
+        assert!(got.unwrap() == test_file(), "it has other bytes than the file's");
+    }
+
+    /// The rest of the session goes to HLS only for a file refused at each fresh URL.
+    #[test]
+    fn a_refresh_that_fails_isnt_a_refusal() {
+        let app = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let stream = VideoStream { made_for: Some(Arc::new(crate::innertube::MadeFor::new("id".into(), ""))), ..file_at(String::new(), 3) };
+        let online = Arc::new(AtomicBool::new(false));
+        let refresh: Refresh = Box::new({
+            let (online, stream, app) = (online.clone(), stream.clone(), app.handle().clone());
+            move |_| {
+                let found = if online.load(Ordering::Relaxed) { Ok((reqwest::Client::new(), stream.clone())) } else { Err(anyhow::anyhow!("offline")) };
+                app.spawn(async move { found })
+            }
+        });
+        let renewal = Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
+        for _ in 0..VISIONOS_REFRESHES {
+            assert!(renewal.renew(&rt, "", renewal.for_file()).is_none());
+        }
+        assert!(!renewal.used_up(renewal.for_file()));
+        online.store(true, Ordering::Relaxed);
+        for _ in 0..VISIONOS_REFRESHES {
+            assert!(renewal.renew(&rt, "", renewal.for_file()).is_some());
+        }
+        assert!(renewal.renew(&rt, "", renewal.for_file()).is_none() && renewal.used_up(renewal.for_file()));
     }
 
     #[test]
@@ -1620,7 +1709,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let refresh: Refresh = Box::new(|_| unreachable!("no answer would do"));
         let stream = VideoStream { size: None, ..file_at(String::new(), 0) };
-        assert!(Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) }.renew(&rt, "").is_none());
+        assert!(Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) }.renew(&rt, "", MAX_REFRESHES).is_none());
     }
 
     /// The player's thread leaves its connections alone while it naps. A song's request to
@@ -1705,7 +1794,7 @@ mod tests {
                     })
                 });
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-                Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &shared, count: Cell::new(0) }.renew(&rt, "")
+                Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &shared, count: Cell::new(0) }.renew(&rt, "", MAX_REFRESHES)
             }
         });
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1849,7 +1938,7 @@ mod tests {
             ytdlp::wait_for_file(&http, &v.url, &v.user_agent, v.available_at, &|| false).await?;
             let mut url = v.url.clone();
             let (init_end, index) = fetch_ranges(&http, &mut url, &v.user_agent).await?;
-            anyhow::Ok(VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent.clone(), hls: None })
+            anyhow::Ok(VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent.clone(), hls: None, made_for: None })
         };
         let mut failed = Vec::new();
         for id in ["1Qq2NCtweGs", "9-dPp7Aqeio"] {
@@ -2115,6 +2204,13 @@ mod tests {
         /// Seeks to `first`, and on to `then` while the player still waits for the first
         /// one's fragment.
         fn seek_twice(&self, first: f64, then: f64) {
+            // Once nothing more is on its way: a decoder that fails has its fragment asked for
+            // again too, which would pass for the seek to `first`.
+            let since = std::time::Instant::now();
+            while self.player.shared.frames.lock().unwrap().len() < READY {
+                assert!(since.elapsed() < Duration::from_secs(20), "not ready to seek to {first} s");
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let there = self.fragments[fragment_at(&self.fragments, first)].offset;
             let times = || self.asked.lock().unwrap().iter().filter(|from| **from == there).count();
             *self.held.lock().unwrap() = Some(there);
@@ -2234,6 +2330,58 @@ mod tests {
                 assert_eq!(video.shown_at(then), (then * 25.0) as usize, "{kind}, {first} s, then {then} s");
             }
         }
+    }
+
+    /// Switched to the song and back: nothing is fetched meanwhile, and it goes on at the
+    /// clock's picture, with none from before.
+    #[test]
+    fn a_video_that_rested_goes_on_where_the_clock_is() {
+        for kind in [Kind::Failing(u32::MAX), Kind::OpenH264, Kind::Failing(30)] {
+            // Further on in the same fragment, in a later one, and back.
+            for (from, then) in [(0.41, 1.61), (0.41, 5.21), (4.41, 0.61)] {
+                let video = Numbered::start(kind, from);
+                video.shown_at(from);
+                video.player.rest();
+                // What was under way when it was told ends first.
+                std::thread::sleep(LOOK_EVERY + Duration::from_millis(100));
+                let asked = video.asked.lock().unwrap().len();
+                video.seek(5.99);
+                std::thread::sleep(Duration::from_millis(50));
+                video.seek(then);
+                std::thread::sleep(Duration::from_millis(50));
+                assert_eq!(video.asked.lock().unwrap().len(), asked, "{kind}, {from} s to {then} s");
+                video.player.resume();
+                let since = std::time::Instant::now();
+                let first = loop {
+                    assert!(since.elapsed() < Duration::from_secs(20) && !video.player.failed(), "{kind}: no picture for {then} s");
+                    if let Some(f) = video.player.take_due() {
+                        break number(&f.image);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                };
+                // (Up to `LATE` before it still shows, as when it starts.)
+                let due = (then * 25.0) as usize;
+                assert!((due - 1..=due).contains(&first), "{kind}, {from} s to {then} s: {first}");
+                // The header isn't asked for again.
+                assert_eq!(video.asked.lock().unwrap().iter().filter(|from| **from == 0).count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_resting_video_thats_let_go_fetches_nothing_more() {
+        // Decoded to its end, so it rests between fragments.
+        let video = Numbered::start(Kind::OpenH264, 5.9);
+        video.shown_at(5.97);
+        std::thread::sleep(LOOK_EVERY);
+        video.player.rest();
+        std::thread::sleep(LOOK_EVERY + Duration::from_millis(100));
+        let asked = video.asked.lock().unwrap().len();
+        // The song has gone on elsewhere meanwhile.
+        video.seek(0.41);
+        drop(video.player);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(video.asked.lock().unwrap().len(), asked);
     }
 
     #[test]

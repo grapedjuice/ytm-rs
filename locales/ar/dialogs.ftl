@@ -4,6 +4,9 @@ dialog-clear-cache-title = مسح ذاكرة التخزين المؤقت؟
 dialog-cache-freed-size = سيؤدي هذا إلى تحرير { $size }.
 dialog-clear-history-title = مسح سجل الاستماع؟
 dialog-clear-history-body = ستُحذف كل عمليات التشغيل المسجَّلة على هذا الجهاز، لجميع الحسابات. لا يمكن التراجع عن ذلك.
+dialog-clear-recognized-title = مسح الأغاني المُعرَّف عليها؟
+dialog-clear-recognized-body = ستُحذف قائمة الأغاني التي تعرّفت عليها من هذا الكمبيوتر. لا يمكن التراجع عن هذا الإجراء.
+dialog-clear-recognized = مسح الأغاني المُعرَّف عليها
 dialog-cache-frees-space = سيؤدي هذا إلى تحرير مساحة.
 dialog-delete-playlist-title = حذف قائمة التشغيل؟
 dialog-delete-playlist = حذف قائمة التشغيل
@@ -148,3 +151,4 @@ dialog-pair-phone-address =
         [many] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
        *[other] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
     }
+dialog-pair-phone-firewall = إذا تعذّر اتصال هاتفك، فقد يكون جدار الحماية في هذا الكمبيوتر يحجبه. اسمح بمنفذ TCP { $port } من شبكتك.

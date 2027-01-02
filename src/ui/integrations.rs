@@ -1,11 +1,38 @@
 //! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::backend;
 
 use super::{App, dev_var, notes, updatable};
+
+/// The lyrics for the remote control's clients.
+#[derive(Default)]
+pub(super) struct RemoteLyrics {
+    sent: Option<LyricsSent>,
+    /// What's held back until its romanization comes, and since when.
+    held: Option<(LyricsSent, Instant)>,
+}
+
+/// What the lyrics last sent were made from: anything else here, and they go out again.
+#[derive(PartialEq)]
+struct LyricsSent {
+    id: String,
+    title: String,
+    source: Option<crate::lyrics::Provider>,
+    edit: u64,
+    shift: i32,
+    /// Which answer to a request for a romanization is in them, if any.
+    answer: Option<u64>,
+    romanized: bool,
+    /// `Remote::lyrics_asked` then.
+    asked: usize,
+}
+
+/// How long lyrics are held back for their romanization, so a client doesn't show the
+/// original first.
+const ROMANIZATION_WAIT: Duration = Duration::from_secs(3);
 
 impl App {
     pub(super) fn set_discord_enabled(&mut self, enabled: bool) {
@@ -209,6 +236,55 @@ impl App {
         if self.playing() && self.remote.has_clients() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        if self.remote.wants_lyrics() {
+            self.sync_remote_lyrics(ctx);
+        }
+    }
+
+    /// Give the remote control's clients that asked for them the lyrics shown for the
+    /// playing song, in the timing set for them, and romanized when that's shown in place
+    /// of the lines. Runs every frame; they're written out only when one of those changes.
+    fn sync_remote_lyrics(&mut self, ctx: &egui::Context) {
+        // Nothing goes out before the lyrics are in, or it's known there are none.
+        let Some((id, _)) = self.lyrics.as_ref().filter(|(id, _)| self.playing_id() == Some(id.as_str())) else { return };
+        let Some(track) = self.playing_track() else { return };
+        let lyrics = self.lyric_choice();
+        let shift = lyrics.map_or(0, |l| (self.lyric_prefs.offset(id, l.provider, l.sync == crate::lyrics::Sync::Word) * 1000.0).round() as i32);
+        let romanize = lyrics.filter(|l| self.roman_only && self.romanize_lyrics(l));
+        let answer = romanize.and_then(|l| self.romanization_in(id, l));
+        let now = LyricsSent {
+            id: id.clone(),
+            title: track.title.clone(),
+            source: lyrics.map(|l| l.provider),
+            edit: self.lyric_edits.of(id),
+            shift,
+            answer: answer.map(|a| a.generation),
+            romanized: romanize.is_some(),
+            asked: self.remote.lyrics_asked(),
+        };
+        let state = &self.remote_lyrics;
+        if state.sent.as_ref() == Some(&now) {
+            return;
+        }
+        if answer.is_none() && romanize.is_some_and(|l| super::playback::needs_extras(l, "", true, false)) {
+            let since = state.held.as_ref().filter(|(what, _)| *what == now).map(|(_, since)| *since);
+            let left = ROMANIZATION_WAIT.saturating_sub(since.map_or(Duration::ZERO, |s| s.elapsed()));
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                if since.is_none() {
+                    self.remote_lyrics.held = Some((now, Instant::now()));
+                }
+                return;
+            }
+        }
+        let romanized = romanize.map(|l| super::nowplaying::romanized(l, answer.map(|a| &a.extras)));
+        self.remote.publish_lyrics(crate::remote::Lyrics {
+            id: id.clone(),
+            title: track.title.clone(),
+            artist: track.artist_line(),
+            lyrics: romanized.as_ref().or(lyrics).map(|l| crate::lyrics::to_word_lrc(l, shift)).unwrap_or_default(),
+        });
+        self.remote_lyrics = RemoteLyrics { sent: Some(now), held: None };
     }
 
     /// Tell Last.fm and ListenBrainz what's playing, and scrobble it once it has played
@@ -585,7 +661,7 @@ impl App {
                 toggle_window(self);
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         crate::tray::VOLUME_STEP.store(self.volume_step, std::sync::atomic::Ordering::Relaxed);
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.
@@ -685,18 +761,14 @@ impl App {
                 }
                 ctx.forget_all_images();
                 super::comments::forget_gifs();
-                // Covered, the frame painted for it is what would show when uncovered, until
-                // that's noticed: the textures go with the next frame drawn instead.
-                if self.occluded {
-                    self.trim = super::Trim::Page;
-                    ctx.request_repaint();
-                    return;
+                let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+                self.trim = super::Trim::start(minimized, self.occluded);
+                if self.trim == super::Trim::Paint {
+                    // eframe paints nothing for a hidden window, and the textures would only
+                    // go with the next painted frame: when it's back.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 }
-                // eframe paints nothing for a minimized window, and the textures would only
-                // go with the next painted frame: when it's back.
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
-                self.trim = super::Trim::Paint;
             }
             super::Trim::Page => {
                 crate::trim::working_set();
@@ -920,6 +992,30 @@ mod tests {
         assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
         assert_eq!(window_title(Some(("", String::new()))), "Aeri");
         assert_eq!(window_title(None), "Aeri");
+    }
+
+    /// The vendored winit's side of it, on a real window. Win+M minimizes it with no word of
+    /// it to winit, unlike Win+Down.
+    #[cfg(windows)]
+    #[test]
+    #[allow(deprecated)]
+    fn a_window_hidden_while_minimized_comes_back_at_its_size() {
+        use winit::{
+            dpi::PhysicalSize, event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows, window::Window,
+        };
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{IsIconic, SW_MINIMIZE, ShowWindow}};
+
+        let events = EventLoop::builder().with_any_thread(true).with_dpi_aware(false).build().unwrap();
+        let size = PhysicalSize::new(640, 400);
+        let window = events.create_window(Window::default_attributes().with_decorations(false).with_active(false).with_inner_size(size)).unwrap();
+        let hwnd = HWND(u64::from(window.id()) as *mut _);
+        // SAFETY: the test's own window, on its own thread.
+        unsafe { _ = ShowWindow(hwnd, SW_MINIMIZE) };
+        window.set_visible(false);
+        assert!(unsafe { IsIconic(hwnd) }.as_bool(), "hiding it must not end the minimizing");
+        window.set_visible(true);
+        window.set_minimized(false);
+        assert_eq!(window.inner_size(), size);
     }
 
     #[test]

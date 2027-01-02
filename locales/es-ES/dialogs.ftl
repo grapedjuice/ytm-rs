@@ -4,6 +4,9 @@ dialog-clear-cache-title = ¿Borrar caché?
 dialog-cache-freed-size = Esto libera { $size }.
 dialog-clear-history-title = ¿Borrar el historial de escucha?
 dialog-clear-history-body = Se eliminan todas las reproducciones anotadas en este equipo, de todas las cuentas. Esto no se puede deshacer.
+dialog-clear-recognized-title = ¿Borrar las canciones reconocidas?
+dialog-clear-recognized-body = Se borrará de este equipo la lista de canciones que has reconocido. No podrás deshacer esta acción.
+dialog-clear-recognized = Borrar canciones reconocidas
 dialog-cache-frees-space = Esto libera espacio.
 dialog-delete-playlist-title = ¿Eliminar lista?
 dialog-delete-playlist = Eliminar lista
@@ -127,3 +130,4 @@ dialog-pair-phone-address =
         [one] Si tu teléfono no muestra este ordenador, escribe esta dirección allí: { $address }
        *[other] Si tu teléfono no muestra este ordenador, escribe una de estas direcciones allí: { $address }
     }
+dialog-pair-phone-firewall = Si el teléfono no se conecta, puede que el cortafuegos de este equipo bloquee la conexión. Permite las conexiones TCP desde tu red al puerto { $port }.

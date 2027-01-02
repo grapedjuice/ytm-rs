@@ -28,6 +28,16 @@ const VOLUME_SETTLE: Duration = Duration::from_millis(500);
 /// Linux and the BSDs, where souvlaki goes through MPRIS.
 const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
 
+/// What the media controls leave to the window, in the order it came in.
+#[derive(Debug, PartialEq)]
+pub enum ForWindow {
+    Event(MediaControlEvent),
+    /// The player has paused or played on already (`Direct`), maybe ahead of a Next still
+    /// waiting here.
+    Paused,
+    Resumed,
+}
+
 /// Play and pause from the OS's media controls go straight to the player, the way psst,
 /// spotify-player and festival handle souvlaki's events, rather than waiting for a frame
 /// of the window: one that's covered or in the tray can be held back for up to a second
@@ -52,28 +62,29 @@ impl Direct {
     }
 
     /// Handles `ev` if it's the volume, or play or pause and those are the player's:
-    /// whether it did.
-    fn handle(&self, ev: &MediaControlEvent) -> bool {
+    /// what's left for the window.
+    fn handle(&self, ev: MediaControlEvent) -> Option<ForWindow> {
         use crate::audio::AudioCmd;
-        if let MediaControlEvent::SetVolume(v) = *ev {
+        if let MediaControlEvent::SetVolume(v) = ev {
             if let Some(v) = volume_from_os(v) {
                 self.audio.set_volume(v);
             }
-            return true;
+            return None;
         }
         if !self.open.load(Ordering::Relaxed) {
-            return false;
+            return Some(ForWindow::Event(ev));
         }
         let cmd = match ev {
             MediaControlEvent::Pause | MediaControlEvent::Stop => AudioCmd::Pause,
             MediaControlEvent::Play => AudioCmd::Resume,
             MediaControlEvent::Toggle if self.audio.status.playing.load(Ordering::Relaxed) => AudioCmd::Pause,
             MediaControlEvent::Toggle => AudioCmd::Resume,
-            _ => return false,
+            _ => return Some(ForWindow::Event(ev)),
         };
         log::debug!("media controls: {ev:?} straight to the player");
+        let left = if matches!(cmd, AudioCmd::Pause) { ForWindow::Paused } else { ForWindow::Resumed };
         self.audio.send(cmd);
-        true
+        Some(left)
     }
 }
 
@@ -81,7 +92,7 @@ pub struct Media {
     /// None while Settings › Window › Media controls is off, or where the OS has none.
     controls: Option<MediaControls>,
     hwnd: Option<*mut std::ffi::c_void>,
-    tx: Sender<MediaControlEvent>,
+    tx: Sender<ForWindow>,
     wake: Arc<dyn Fn() + Send + Sync>,
     direct: Direct,
     /// What was last sent, so the per-frame sync only reports changes.
@@ -98,7 +109,7 @@ pub struct Media {
     reported: Option<f32>,
     /// The song the OS was last told about.
     track: Option<Track>,
-    /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
+    /// Shuffle and repeat as the OS was last told them (MPRIS and Windows' media controls show them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
     #[cfg(windows)]
@@ -109,7 +120,7 @@ impl Media {
     /// The taskbar buttons go in at once; the OS's media controls wait for `set_enabled`.
     pub fn new(
         hwnd: Option<*mut std::ffi::c_void>,
-        tx: Sender<MediaControlEvent>,
+        tx: Sender<ForWindow>,
         direct: Direct,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
@@ -167,8 +178,8 @@ impl Media {
         controls
             .attach(move |ev| {
                 // Either way the window catches up, to show the new state.
-                if !direct.handle(&ev) {
-                    let _ = tx.send(ev);
+                if let Some(left) = direct.handle(ev) {
+                    let _ = tx.send(left);
                 }
                 wake();
             })
@@ -308,21 +319,22 @@ impl Media {
         None
     }
 
-    /// The app's shuffle and repeat, where the OS shows them: only MPRIS does. Each goes
-    /// out when it changes.
+    /// The app's shuffle and repeat, where the OS shows them: MPRIS and Windows' media
+    /// controls (which media sessions, the taskbar and media overlays read). Each goes out
+    /// when it changes.
     pub fn sync_modes(&mut self, shuffle: bool, repeat: Repeat) {
-        if !MPRIS {
+        if !MPRIS && !cfg!(windows) {
             return;
         }
         let repeat = loop_status(repeat);
         if self.shuffle.replace(shuffle) != Some(shuffle) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_shuffle(shuffle);
             }
         }
         if self.repeat.replace(repeat) != Some(repeat) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_loop_status(repeat);
             }
@@ -578,14 +590,32 @@ mod tests {
         let direct = Direct::new(audio.clone());
         // Nothing loaded, or a jam guest: play waits for the window, the volume doesn't (#1385).
         direct.set_open(false);
-        assert!(!direct.handle(&MediaControlEvent::Play));
-        assert!(direct.handle(&MediaControlEvent::SetVolume(0.25)));
+        assert_eq!(direct.handle(MediaControlEvent::Play), Some(ForWindow::Event(MediaControlEvent::Play)));
+        assert_eq!(direct.handle(MediaControlEvent::SetVolume(0.25)), None);
         assert_eq!(audio.volume(), 0.25);
         assert!(matches!(cmds.try_recv(), Ok(crate::audio::AudioCmd::Volume(v)) if v == 0.25));
         // One that's no volume changes nothing.
-        assert!(direct.handle(&MediaControlEvent::SetVolume(f64::NAN)));
+        assert_eq!(direct.handle(MediaControlEvent::SetVolume(f64::NAN)), None);
         assert_eq!(audio.volume(), 0.25);
         assert!(cmds.try_recv().is_err());
+    }
+
+    #[test]
+    fn play_and_pause_straight_to_the_player_still_reach_the_window_after_the_next_before_them() {
+        use crate::audio::AudioCmd;
+        let (audio, cmds) = crate::audio::AudioHandle::unplayed();
+        let direct = Direct::new(audio.clone());
+        direct.set_open(true);
+        let left: Vec<_> = [MediaControlEvent::Next, MediaControlEvent::Pause, MediaControlEvent::Play].into_iter().filter_map(|ev| direct.handle(ev)).collect();
+        assert_eq!(left, [ForWindow::Event(MediaControlEvent::Next), ForWindow::Paused, ForWindow::Resumed]);
+        assert!(matches!(cmds.try_recv(), Ok(AudioCmd::Pause)));
+        assert!(matches!(cmds.try_recv(), Ok(AudioCmd::Resume)));
+        assert_eq!(direct.handle(MediaControlEvent::Stop), Some(ForWindow::Paused));
+        // The one key for both: a pause only while it plays.
+        audio.status.playing.store(true, Ordering::Relaxed);
+        assert_eq!(direct.handle(MediaControlEvent::Toggle), Some(ForWindow::Paused));
+        audio.status.playing.store(false, Ordering::Relaxed);
+        assert_eq!(direct.handle(MediaControlEvent::Toggle), Some(ForWindow::Resumed));
     }
 
     #[test]

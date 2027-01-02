@@ -194,7 +194,16 @@ impl super::Mini {
 
     pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
         // For the strip's Up next list, which keeps above the taskbar.
-        self.work_area = (self.showing() && !super::pill_now() && !super::video_active()).then(|| work_area(ctx, frame)).flatten();
+        // Skip updating on a frame where zoom changed or is out of sync with `scale`:
+        // `outer_rect` is still in the previous zoom's points while `zoom_factor` is
+        // already the new one, so macOS's `work_area` would mix the two scales.
+        if !self.showing() || super::pill_now() || super::video_active() {
+            self.work_area = None;
+            self.work_area_ppp = 0.0;
+        } else if !self.zoom_changed && (ctx.zoom_factor() - self.scale).abs() < 0.001 {
+            self.work_area = work_area(ctx, frame);
+            self.work_area_ppp = ctx.pixels_per_point();
+        }
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;

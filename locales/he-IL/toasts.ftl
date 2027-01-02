@@ -27,6 +27,8 @@ cast-refused = הוא לא מתחיל להשמיע (אם הוא חלק מזוג 
 cast-unreachable = הוא לא הצליח להתחבר למחשב הזה (ייתכן שחומת אש חוסמת אותו)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = החיבור לרמקול Chromecast אבד
+dlna-refused = הוא לא מאפשר השמעה מהמחשב הזה (אם מופיעה בקשה על המסך שלו, יש לאשר אותה שם)
+dlna-lost = רמקול ה-DLNA הפסיק לנגן
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

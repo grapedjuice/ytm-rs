@@ -554,6 +554,7 @@ fn lead_cards(s: &Stats) -> Vec<Card> {
             round: false,
             links: Vec::new(),
             album: None,
+            album_explicit: false,
         })
         .collect();
     if top.len() < 3 {
@@ -569,6 +570,7 @@ fn lead_cards(s: &Stats) -> Vec<Card> {
                 round: false,
                 links: Vec::new(),
                 album: None,
+                album_explicit: false,
             })
             .collect();
     }
@@ -819,6 +821,7 @@ fn artists(app: &mut App, ui: &mut Ui, s: &Stats, acts: &mut Vec<Action>) {
                 round: true,
                 links: Vec::new(),
                 album: None,
+                album_explicit: false,
             };
             ui.push_id(id, |ui| widgets::card(ui, &c, size(a, first), false, None, acts));
         }
@@ -865,7 +868,7 @@ fn songs(ui: &mut Ui, s: &Stats, through: &mut bool, rows: &Rows, liked: &HashSe
     let list = if *through && through_here { &s.heard_through } else { &s.top_songs };
     const RANK: f32 = 30.0;
     let tracks = listed(list);
-    let dur_w = widgets::list_dur_w(&tracks);
+    let dur_w = widgets::list_dur_w(ui, &tracks);
     let row_h = crate::preset::active().app.row_look.height;
     for (i, (t, song)) in tracks.iter().zip(list).enumerate() {
         ui.push_id((*through, i), |ui| {

@@ -128,3 +128,4 @@ dialog-pair-phone-address =
         [one] Dacă acest computer nu apare în lista de pe telefon, introdu adresa { $address }
        *[other] Dacă acest computer nu apare în lista de pe telefon, introdu una dintre aceste adrese: { $address }
     }
+dialog-pair-phone-firewall = Dacă telefonul nu se poate conecta, este posibil ca firewallul acestui computer să blocheze conexiunea. Permite portul TCP { $port } din rețeaua ta.

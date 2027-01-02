@@ -16,6 +16,7 @@ recap-this-computer = Wszyscy na tym komputerze
 recap-play-story = Odtwórz historię
 recap-share-card = Karta do udostępnienia
 recap-error = Nie udało się odczytać historii słuchania
+recap-history-updating = Historia odsłuchu jest aktualizowana. Spróbuj ponownie za chwilę.
 recap-empty = Nic jeszcze nie odtwarzano w tym okresie
 recap-empty-all = Nic jeszcze nie odtwarzano
 recap-empty-desc = Twoje Podsumowanie zapełnia się w miarę słuchania na tym komputerze. Utwór trwający co najmniej 30 sekund liczy się jako odtworzenie po wysłuchaniu połowy lub 4 minut.

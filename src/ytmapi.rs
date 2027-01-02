@@ -32,8 +32,21 @@ struct Web {
     at: u64,
 }
 
+/// Which visitor ID a request can go with (`Api::web`).
+#[derive(Clone, Copy)]
+enum Visitor<'a> {
+    /// The one kept, for the day it's trusted.
+    Kept,
+    /// One read just now: a request was refused with the one kept.
+    Fresh,
+    /// Any but this one, which YouTube refuses files to.
+    Not(&'a str),
+}
+
 pub struct Api {
     file: PathBuf,
+    /// Where the page is read: `ORIGIN`, or a test's server.
+    page: &'static str,
     web: tokio::sync::Mutex<Option<Web>>,
     account: RwLock<Option<Arc<Session>>>,
     /// See [`Api::epoch`].
@@ -164,6 +177,7 @@ impl Api {
         let web = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Web>(&b).ok());
         Self {
             file,
+            page: ORIGIN,
             web: tokio::sync::Mutex::new(web),
             account: RwLock::new(Session::load(data_dir).map(Arc::new)),
             epoch: Default::default(),
@@ -354,15 +368,22 @@ impl Api {
     }
 
     /// The cached client version and visitor ID, read from music.youtube.com when
-    /// missing, a day old, or `fresh` (a request was refused with the current ones).
-    async fn web(&self, fresh: bool) -> Web {
+    /// missing, a day old, or not the `visitor` asked for.
+    async fn web(&self, visitor: Visitor<'_>) -> Web {
         let mut slot = self.web.lock().await;
+        // Told under the lock: of two streams refused at once, the second gets what the first read.
+        let refused = match visitor {
+            Visitor::Kept => false,
+            Visitor::Fresh => true,
+            Visitor::Not(id) => slot.as_ref().is_some_and(|w| w.visitor_data == id),
+        };
         let now = crate::unix_secs();
         let refresh = refresh_secs();
         let unchecked = crate::proxy::active().resolve().is_some() && !self.checked.load(Relaxed);
-        let stale = unchecked || slot.as_ref().is_none_or(|w| fresh || now.saturating_sub(w.at) > refresh || w.visitor_data.is_empty());
+        let due = unchecked || slot.as_ref().is_none_or(|w| now.saturating_sub(w.at) > refresh || w.visitor_data.is_empty());
+        let only_for_a_file = !due && matches!(visitor, Visitor::Not(_));
         let backing_off = now.saturating_sub(self.failed_at.load(Relaxed)) < 30;
-        if stale && !(backing_off && !unchecked) {
+        if (due || refused) && !(backing_off && !unchecked) {
             let mut switched = false;
             loop {
                 let mut over = Over::Unknown;
@@ -391,7 +412,11 @@ impl Api {
                         log::warn!("{e:#}");
                         if e.is::<Unavailable>() {
                             self.page_failed.store(false, Relaxed);
-                            self.unavailable.store(true, Relaxed);
+                            // A refused file alone doesn't stop every other request: they'd
+                            // stay stopped until the page is due again, up to a day.
+                            if !only_for_a_file {
+                                self.unavailable.store(true, Relaxed);
+                            }
                         } else {
                             // Says nothing sure of the region: requests go ahead (#1224).
                             self.read_failed(&mut slot, true);
@@ -460,7 +485,7 @@ impl Api {
     /// `over`: set to what the page came over.
     async fn read_web(&self, over: &mut Over) -> anyhow::Result<Web> {
         let resp = crate::proxy::http()
-            .get(ORIGIN)
+            .get(self.page)
             .header("User-Agent", webmusic::UA)
             .header("Cookie", CONSENT)
             // In English whatever the exit's country, so the "not available" stub is told.
@@ -503,13 +528,28 @@ impl Api {
 
     /// An anonymous visitor ID (the visionOS player needs one too).
     pub async fn visitor_data(&self, fresh: bool) -> anyhow::Result<String> {
-        let mut w = self.web(fresh).await;
+        self.visitor(if fresh { Visitor::Fresh } else { Visitor::Kept }).await
+    }
+
+    /// A visitor ID in place of `refused`, kept from now on: the one that has taken its place
+    /// already, or else a new one. `refused` itself where there's no other to be had now.
+    pub async fn other_visitor(&self, refused: &str) -> String {
+        self.visitor(Visitor::Not(refused)).await.unwrap_or_else(|_| refused.to_owned())
+    }
+
+    async fn visitor(&self, visitor: Visitor<'_>) -> anyhow::Result<String> {
+        let mut w = self.web(visitor).await;
         // Only when a page stood in the app's (a challenge or a proxy's own): the network
         // failing would fail this too, only slower, after its retries.
         let page_failed = self.page_failed.load(Relaxed);
         // The one kept was refused and the page can't give another: asked for without it,
         // the answer brings a new one, kept in its place (`keep_visitor`).
-        let refused = fresh && page_failed && !w.visitor_data.is_empty();
+        let unwanted = match visitor {
+            Visitor::Kept => false,
+            Visitor::Fresh => true,
+            Visitor::Not(id) => w.visitor_data == id,
+        };
+        let refused = unwanted && page_failed && !w.visitor_data.is_empty();
         if (w.visitor_data.is_empty() || refused) && page_failed {
             let old = std::mem::take(&mut w.visitor_data);
             if refused && let Some(s) = self.web.lock().await.as_mut() {
@@ -664,7 +704,7 @@ impl Api {
     }
 
     async fn call_once(&self, endpoint: &str, body: &Value, account: Option<&Session>, fresh: bool) -> anyhow::Result<Value> {
-        let mut web = self.web(fresh).await;
+        let mut web = self.web(if fresh { Visitor::Fresh } else { Visitor::Kept }).await;
         if account.is_some() {
             self.wait_if_paused().await;
             self.take_in_replaced();
@@ -1155,6 +1195,58 @@ pub(crate) fn utc_offset_minutes() -> i32 {
     }
 }
 
+/// music.youtube.com's page on this machine: each read gives a new visitor ID ("id-1", "id-2"
+/// and so on), or an error while it's `down`, or the "not available" stub while it's a `stub`.
+#[cfg(test)]
+pub struct TestPage {
+    reads: std::sync::atomic::AtomicU32,
+    down: std::sync::atomic::AtomicBool,
+    stub: std::sync::atomic::AtomicBool,
+    dir: PathBuf,
+}
+
+#[cfg(test)]
+impl TestPage {
+    /// An `Api` that reads it, with nothing kept yet.
+    pub async fn api() -> (Api, Arc<Self>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-visitor-page-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api { page: format!("http://{}/", listener.local_addr().unwrap()).leak(), ..Api::new(&dir) };
+        let page = Arc::new(Self { reads: Default::default(), down: Default::default(), stub: Default::default(), dir });
+        let this = Arc::downgrade(&page);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket.read(&mut [0; 4096]).await;
+                let Some(this) = this.upgrade() else { return };
+                let read = this.reads.fetch_add(1, Relaxed) + 1;
+                let (status, body) = if this.down.load(Relaxed) {
+                    ("500 Internal Server Error", String::new())
+                } else if this.stub.load(Relaxed) {
+                    ("200 OK", "<html><body>YouTube Music is not available in your area</body></html>".to_owned())
+                } else {
+                    ("200 OK", format!(r#"{{"INNERTUBE_CONTEXT_GL":"US","VISITOR_DATA":"id-{read}"}}"#))
+                };
+                let _ = socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        (api, page)
+    }
+
+    /// How often it was read.
+    pub fn reads(&self) -> u32 {
+        self.reads.load(Relaxed)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestPage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1291,6 +1383,53 @@ mod tests {
         let saved = Api::new(&dir).web.lock().await.clone();
         assert_eq!(saved.map(|s| (s.visitor_data, s.at)), Some(("kept".to_owned(), w.at)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two streams refused with the same visitor ID at once, the audio and the video say:
+    /// the page is read once, and both get the ID it gave, which is kept.
+    #[tokio::test]
+    async fn a_refused_visitor_id_is_replaced_once() {
+        let (api, page) = TestPage::api().await;
+        assert_eq!(api.visitor_data(false).await.unwrap(), "id-1");
+        let (audio, video) = tokio::join!(api.other_visitor("id-1"), api.other_visitor("id-1"));
+        assert_eq!((audio.as_str(), video.as_str(), page.reads()), ("id-2", "id-2", 2));
+        // One refused later, made with the old one still, takes the new one too.
+        assert_eq!((api.other_visitor("id-1").await.as_str(), page.reads()), ("id-2", 2));
+        assert_eq!(Api::new(&page.dir).visitor_data(false).await.unwrap(), "id-2");
+        // That one refused in its turn is another matter.
+        assert_eq!((api.other_visitor("id-2").await.as_str(), page.reads()), ("id-3", 3));
+    }
+
+    #[tokio::test]
+    async fn a_refused_visitor_id_stays_where_theres_no_other() {
+        let (api, page) = TestPage::api().await;
+        api.visitor_data(false).await.unwrap();
+        page.down.store(true, Relaxed);
+        assert_eq!((api.other_visitor("id-1").await.as_str(), page.reads()), ("id-1", 2));
+        // Nor is the page read for each try while it was only just found down.
+        assert_eq!((api.other_visitor("id-1").await.as_str(), page.reads()), ("id-1", 2));
+        assert_eq!(api.visitor_data(false).await.unwrap(), "id-1");
+    }
+
+    /// A file refused where the page is the "not available" stub by now stops nothing else;
+    /// the stub read for any other reason does, as ever.
+    #[tokio::test]
+    async fn a_page_read_for_a_refused_file_doesnt_stop_the_app() {
+        let (api, page) = TestPage::api().await;
+        api.visitor_data(false).await.unwrap();
+        page.stub.store(true, Relaxed);
+        // As if asked over IPv6 just now, so it isn't here: that's the real YouTube.
+        api.ipv6_asked.store(crate::unix_secs(), Relaxed);
+        assert_eq!((api.other_visitor("id-1").await.as_str(), page.reads()), ("id-1", 2));
+        assert!(!api.unavailable.load(Relaxed));
+        // It was taken for the stub: any other failed read is backed off from.
+        assert_eq!(api.failed_at.load(Relaxed), 0);
+        assert_eq!((api.visitor_data(true).await.unwrap().as_str(), page.reads()), ("id-1", 3));
+        assert!(api.unavailable.swap(false, Relaxed));
+        // The page was due anyway.
+        api.web.lock().await.as_mut().unwrap().at = 0;
+        assert_eq!((api.other_visitor("id-1").await.as_str(), page.reads()), ("id-1", 4));
+        assert!(api.unavailable.load(Relaxed));
     }
 
     #[test]

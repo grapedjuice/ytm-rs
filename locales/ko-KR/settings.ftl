@@ -206,7 +206,7 @@ settings-centre = 센터
 ## Equalizer
 
 settings-equalizer = 평형 장치
-settings-equalizer-desc = 깊은 저음부터 고음까지 사운드를 형성합니다. 내가 듣는 내용만 변경됩니다. 다운로드나 Jam에 참여한 다른 사람이 듣는 내용은 변경되지 않습니다.
+settings-equalizer-desc = 깊은 저음부터 고음까지 사운드를 형성합니다. 내가 듣는 내용만 변경됩니다. 다운로드나 함께 듣기에 참여한 다른 사람이 듣는 내용은 변경되지 않습니다.
 settings-preset = 프리셋
 settings-custom = 커스텀
 settings-equalizer-preset = 이퀄라이저 프리셋
@@ -245,7 +245,7 @@ settings-reverb-room = 방
 settings-reverb-hall = 홀
 settings-reverb-big-hall = 큰 홀
 settings-bass-desc = 이퀄라이저에 더해 저음을 강조합니다. 재생 시에만 들리며 다운로드에는 적용되지 않습니다.
-settings-playback-speed-jam-note = 잼 중에도 정상으로 돌아가서 모두가 같은 노래를 듣게 됩니다.
+settings-playback-speed-jam-note = 함께 듣기 중에도 정상으로 돌아가서 모두가 같은 노래를 듣게 됩니다.
 settings-playback-speed-phone-note = 휴대전화에서 자체 속도로 이 효과 없이 재생 중입니다. 이 컴퓨터에서 재생하면 다시 적용됩니다.
 settings-remembered-songs = 기억된 곡
 settings-remembered-eq = 평형 장치: { $preset }

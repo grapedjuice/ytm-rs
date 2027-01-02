@@ -172,7 +172,11 @@ impl Media {
     }
 
     fn attach(&self) -> Option<MediaControls> {
-        let config = PlatformConfig { display_name: "Aeri", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd: self.hwnd };
+        let config = if crate::update::flatpak() { 
+            PlatformConfig { display_name: "Aeri", dbus_name: "io.github.grapedjuice.aeri", desktop_entry: Some("io.github.grapedjuice.aeri"), hwnd: self.hwnd }
+        } else {
+            PlatformConfig { display_name: "Aeri", dbus_name: "aeri", desktop_entry: Some("ytm-rs"), hwnd: self.hwnd }
+        };
         let mut controls = MediaControls::new(config).map_err(|e| log::warn!("media controls unavailable: {e:?}")).ok()?;
         let (tx, wake, direct) = (self.tx.clone(), self.wake.clone(), self.direct.clone());
         controls

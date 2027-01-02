@@ -4,15 +4,34 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::hidden::Hidden;
 use crate::jam::QueueEntry as JamEntry;
 use crate::model::{Link, RadioChip, Track};
 
+/// A queue entry's identity, kept while the entry stays in the queue through
+/// moves and shuffles. Clones are the same entry.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct EntryId(u64);
+
+static NEXT_ENTRY_ID: AtomicU64 = AtomicU64::new(1);
+
+impl EntryId {
+    fn next() -> Self {
+        Self(NEXT_ENTRY_ID.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
 /// A song at one place in the playback queue.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Entry {
+    pub id: EntryId,
     pub track: Track,
     pub jam: Option<Arc<JamEntry>>,
     /// The playlist row it was played from, when that's known: Remove from playlist takes
@@ -79,18 +98,30 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
+        Self { id: EntryId::next(), track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
+    }
+
+    /// A queue entry with an already allocated identity, for a row that keeps its place
+    /// while its source is redrawn.
+    pub(super) fn with_id(id: EntryId, track: Track, jam: Option<JamEntry>) -> Self {
+        Self { id, track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row, radio: false, queued: false }
+        Self { id: EntryId::next(), track, jam: None, row, radio: false, queued: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
         self.jam.as_ref().map(|e| e.id.as_str())
+    }
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self::new(Track::default(), None)
     }
 }
 
@@ -1413,7 +1444,36 @@ pub fn added_block<'a>(to_come: impl IntoIterator<Item = &'a str>, added: &[impl
 
 #[cfg(test)]
 mod tests {
-    use super::{added_block, Duration, Entry, JamEntry, Queue, QueueFill, QueueList, RadioChip, Repeat, Track, pauses_in};
+    use super::{added_block, Duration, Entry, EntryId, JamEntry, Queue, QueueFill, QueueList, RadioChip, Repeat, Track, pauses_in};
+
+    #[test]
+    fn queue_entries_keep_their_identity_through_moves() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("a"), track("a")], 0, None);
+        let ids: Vec<EntryId> = q.entries.iter().map(|e| e.id).collect();
+        assert_ne!(ids[0], ids[1], "duplicate songs are separate rows");
+
+        assert!(q.move_track(0, 2));
+        assert_eq!(q.entries.iter().map(|e| e.id).collect::<Vec<_>>(), [ids[1], ids[0]]);
+
+        q.toggle_shuffle();
+        let mut after: Vec<EntryId> = q.entries.iter().map(|e| e.id).collect();
+        after.sort_by_key(|id| id.get());
+        let mut expected = ids.clone();
+        expected.sort_by_key(|id| id.get());
+        assert_eq!(after, expected);
+    }
+
+    #[test]
+    fn clones_share_an_entry_identity() {
+        let entry = Entry::new(track("a"), None);
+        assert_eq!(entry.clone().id, entry.id);
+
+        let first = Entry::default();
+        let second = Entry::default();
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.id, entry.id);
+    }
 
     #[test]
     fn pauses_in_matches_list_and_elsewhere() {
@@ -2828,7 +2888,6 @@ mod tests {
         assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("a"));
         assert!(q.gapless_next(false, &hidden(&["a"])).is_none());
     }
-
     #[test]
     fn a_queue_back_from_elsewhere_keeps_what_was_added() {
         let mut q = queue(&["now", "p1", "p2"], 0, Repeat::Off);
@@ -2986,7 +3045,6 @@ mod tests {
         assert_eq!(q.entries[4].track.id, "jam");
         assert_eq!(q.entries[end_idx].track.id, "queued_end");
     }
-
     #[test]
     fn clear_live_removes_stale_badges_for_matching_id() {
         let mut q = queue(&["live1", "other", "live1"], 0, Repeat::Off);

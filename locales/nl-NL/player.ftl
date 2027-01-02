@@ -103,6 +103,12 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Einde van het nummer
 player-search-lyrics = Songtekst zoeken…
 player-reset-lyrics = Terug naar automatische songtekst
+np-look-theme = Hoes
+np-look-record = Plaat
+np-look-poster = Poster
+np-look-words = Alleen songtekst
+np-look-previous = Vorige weergave
+np-look-next = Volgende weergave
 # Sing: turns the singer down so you can sing along
 sing = Meezingen
 sing-tip = Meezingen: de zanger zachter zetten

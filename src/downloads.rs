@@ -685,12 +685,10 @@ pub fn open_dir(dir: &Path) {
     if crate::open::blocked() {
         return;
     }
-    // Quoted: unquoted, explorer reads a comma in it as the end of the folder.
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let dir: PathBuf = dir.components().collect();
-        let _ = std::process::Command::new("explorer").raw_arg(format!("\"{}\"", dir.display())).spawn();
+        let dir = dir.to_owned();
+        with_shell(move || shell_open(&dir));
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
@@ -698,15 +696,15 @@ pub fn open_dir(dir: &Path) {
     let _ = crate::open::url(dir);
 }
 
-/// Open the song's folder in Explorer with the file selected.
+/// Open the song's folder in the file manager with the file selected.
 pub fn show_file(path: &Path) {
     if crate::open::blocked() {
         return;
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+        let path = path.to_owned();
+        with_shell(move || shell_select(&path));
     }
     // macOS: Finder reveals it.
     #[cfg(target_os = "macos")]
@@ -727,6 +725,79 @@ pub fn show_file(path: &Path) {
             let _ = crate::open::url(dir);
         }
     }
+}
+
+/// Ask the Windows shell to open a folder, so a file manager set in Explorer's place gets it
+/// (#1619). On its own thread: the shell needs COM there, and can keep it waiting.
+#[cfg(windows)]
+fn with_shell(open: impl FnOnce() -> windows::core::Result<()> + Send + 'static) {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    std::thread::spawn(move || {
+        // SAFETY: COM on this thread only, for the shell calls in `open`; undone after them.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        if let Err(e) = open() {
+            log::warn!("couldn't open a folder: {e}");
+        }
+        if com {
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+
+/// Open `dir` as a double-click on it would.
+#[cfg(windows)]
+fn shell_open(dir: &Path) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    // Not its path: for a folder that's gone, the shell would run a program of that name.
+    let item = shell_item(dir)?;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // NOASYNC: the thread ends right after.
+        fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpIDList: item.cast(),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `item` is the shell's, freed once, after its last use.
+    unsafe {
+        let opened = ShellExecuteExW(&mut info);
+        CoTaskMemFree(Some(item.cast()));
+        opened
+    }
+}
+
+/// Open the folder `file` is in with the file selected, or just the folder once the file is gone.
+#[cfg(windows)]
+fn shell_select(file: &Path) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::E_ABORT;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::SHOpenFolderAndSelectItems;
+    let item = match shell_item(file) {
+        Ok(item) => item,
+        Err(e) => return file.parent().map_or(Err(e), shell_open),
+    };
+    // SAFETY: `item` is the shell's, freed once, after its last use.
+    let opened = unsafe {
+        let opened = SHOpenFolderAndSelectItems(item, None, 0);
+        CoTaskMemFree(Some(item.cast()));
+        opened
+    };
+    // Another file manager has opened the folder, but the shell waited 20 s for an Explorer
+    // window to select the file in.
+    opened.or_else(|e| if e.code() == E_ABORT { Ok(()) } else { Err(e) })
+}
+
+/// The shell's name for the file or folder at `path`. The caller frees it.
+#[cfg(windows)]
+fn shell_item(path: &Path) -> windows::core::Result<*mut windows::Win32::UI::Shell::Common::ITEMIDLIST> {
+    // The shell takes no forward slashes here, and looks for a relative path on the Desktop.
+    let path = std::path::absolute(path)?;
+    let mut item = std::ptr::null_mut();
+    // SAFETY: both pointers outlive the call.
+    unsafe { windows::Win32::UI::Shell::SHParseDisplayName(&windows::core::HSTRING::from(path.as_path()), None, &mut item, 0, None)? };
+    Ok(item)
 }
 
 /// Show an album's or playlist's downloads (`tracks`: its songs, when known): its own
@@ -2597,6 +2668,39 @@ mod tests {
         assert_eq!(file_stem(&t), "AC_DC - What_ _ Why_ _Now_");
         assert_eq!(file_stem(&track("...", Vec::new())), "abc");
         assert_eq!(file_stem(&track("Con", Vec::new())), "Con_");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_shell_finds_a_file_however_its_path_is_written() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+        use windows::Win32::UI::Shell::SHGetPathFromIDListW;
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap() };
+        let dir = std::env::temp_dir().join(format!("ytm-shell-item-{}", std::process::id()));
+        let file = dir.join("AC, DC & 'Mưa' ♥.m4a");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let found = |path: &Path| {
+            let item = shell_item(path)?;
+            let mut buf = [0; 260];
+            unsafe {
+                assert!(SHGetPathFromIDListW(item, &mut buf).as_bool());
+                CoTaskMemFree(Some(item.cast()));
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap();
+            windows::core::Result::Ok(PathBuf::from(String::from_utf16(&buf[..len]).unwrap()))
+        };
+        let forward = PathBuf::from(file.to_str().unwrap().replace('\\', "/"));
+        let (as_is, slashes, gone) = (found(&file), found(&forward), found(&dir.join("gone.m4a")));
+        // As a relative YTM_DATA_DIR gives: from the working directory, not the Desktop.
+        let relative = found(Path::new("./src/downloads"));
+        unsafe { CoUninitialize() };
+        std::fs::remove_dir_all(&dir).unwrap();
+        let as_is = as_is.unwrap();
+        assert_eq!(as_is.file_name(), file.file_name());
+        assert_eq!(slashes.unwrap(), as_is);
+        assert_eq!(relative.unwrap(), std::env::current_dir().unwrap().join("src").join("downloads"));
+        assert!(gone.is_err());
     }
 
     #[test]

@@ -107,6 +107,12 @@ player-sleep-minutes = { $minutes } د
 player-sleep-song-end = نهاية الأغنية
 player-search-lyrics = البحث عن الكلمات…
 player-reset-lyrics = إعادة الكلمات التلقائية
+np-look-theme = الغلاف
+np-look-record = أسطوانة
+np-look-poster = ملصق
+np-look-words = الكلمات فقط
+np-look-previous = المظهر السابق
+np-look-next = المظهر التالي
 # Sing: turns the singer down so you can sing along
 sing = غنِّ
 sing-tip = غنِّ مع الأغنية: اخفض صوت المغنّي

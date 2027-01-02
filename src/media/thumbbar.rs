@@ -36,7 +36,7 @@ pub struct ThumbBar {
 
 /// What the subclass needs to forward a click.
 struct Hook {
-    tx: Sender<MediaControlEvent>,
+    tx: Sender<super::ForWindow>,
     wake: Arc<dyn Fn() + Send + Sync>,
     created: u32,
     bar: *const std::cell::RefCell<Option<ThumbBar>>,
@@ -47,7 +47,7 @@ impl ThumbBar {
     /// re-add them if Explorer restarts and the taskbar button is recreated.
     pub fn install(
         hwnd: *mut std::ffi::c_void,
-        tx: Sender<MediaControlEvent>,
+        tx: Sender<super::ForWindow>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Option<Box<std::cell::RefCell<Option<ThumbBar>>>> {
         let hwnd = HWND(hwnd);
@@ -127,7 +127,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
             _ => None,
         };
         if let Some(ev) = ev {
-            let _ = hook.tx.send(ev);
+            let _ = hook.tx.send(super::ForWindow::Event(ev));
             (hook.wake)();
             return LRESULT(0);
         }

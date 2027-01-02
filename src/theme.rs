@@ -430,6 +430,12 @@ pub fn text_dim() -> Color32 {
     Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
+/// `text_dim` over a picture darkened for white text, as an artist's banner is. Light mode's
+/// is dark, for light pages; a theme file's can be light enough in either mode.
+pub fn dim_on_picture(dim: Color32, light: bool) -> Color32 {
+    if light && luma(dim) < luma(TEXT_DIM) { TEXT_DIM } else { dim }
+}
+
 /// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Appearance {
@@ -1082,6 +1088,8 @@ pub mod icon {
     pub const EYE: char = '\u{f0002}';
     pub const EYE_OFF: char = '\u{f0003}';
     pub const MIC_VOCAL_OFF: char = '\u{f0004}';
+    /// A playlist, where a theme may draw it apart from the queue: LIST_MUSIC everywhere else.
+    pub const PLAYLIST: char = '\u{f0005}';
     pub const COPY: char = '\u{e09e}';
     pub const LINK: char = '\u{e102}';
     pub const CROWN: char = '\u{e1d6}';
@@ -1092,9 +1100,6 @@ pub mod icon {
     pub const PIN_OFF: char = '\u{e2b6}';
     pub const PICTURE_IN_PICTURE: char = '\u{e3af}';
     pub const MAXIMIZE_2: char = '\u{e113}';
-    /// The audio waveform (Lucide, drawn as a vector, not the icon font's): the player bar's
-    /// volume normalization button.
-    pub const WAVEFORM: char = '\u{e495}';
 }
 
 /// Inter (SIL OFL 1.1), the default face: regular / semibold / extra bold, subset to
@@ -1629,11 +1634,17 @@ const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
     ("C:\\Windows\\Fonts\\LeelawUI.ttf", [("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0), ("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0)]),
     ("C:\\Windows\\Fonts\\ebrima.ttf", [("C:\\Windows\\Fonts\\ebrimabd.ttf", 0), ("C:\\Windows\\Fonts\\ebrimabd.ttf", 0)]),
 ];
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[(MAC_TELUGU, [(MAC_TELUGU, 1), (MAC_TELUGU, 3)])];
+#[cfg(not(any(windows, target_os = "macos")))]
 const HEAVIER: &[(&str, [(&str, u32); 2])] = &[];
 
 #[cfg(target_os = "macos")]
+const MAC_TELUGU: &str = "/System/Library/Fonts/KohinoorTelugu.ttc";
+#[cfg(target_os = "macos")]
 const CANDIDATES: &[(&str, u32)] = &[
+    // Before Arial Unicode, which has Telugu's letters but not the rules that join them.
+    (MAC_TELUGU, 0),
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
     ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
     ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
@@ -1972,6 +1983,17 @@ fn visuals() -> egui::Visuals {
 mod tests {
     use super::*;
 
+    /// An artist's banner is darkened in light mode too. Grey 127 is the palest it gets behind
+    /// the subscriber count: a white picture on the lowest banner.
+    #[test]
+    fn dim_text_on_a_picture_is_lighter_than_it_in_light_mode() {
+        assert!(luma(dim_on_picture(TEXT_DIM_LIGHT, true)) > 127.0);
+        assert_eq!(dim_on_picture(Color32::from_gray(153), true), TEXT_DIM, "a theme file's mid grey");
+        // A theme file's light text stays as it is, and so does any in dark mode.
+        assert_eq!(dim_on_picture(Color32::WHITE, true), Color32::WHITE);
+        assert_eq!(dim_on_picture(Color32::from_gray(100), false), Color32::from_gray(100));
+    }
+
     /// A lyrics font the listener chose stays on a line it covers in part; the app font
     /// (and a theme's) still sets such a line in Inter whole.
     #[test]
@@ -2001,6 +2023,27 @@ mod tests {
         assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет love")), "dmsans-0");
         assert_eq!(name(font_for_text("dmsans", w, 20.0, "Привет love")), "inter-0");
         assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет")), "inter-0");
+    }
+
+    /// The fallback that draws Telugu has to join its letters: స్త్రీ is six characters, drawn
+    /// as one letter with the others over and under it, not as six in a row.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn telugu_letters_join() {
+        for w in 0..3 {
+            let mut defs = FontDefinitions::empty();
+            for &(path, index) in CANDIDATES {
+                let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
+                let (path, index) = heavy.unwrap_or((path, index));
+                let Some(bytes) = map(path) else { continue };
+                defs.font_data.insert(path.into(), Arc::new(FontData { index, ..FontData::from_static(bytes) }));
+                defs.families.entry(FontFamily::Proportional).or_default().push(path.into());
+            }
+            let mut fonts = egui::epaint::text::Fonts::new(Default::default(), defs);
+            let g = fonts.with_pixels_per_point(1.0).layout_no_wrap("స్త్రీ".into(), FontId::proportional(30.0), Color32::WHITE);
+            let drawn = g.rows.iter().flat_map(|r| &r.row.glyphs).filter(|gl| !gl.uv_rect.is_nothing()).count();
+            assert!((1..=3).contains(&drawn), "weight {w}: {drawn} glyphs");
+        }
     }
 
     #[test]

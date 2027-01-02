@@ -4,6 +4,13 @@
 //! Browser pages send an `Origin` header and are refused, so a site the user has open
 //! can't drive the player. Any other program on this machine can. There is no auth.
 //!
+//! A client that sends `{"cmd":"lyrics"}` also gets the playing song's lyrics, now and
+//! whenever they change, as `{"event":"lyrics","id":…,"title":…,"artist":…,"lyrics":…}`:
+//! LRC with a `<mm:ss.xx>` before each word that has its own time, only the words when
+//! they aren't timed, or nothing when the song has none. They're the lyrics as the app
+//! shows them: with Settings › Lyrics › Romanized lyrics only, the romanization comes in
+//! place of each line that has one. `"value":false` ends it.
+//!
 //! Position is whole seconds. Finer than that isn't shown on a key, and the UI would
 //! push an update every frame while a song plays. A seek may include a fraction of a second.
 
@@ -63,6 +70,24 @@ pub struct Snapshot {
 
 fn serialize_items<S: serde::Serializer>(items: &Arc<Vec<QueueItem>>, s: S) -> Result<S::Ok, S::Error> {
     items.as_slice().serialize(s)
+}
+
+/// The playing song's lyrics, for the clients that asked for them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Lyrics {
+    /// The song's video id, as in the snapshot.
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub lyrics: String,
+}
+
+/// The lyrics, which a client that wants them subscribes to.
+#[derive(Default)]
+struct Feeds {
+    made: watch::Sender<Option<Lyrics>>,
+    /// How often a client has asked, so the UI sends them again for a new one.
+    asked: AtomicUsize,
 }
 
 /// How many upcoming songs a snapshot carries.
@@ -213,12 +238,15 @@ pub enum Cmd {
     GetPlaylists,
     /// Add `video_id` (or the playing song when `None`) to editable playlist `playlist_id`.
     AddToPlaylist { playlist_id: String, video_id: Option<String> },
+    /// Send this client the lyrics, or no more of them. Settled by its own connection.
+    Lyrics(bool),
 }
 
 pub struct Remote {
     cmds: Receiver<(Cmd, Reply)>,
     cmd_tx: Sender<(Cmd, Reply)>,
     state: watch::Sender<Snapshot>,
+    feeds: Arc<Feeds>,
     /// Dropping it (or `stop`) ends the server thread.
     stop: Option<oneshot::Sender<()>>,
     up_next: UpNext,
@@ -235,6 +263,7 @@ impl Remote {
             cmds,
             cmd_tx,
             state,
+            feeds: Arc::default(),
             stop: None,
             up_next: UpNext::default(),
             clients: Arc::default(),
@@ -250,6 +279,21 @@ impl Remote {
         self.is_running() && self.clients.load(Ordering::Relaxed) > 0
     }
 
+    /// Whether a client asked for the lyrics.
+    pub fn wants_lyrics(&self) -> bool {
+        self.is_running() && self.feeds.made.receiver_count() > 0
+    }
+
+    /// Changes whenever a client asks for the lyrics: it has none until they're sent again.
+    pub fn lyrics_asked(&self) -> usize {
+        self.feeds.asked.load(Ordering::Relaxed)
+    }
+
+    /// Send `lyrics` to the clients that asked for them.
+    pub fn publish_lyrics(&self, lyrics: Lyrics) {
+        self.feeds.made.send_replace(Some(lyrics));
+    }
+
     /// Listen until [`Self::stop`]. A port already taken is retried; the previous
     /// thread may still be letting go of it.
     pub fn start(&mut self, wake: impl Fn() + Send + Sync + 'static) {
@@ -259,6 +303,7 @@ impl Remote {
         let (stop_tx, stop_rx) = oneshot::channel();
         let cmd_tx = self.cmd_tx.clone();
         let state = self.state.subscribe();
+        let feeds = self.feeds.clone();
         let clients = self.clients.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let spawned = std::thread::Builder::new()
@@ -274,7 +319,7 @@ impl Remote {
                         return;
                     }
                 };
-                rt.block_on(run(cmd_tx, state, wake, stop_rx, clients));
+                rt.block_on(run(cmd_tx, state, feeds, wake, stop_rx, clients));
             });
         if let Err(e) = spawned {
             log::warn!("remote control: {e}");
@@ -341,6 +386,7 @@ impl Drop for Remote {
 async fn run(
     cmds: Sender<(Cmd, Reply)>,
     state: watch::Receiver<Snapshot>,
+    feeds: Arc<Feeds>,
     wake: Arc<dyn Fn() + Send + Sync>,
     mut stop: oneshot::Receiver<()>,
     clients: Arc<AtomicUsize>,
@@ -356,7 +402,7 @@ async fn run(
                         logged = false;
                         tokio::select! {
                             _ = &mut stop => return,
-                            _ = accept_loop(listener, state.clone(), cmds.clone(), wake.clone(), clients.clone()) => {}
+                            _ = accept_loop(listener, state.clone(), feeds.clone(), cmds.clone(), wake.clone(), clients.clone()) => {}
                         }
                     }
                     Err(e) => {
@@ -397,6 +443,7 @@ fn reject_browser_origin(request: &Request, response: Response) -> Result<Respon
 async fn accept_loop(
     listener: TcpListener,
     state: watch::Receiver<Snapshot>,
+    feeds: Arc<Feeds>,
     cmds: Sender<(Cmd, Reply)>,
     wake: Arc<dyn Fn() + Send + Sync>,
     clients: Arc<AtomicUsize>,
@@ -406,13 +453,14 @@ async fn accept_loop(
             return;
         };
         let state = state.clone();
+        let feeds = feeds.clone();
         let cmds = cmds.clone();
         let wake = wake.clone();
         let client = Client::new(clients.clone());
         tokio::spawn(async move {
             // The UI moves the position on for the client: wake it to start doing so.
             wake();
-            if let Err(e) = handle(stream, state, cmds, wake).await {
+            if let Err(e) = handle(stream, state, feeds, cmds, wake).await {
                 log::debug!("remote client: {e}");
             }
             drop(client);
@@ -439,6 +487,7 @@ impl Drop for Client {
 async fn handle(
     stream: tokio::net::TcpStream,
     mut state: watch::Receiver<Snapshot>,
+    feeds: Arc<Feeds>,
     cmds: Sender<(Cmd, Reply)>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
@@ -453,8 +502,22 @@ async fn handle(
     let reply = Reply(reply_tx);
     let snap = state.borrow_and_update().clone();
     write.send(Message::text(snapshot_json(&snap))).await?;
+    // The lyrics this client asked for, and the last it was sent.
+    let mut lyrics: Option<watch::Receiver<Option<Lyrics>>> = None;
+    let mut told = None;
     loop {
         tokio::select! {
+            changed = async { lyrics.as_mut()?.changed().await.ok() }, if lyrics.is_some() => {
+                if changed.is_none() {
+                    return Ok(());
+                }
+                let made = lyrics.as_mut().and_then(|l| l.borrow_and_update().clone());
+                // The same ones again are for a client that has just asked.
+                if let Some(made) = made.filter(|l| told.as_ref() != Some(l)) {
+                    write.send(Message::text(lyrics_json(&made))).await?;
+                    told = Some(made);
+                }
+            }
             changed = state.changed() => {
                 if changed.is_err() {
                     return Ok(());
@@ -469,6 +532,16 @@ async fn handle(
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         match parse_cmd(&text) {
+                            Some(Cmd::Lyrics(on)) => {
+                                told = None;
+                                lyrics = on.then(|| feeds.made.subscribe());
+                                if lyrics.is_some() {
+                                    // The UI makes them only while they're wanted, and anew
+                                    // for this client: what's there may be of a song before.
+                                    feeds.asked.fetch_add(1, Ordering::Relaxed);
+                                    wake();
+                                }
+                            }
                             Some(cmd) => {
                                 let _ = cmds.send((cmd, reply.clone()));
                                 wake();
@@ -487,6 +560,16 @@ async fn handle(
 
 fn snapshot_json(snap: &Snapshot) -> String {
     serde_json::to_string(snap).unwrap_or_else(|_| "{}".into())
+}
+
+fn lyrics_json(lyrics: &Lyrics) -> String {
+    #[derive(Serialize)]
+    struct Event<'a> {
+        event: &'static str,
+        #[serde(flatten)]
+        lyrics: &'a Lyrics,
+    }
+    serde_json::to_string(&Event { event: "lyrics", lyrics }).unwrap_or_else(|_| "{}".into())
 }
 
 fn preview(text: &str) -> String {
@@ -585,6 +668,10 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
                 Some(id) => Some(video_id(id)?),
             },
         },
+        "lyrics" => Cmd::Lyrics(match value {
+            None => true,
+            Some(v) => v.as_bool()?,
+        }),
         _ => return None,
     })
 }
@@ -687,6 +774,7 @@ mod tests {
             r#"{"cmd":"add_to_playlist","playlist_id":"PLbad/id"}"#,
             r#"{"cmd":"add_to_playlist","playlist_id":"PLok","video_id":"short"}"#,
             r#"{"cmd":"add_to_playlist","playlist_id":"PLok","video_id":null}"#,
+            r#"{"cmd":"lyrics","value":"yes"}"#,
         ] {
             assert_eq!(parse_cmd(bad), None, "{bad}");
         }
@@ -807,7 +895,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (_tx, rx) = watch::channel(Snapshot::default());
         let (cmd_tx, _cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
+        tokio::spawn(accept_loop(listener, rx, Arc::default(), cmd_tx, Arc::new(|| {}), Arc::default()));
 
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -832,7 +920,7 @@ mod tests {
             ..Snapshot::default()
         });
         let (cmd_tx, cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
+        tokio::spawn(accept_loop(listener, rx, Arc::default(), cmd_tx, Arc::new(|| {}), Arc::default()));
 
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
             .await
@@ -857,7 +945,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = watch::channel(Snapshot::default());
         let (cmd_tx, cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
+        tokio::spawn(accept_loop(listener, rx, Arc::default(), cmd_tx, Arc::new(|| {}), Arc::default()));
 
         let (mut asking, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
         let (mut bystander, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
@@ -882,5 +970,48 @@ mod tests {
         let other = tokio::time::timeout(Duration::from_millis(150), bystander.next()).await;
         assert!(other.is_err(), "bystander should not receive reply: {other:?}");
         drop(tx);
+    }
+
+    #[test]
+    fn lyrics_are_asked_for_and_ended() {
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics"}"#), Some(Cmd::Lyrics(true)));
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics","value":true}"#), Some(Cmd::Lyrics(true)));
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics","value":false}"#), Some(Cmd::Lyrics(false)));
+    }
+
+    #[tokio::test]
+    async fn only_clients_that_ask_get_lyrics() {
+        let mut remote = Remote::new();
+        // Counted as running, though the server below is this test's.
+        remote.stop = Some(oneshot::channel().0);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(accept_loop(listener, remote.state.subscribe(), remote.feeds.clone(), remote.cmd_tx.clone(), Arc::new(|| {}), Arc::default()));
+        let mut clients = Vec::new();
+        for ask in ["{}", r#"{"cmd":"lyrics"}"#] {
+            let (mut ws, _) = tokio_tungstenite::connect_async(&addr).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().to_text().unwrap().contains("up_next"));
+            ws.send(Message::text(ask)).await.unwrap();
+            clients.push(ws);
+        }
+        let until = async |ready: &dyn Fn() -> bool| {
+            tokio::time::timeout(Duration::from_secs(5), async { while !ready() { tokio::time::sleep(Duration::from_millis(5)).await } }).await.unwrap()
+        };
+        until(&|| remote.lyrics_asked() == 1 && remote.wants_lyrics()).await;
+        let made = |lyrics: &str| Lyrics { id: "v".into(), title: "Song".into(), artist: "Artist".into(), lyrics: lyrics.into() };
+        remote.publish_lyrics(made("[00:01.00]La"));
+        let got: Value = serde_json::from_str(clients[1].next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(got, serde_json::json!({ "event": "lyrics", "id": "v", "title": "Song", "artist": "Artist", "lyrics": "[00:01.00]La" }));
+        // Made again for another client, they don't go out twice to this one, and the
+        // client that didn't ask gets none: the next thing either hears is the state.
+        remote.publish_lyrics(made("[00:01.00]La"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        remote.publish(Snapshot { title: "Next".into(), ..Snapshot::default() });
+        for ws in &mut clients {
+            assert!(ws.next().await.unwrap().unwrap().to_text().unwrap().contains(r#""title":"Next""#));
+        }
+        // Once none wants them any more, the app needn't look for any.
+        clients[1].send(Message::text(r#"{"cmd":"lyrics","value":false}"#)).await.unwrap();
+        until(&|| !remote.wants_lyrics()).await;
     }
 }

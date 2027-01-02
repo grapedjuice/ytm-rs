@@ -16,6 +16,7 @@ recap-this-computer = Todos neste PC
 recap-play-story = Reproduzir a história
 recap-share-card = Cartão de compartilhamento
 recap-error = Não foi possível ler o histórico de reprodução
+recap-history-updating = O histórico de reprodução está sendo atualizado. Tente novamente em instantes.
 recap-empty = Nada foi tocado neste período ainda
 recap-empty-all = Nada foi tocado ainda
 recap-empty-desc = Seu Recap vai se preenchendo conforme você ouve neste computador. Uma música de 30 segundos ou mais conta como reprodução depois que você ouve metade dela ou 4 minutos.

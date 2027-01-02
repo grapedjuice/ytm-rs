@@ -91,8 +91,7 @@ fn run(rx: Receiver<Song>) {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-fn xml_escape(s: &str) -> String {
+pub fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {

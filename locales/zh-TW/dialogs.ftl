@@ -131,3 +131,4 @@ dialog-pair-phone-address =
         [one] 如果手機沒有列出這台電腦，請在那裡輸入這個位址：{ $address }
        *[other] 如果手機沒有列出這台電腦，請在那裡輸入其中一個位址：{ $address }
     }
+dialog-pair-phone-firewall = 如果手機連不上，可能是這部電腦的防火牆擋住了。請允許來自你網路的 TCP 連接埠 { $port }。

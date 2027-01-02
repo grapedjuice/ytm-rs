@@ -27,6 +27,11 @@ themes-installed = Geïnstalleerd
 themes-remove = Verwijderen
 themes-update-available = Update beschikbaar
 themes-import = Themabestand importeren
+themes-community = Thema's uit de community
+themes-popular = Populair
+themes-new = Nieuw
+themes-show-more = Meer tonen
+themes-all-installed = Je hebt al deze thema's al.
 themes-browse = Alle thema’s bekijken
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] { $count } downloads
     }
 themes-by-and-downloads = door { $name } · { $downloads }
+themes-by-and-age = door { $name } · { $age }
+themes-age-today = vandaag
+themes-age-yesterday = gisteren
+themes-age-days =
+    { $count ->
+        [one] { $count } dag geleden
+       *[other] { $count } dagen geleden
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } week geleden
+       *[other] { $count } weken geleden
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } maand geleden
+       *[other] { $count } maanden geleden
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } jaar geleden
+       *[other] { $count } jaar geleden
+    }
 themes-link-install = Dit thema installeren
 themes-applied = Thema { $name } toegepast
 themes-installed-toast = { $name } geïnstalleerd

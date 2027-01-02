@@ -4,6 +4,9 @@ dialog-clear-cache-title = 清除缓存？
 dialog-cache-freed-size = 这释放了 { $size }。
 dialog-clear-history-title = 清除收听记录？
 dialog-clear-history-body = 这台电脑上记下的每次播放都会删除，涵盖所有账户。此操作无法撤销。
+dialog-clear-recognized-title = 清空已识别的歌曲？
+dialog-clear-recognized-body = 您识别过的歌曲列表将从此计算机中删除。此操作无法撤销。
+dialog-clear-recognized = 清空已识别的歌曲
 dialog-cache-frees-space = 这可以释放空间。
 dialog-delete-playlist-title = 删除播放列表？
 dialog-delete-playlist = 删除播放列表
@@ -127,3 +130,4 @@ dialog-pair-phone-address =
         [one] 如果你的手机没有列出这台电脑，请在那里输入此地址：{ $address }
        *[other] 如果你的手机没有列出这台电脑，请在那里输入以下地址之一：{ $address }
     }
+dialog-pair-phone-firewall = 如果手机无法连接，可能是此计算机的防火墙阻止了连接。请允许来自您网络的 TCP 端口 { $port }。

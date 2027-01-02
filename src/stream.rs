@@ -50,6 +50,10 @@ const INIT_MAX: usize = 256 * 1024;
 /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
 /// a freshly resolved URL for the same video resumes the download.
 pub(crate) const MAX_REFRESHES: u32 = 2;
+/// The same for a visionOS file, whose fresh URL is made with a new visitor ID where there's
+/// one to be had: YouTube refuses the file to about one ID in three, so two would leave one
+/// listener in thirty without it.
+pub(crate) const VISIONOS_REFRESHES: u32 = 4;
 /// A prefetch only fetches this much (~10 s of audio at 256 kbps, two HLS segments)
 /// until playback actually opens it: enough to start at once, without holding a whole
 /// extra song in memory.
@@ -188,10 +192,24 @@ impl Drop for Shared {
 }
 
 /// Live HLS segments held at most (about a minute): a paused stream stops downloading there.
-const MAX_LIVE_SEGMENTS: usize = 12;
+pub(crate) const MAX_LIVE_SEGMENTS: usize = 12;
 
 /// How long a live playlist may go without listing anything new before it counts as failing.
 const LIVE_QUIET: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(60) };
+
+/// Where live audio playback is on the HLS broadcast timeline, for lip-syncing live video.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveSync {
+    pub seq: u64,
+    pub audio_pos: f64,
+    pub media_ts: Option<f64>,
+}
+
+pub(crate) struct LiveSegment {
+    pub seq: u64,
+    pub data: Bytes,
+    pub pts: Option<f64>,
+}
 
 /// Bounded queue of live HLS audio segments pushed by the playlist poller and consumed by `HlsSource`.
 pub struct LiveBuffer {
@@ -200,7 +218,8 @@ pub struct LiveBuffer {
 }
 
 struct LiveInner {
-    queue: std::collections::VecDeque<Bytes>,
+    queue: std::collections::VecDeque<LiveSegment>,
+    sync: Option<LiveSync>,
     ended: bool,
     cancelled: bool,
     error: Option<String>,
@@ -211,6 +230,7 @@ impl LiveBuffer {
         Self {
             inner: Mutex::new(LiveInner {
                 queue: std::collections::VecDeque::new(),
+                sync: None,
                 ended: false,
                 cancelled: false,
                 error: None,
@@ -219,13 +239,26 @@ impl LiveBuffer {
         }
     }
 
-    pub(crate) fn push(&self, data: Bytes) {
+    pub(crate) fn push_segment(&self, seq: u64, data: Bytes, pts: Option<f64>) {
         let mut inner = self.inner.lock().unwrap();
         if inner.cancelled || inner.ended {
             return;
         }
-        inner.queue.push_back(data);
+        inner.queue.push_back(LiveSegment { seq, data, pts });
         self.ready.notify_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push(&self, data: Bytes) {
+        self.push_segment(0, data, None);
+    }
+
+    pub(crate) fn set_sync(&self, sync: LiveSync) {
+        self.inner.lock().unwrap().sync = Some(sync);
+    }
+
+    pub fn sync(&self) -> Option<LiveSync> {
+        self.inner.lock().unwrap().sync
     }
 
     /// Holds all it should until some of it is played.
@@ -249,7 +282,7 @@ impl LiveBuffer {
     }
 
     /// Waits for and returns the next segment, `Ok(None)` when the broadcast ends, or `Err` on failure/cancel.
-    pub fn pop(&self) -> anyhow::Result<Option<Bytes>> {
+    pub(crate) fn pop_segment(&self) -> anyhow::Result<Option<LiveSegment>> {
         let mut inner = self.inner.lock().unwrap();
         loop {
             if inner.cancelled {
@@ -266,6 +299,12 @@ impl LiveBuffer {
             }
             inner = self.ready.wait(inner).unwrap();
         }
+    }
+
+    /// Waits for and returns the next segment's bytes, `Ok(None)` when the broadcast ends, or `Err` on failure/cancel.
+    #[cfg(test)]
+    pub fn pop(&self) -> anyhow::Result<Option<Bytes>> {
+        self.pop_segment().map(|o| o.map(|s| s.data))
     }
 }
 
@@ -613,7 +652,8 @@ impl Shared {
         self.inner.lock().unwrap().error.clone()
     }
 
-    /// The download failed on HTTP 403s that fresh URLs didn't get past.
+    /// The download failed on an HTTP 403, whether or not fresh URLs were refused too.
+    #[cfg(test)]
     pub fn refused(&self) -> bool {
         self.inner.lock().unwrap().refused
     }
@@ -987,7 +1027,13 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
     let own = matches!(&media, Media::Source { .. } | Media::Fragments { .. });
     let retries = if own { SOURCE_RETRIES } else { RETRIES };
     let gives_way = shared.gives_way.load(std::sync::atomic::Ordering::Acquire);
-    let most = if gives_way { 1 } else { MAX_REFRESHES };
+    let most = if gives_way {
+        1
+    } else if shared.visionos_file() {
+        VISIONOS_REFRESHES
+    } else {
+        MAX_REFRESHES
+    };
     let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments, most });
     let mut set = tokio::task::JoinSet::new();
     for _ in 0..WORKERS {
@@ -1121,7 +1167,7 @@ async fn run_live_hls(
     let LiveHls { mut media_url, media_sequence, mut target_duration_s, initial_segments, mut transport_stream } = live_hls;
     let fetch_seg = |client: reqwest::Client, url: String, ua: String, ts: bool| async move {
         let data = fetch(&client, &url, &ua, Range::Whole).await?;
-        if ts { crate::hls::unpack_audio(&data) } else { Ok(data) }
+        if ts { crate::hls::unpack_audio_with_pts(&data) } else { Ok((data, None)) }
     };
     let mut next_seq = media_sequence;
     for url in initial_segments {
@@ -1130,8 +1176,8 @@ async fn run_live_hls(
             r = fetch_seg(http.clone(), url, ua.clone(), transport_stream) => r,
         };
         match res {
-            Ok(data) => {
-                live.push(data);
+            Ok((data, pts)) => {
+                live.push_segment(next_seq, data, pts);
                 next_seq += 1;
             }
             // Asked for again below.
@@ -1250,9 +1296,9 @@ async fn run_live_hls(
                 r = fetch_seg(http.clone(), url.clone(), ua.clone(), transport_stream) => r,
             };
             match res {
-                Ok(data) => {
+                Ok((data, pts)) => {
                     consecutive_seg_failures = 0;
-                    live.push(data);
+                    live.push_segment(seq, data, pts);
                     next_seq = seq + 1;
                 }
                 Err(e) => {
@@ -1305,7 +1351,7 @@ async fn run_live_hls(
 
 /// The segment to go on from, `next` so far, where a live playlist now lists `len` from
 /// `first`. A broadcast that restarts counts from the beginning again: its last few then.
-fn resumes_at(next: u64, first: u64, len: u64) -> u64 {
+pub(crate) fn resumes_at(next: u64, first: u64, len: u64) -> u64 {
     let end = first + len;
     // One that's only a little behind is an older copy of the same playlist, and one
     // without any says nothing.
@@ -1342,8 +1388,8 @@ impl std::error::Error for SimulatedRefusal {}
 static FAIL_FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
 /// Dev hook: YTM_STREAM_REFUSE=<block> answers every file stream's ranges from that
-/// block on with HTTP 403, fresh URLs too, as YouTube does past 1 MiB (in block 4) where
-/// it wants a PO token for the visionOS player's URLs. HLS segments get through.
+/// block on with HTTP 403, fresh URLs too, as YouTube does past 1 MiB (in block 4) for the
+/// visionOS player's URLs with some visitor IDs. HLS segments get through.
 static REFUSE_FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
 pub fn init_dev_hooks() {
@@ -2835,20 +2881,28 @@ mod tests {
             }
         });
         let told = Arc::new(AtomicUsize::new(0));
-        let shared = super::Shared::new(1, 0, None, false, false);
-        shared.on_refused({
-            let told = told.clone();
-            move |for_good| {
-                assert!(for_good);
-                told.fetch_add(1, Ordering::Relaxed);
-            }
-        });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(refresh.clone()));
-        tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
-        assert!(shared.refused() && shared.refusal_told());
-        assert_eq!(refreshes.load(Ordering::Relaxed), super::MAX_REFRESHES as usize);
-        assert_eq!(told.load(Ordering::Relaxed), 1);
+        // A visionOS file gets more fresh URLs than others: each may come with a new visitor ID.
+        for (visionos, most) in [(true, super::VISIONOS_REFRESHES), (false, super::MAX_REFRESHES)] {
+            refreshes.store(0, Ordering::Relaxed);
+            told.store(0, Ordering::Relaxed);
+            let shared = super::Shared::new(1, 0, None, false, false);
+            if visionos {
+                shared.mark_visionos_file();
+            }
+            shared.on_refused({
+                let told = told.clone();
+                move |for_good| {
+                    assert!(for_good);
+                    told.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(refresh.clone()));
+            tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
+            assert!(shared.refused() && shared.refusal_told());
+            assert_eq!(refreshes.load(Ordering::Relaxed), most as usize);
+            assert_eq!(told.load(Ordering::Relaxed), 1);
+        }
 
         // A refresh that fails says nothing of the source: refused, but not on record.
         let failing: super::Refresh = Arc::new(|| Box::pin(async { Err(anyhow::anyhow!("resolver timed out")) }));

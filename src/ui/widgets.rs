@@ -417,6 +417,17 @@ fn explicit_badge_after(ui: &Ui, r: Rect, font_px: f32, color: Color32) -> Rect 
     b
 }
 
+/// An album's E goes on the subtitle, leaving its title's width alone. Returns the
+/// space to leave before the text.
+pub fn album_badge_before(ui: &Ui, pos: Pos2, explicit: bool, font: &egui::FontId, color: Color32) -> f32 {
+    if !explicit { return 0.0; }
+    let (_, gap) = explicit_badge_size(ui, font.size);
+    let line = ui.fonts_mut(|f| f.row_height(font));
+    let before = Rect::from_center_size(pos2(pos.x - gap, pos.y + line / 2.0), Vec2::ZERO);
+    explicit_badge_after(ui, before, font.size, color);
+    explicit_badge_width(ui, font.size)
+}
+
 /// A title too long for one line of `width`, wrapped onto at most `rows` with each line
 /// aligned to `align`. `None` when it fits on one, or there's no room for more:
 /// [`title_at`] has it then.
@@ -546,6 +557,11 @@ pub fn song_name(title: &str, explicit: bool) -> std::borrow::Cow<'_, str> {
     if explicit { crate::tr!("player-song-explicit", title = title).into() } else { title.into() }
 }
 
+/// What a screen reader calls a card: its title, and an album's explicit badge.
+pub fn card_name(c: &Card) -> std::borrow::Cow<'_, str> {
+    if c.album_explicit { crate::tr!("ui-album-explicit", title = c.title.as_str()).into() } else { c.title.as_str().into() }
+}
+
 /// Single-line text whose artist names are links: underlined on hover, and a click
 /// opens the artist's page. Names without a channel id stay plain text.
 #[allow(clippy::too_many_arguments)]
@@ -654,15 +670,12 @@ fn has_namesake(links: &[Link], i: usize) -> bool {
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     // A theme's own icon for it. Most have none.
-    if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
+    if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color)) {
         return;
     }
+    let glyph = if glyph == theme::icon::PLAYLIST { theme::icon::LIST_MUSIC } else { glyph };
     if glyph == theme::icon::CHART {
         super::vector::lucide(ui, super::vector::CHART, center, size, color);
-        return;
-    }
-    if glyph == theme::icon::WAVEFORM {
-        super::vector::lucide(ui, super::vector::WAVEFORM, center, size, color);
         return;
     }
     if glyph == theme::icon::BAN {
@@ -699,6 +712,16 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
 /// Heart drawn from its parametric curve: an outline, filled by `fill` (0..1). The
 /// icon font only has the outline, and a liked song needs to read at a glance.
 pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32) {
+    heart_as(ui, center, size, fill, outline, fill_color, fill > 0.0);
+}
+
+/// [`heart`], with whether it's a like that's been given: an empty one in a song row fills too,
+/// under the pointer.
+fn heart_as(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32, liked: bool) {
+    let inside = (fill > 0.0).then(|| fill_color.gamma_multiply(fill.min(1.0)));
+    if super::vector::paint_rating(ui, "like", center, size * 1.2, outline, inside, liked) {
+        return;
+    }
     if fill > 0.0 {
         super::vector::heart(ui, center, size, true, theme::with_alpha(fill_color, fill * fill_color.a() as f32 / 255.0));
     }
@@ -810,6 +833,9 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
 
 /// A font icon turned about its middle.
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
+    if super::vector::name_of(glyph).is_some_and(|name| super::vector::paint_hovered(ui, name, center, size * 1.1, color)) {
+        return;
+    }
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
     let ink = if g.mesh_bounds.is_positive() { g.mesh_bounds.center().to_vec2() } else { g.size() / 2.0 };
     let angle = degrees.to_radians();
@@ -907,7 +933,10 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Optio
         draw(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, fg);
         x += icon_w;
     } else if let Some(g) = glyph {
-        icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
+        let at = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
+        if !super::vector::paint_living(ui, resp.id, resp.hovered(), g, at, 17.0 * 1.1, fg) {
+            icon_at(ui, at, g, 17.0, fg);
+        }
         x += icon_w;
     }
     if labelled {
@@ -1033,7 +1062,7 @@ pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// The size to fetch an image at for `px` pixels: rounded up to a few fixed steps, so
 /// resizing the window doesn't fetch a new size every frame and small covers (rows,
 /// sidebar, player bar) share one download.
-fn fetch_px(px: u32) -> u32 {
+pub(super) fn fetch_px(px: u32) -> u32 {
     const STEPS: [u32; 9] = [60, 120, 180, 240, 360, 544, 720, 960, 1200];
     STEPS.into_iter().find(|&s| s >= px).unwrap_or(1200)
 }
@@ -1358,6 +1387,7 @@ fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f3
 
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
+        super::prefetch::cover(ui, rect, thumbs, px, wide);
         return true;
     }
     let px = fetch_px(px);
@@ -1547,9 +1577,12 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let height = img_h + card_caption_height(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
+        // The size the picture is then drawn at, or it would be fetched twice.
+        let across = if wide { width.max(img_h) } else { width };
+        super::prefetch::cover(ui, rect, &c.thumbs, (across * ui.ctx().pixels_per_point()) as u32, wide);
         return;
     }
-    let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, &card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
@@ -1645,7 +1678,11 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if mark_w > 0.0 {
         download_mark(ui, rect.left(), sub_y + CARD_SUBTITLE_CENTER, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
+    let font = theme::regular(13.0);
+    let color = theme::with_alpha(theme::text_dim(), cl.subtitle_alpha);
+    let pos = pos2(rect.left() + mark_w, sub_y);
+    let badge_w = album_badge_before(ui, pos, c.album_explicit, &font, color);
+    linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, width - 36.0 - mark_w - badge_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + CARD_SUBTITLE_CENTER), Vec2::splat(CARD_MENU_SIZE));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
@@ -1987,6 +2024,13 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// [`menu_choice`] with a tooltip under it.
+pub fn menu_choice_hint(ui: &mut Ui, label: &str, on: bool, hint: &str) -> bool {
+    let (resp, picked) = menu_row_at(ui, on.then_some(icon::CHECK), label, false, None, false);
+    resp.on_hover_text(hint);
+    picked
+}
+
 /// A menu row with only its label: no icon, and no arrow in its place.
 pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
     menu_row(ui, None, label, false, None)
@@ -2073,7 +2117,9 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
             super::ratings::unlike_hint(ui, &response);
         }
     } else if let Some(glyph) = glyph {
-        icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
+        if !super::vector::paint_living(ui, response.id, response.hovered(), glyph, pos2(icon_x, rect.center().y), 16.0 * 1.1, color) {
+            icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
+        }
     } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
@@ -2173,8 +2219,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             acts.push(act);
         }
     }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle
+    // (an upload's and an episode's don't), or that a search sent signed out found while
+    // signed in, whose toggle is looked up once it's saved.
     if let Some(saved) = super::saved::song(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
@@ -2415,6 +2462,9 @@ pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
 
 /// Round button glyph: pause bars while `active` is playing, otherwise a play triangle.
 pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: bool) {
+    if playing && super::vector::paint_hovered(ui, "pause", center, r * 2.7, color) {
+        return;
+    }
     if playing {
         for dx in [-0.45, 0.45] {
             let bar = Rect::from_center_size(center + vec2(dx * r, 0.0), vec2(r * 0.42, r * 1.7));
@@ -2428,6 +2478,9 @@ pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: 
 /// A play triangle `r` tall each way from `center`, with its centroid (not its box) there,
 /// so in a round button it looks centred rather than leaning left.
 pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
+    if super::vector::paint_hovered(ui, "play", center, r * 2.9, color) {
+        return;
+    }
     let pts = vec![
         center + vec2(-r * 0.6 + r / 15.0, -r),
         center + vec2(r + r / 15.0, 0.0),
@@ -2437,6 +2490,9 @@ pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
 }
 
 pub fn pause_bars(ui: &Ui, center: Pos2, r: f32, color: Color32) {
+    if super::vector::paint_hovered(ui, "pause", center, r * 2.7, color) {
+        return;
+    }
     for dx in [-r * 0.45, r * 0.45] {
         let bar = Rect::from_center_size(center + vec2(dx, 0.0), vec2(r * 0.42, r * 1.7));
         ui.painter().rect_filled(bar, 1.5, color);
@@ -2792,7 +2848,7 @@ const TEN_HOURS: u32 = 36_000;
 
 /// A song row's duration column: room for "59:59" and "9:59:59", and a little more for a
 /// length of ten hours or more ("10:00:00"), which would run into the like button.
-fn time_col_w(secs: u32) -> f32 {
+pub(super) fn time_col_w(secs: u32) -> f32 {
     if secs >= TEN_HOURS { 64.0 } else { 52.0 }
 }
 
@@ -2802,18 +2858,37 @@ fn row_duration_width(dur_w: f32, queue_remove: bool) -> f32 {
     if queue_remove { dur_w.max(time_col_w(0)) } else { dur_w }
 }
 
-/// A list's `RowOpts::dur_w`: room for its longest duration, the same on every row so its
-/// columns line up, and none when no song has one, so titles aren't cut off by an empty gap
-/// after the like button (#1092).
-pub fn list_dur_w<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
+fn live_pill_col_w(ui: &Ui, kind: crate::model::LiveKind) -> f32 {
+    (live_pill_size(ui, kind, theme::bold(10.0)).x + 12.0).ceil()
+}
+
+fn list_dur_w_with<'a>(tracks: impl IntoIterator<Item = &'a Track>, badge_w: impl Fn(crate::model::LiveKind) -> f32) -> f32 {
     let mut w = 0.0_f32;
-    for d in tracks.into_iter().filter_map(|t| t.duration) {
-        w = w.max(time_col_w(d));
-        if d >= TEN_HOURS {
-            break;
+    let (mut saw_live, mut saw_station) = (false, false);
+    for t in tracks {
+        if let Some(d) = t.duration {
+            w = w.max(time_col_w(d));
+        }
+        match t.live {
+            Some(crate::model::LiveKind::Live) => saw_live = true,
+            Some(crate::model::LiveKind::Station) => saw_station = true,
+            None => {}
         }
     }
+    if saw_live {
+        w = w.max(badge_w(crate::model::LiveKind::Live));
+    }
+    if saw_station {
+        w = w.max(badge_w(crate::model::LiveKind::Station));
+    }
     w
+}
+
+/// A list's `RowOpts::dur_w`: room for its longest duration or live badge label, the same on
+/// every row so its columns line up, and none when no song has one, so titles aren't cut off
+/// by an empty gap after the like button (#1092).
+pub fn list_dur_w<'a>(ui: &Ui, tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
+    list_dur_w_with(tracks, |kind| live_pill_col_w(ui, kind))
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
@@ -2834,6 +2909,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
     try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
+        if o.number.is_none() {
+            super::prefetch::cover(ui, rect, &t.thumbs, (rl.thumb_px * ui.ctx().pixels_per_point()) as u32, false);
+        }
         return base;
     }
     // While dragging, only the drop place should show. Not from the press: the row's drag
@@ -2843,7 +2921,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
+    let mut dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
+    if let Some(kind) = t.live {
+        dur_w = dur_w.max(live_pill_col_w(ui, kind));
+    }
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -3089,10 +3170,13 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
                 // The heart itself shows the pointer's on it: an empty one fills grey, as a
                 // ring of colour round it looked like part of the row (#505).
                 let ink = if !highlighted { dim } else if theme::light() { theme::text() } else { Color32::WHITE };
-                let fill = if rating == SongRating::Like { ink } else { theme::text_dim() };
-                // The pointer only: keyboard focus has its ring, and a filled heart would read as liked.
-                let filled = if rating == SongRating::Like || button.hovered() { 1.0 } else { 0.0 };
-                super::ratings::unlike_heart(ui, slot.center(), 14.0, filled, ink, fill, gesture.progress);
+                if rating == SongRating::Like {
+                    super::ratings::unlike_heart(ui, slot.center(), 14.0, 1.0, ink, ink, gesture.progress);
+                } else {
+                    // The pointer only: keyboard focus has its ring, and a filled heart would read as liked.
+                    let filled = if button.hovered() { 1.0 } else { 0.0 };
+                    heart_as(ui, slot.center(), 14.0, filled, ink, theme::text_dim(), false);
+                }
             }
             focus_ring(ui, &button, slot, 13.0);
         }
@@ -3128,7 +3212,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             }
         }
         None => {
-            if let Some(d) = t.duration {
+            if let Some(kind) = t.live {
+                live_pill_at(ui, pos2(right, cy), Align2::RIGHT_CENTER, kind, theme::bold(10.0));
+            } else if let Some(d) = t.duration {
                 digits_at(ui, pos2(right, cy), &super::fmt_time(d), theme::regular(13.0), dim);
             }
         }
@@ -3229,24 +3315,48 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     rect
 }
 
-/// Size of the `● LIVE` indicator drawn by [`live_badge_at`].
-pub fn live_badge_size(ui: &Ui, font: egui::FontId) -> Vec2 {
+fn live_label(kind: crate::model::LiveKind) -> &'static str {
+    match kind {
+        crate::model::LiveKind::Live => tr!("player-live"),
+        crate::model::LiveKind::Station => tr!("player-station"),
+    }
+}
+
+/// Size of the `● LIVE` / `● STATION` indicator drawn by [`live_badge_at`].
+pub fn live_badge_size(ui: &Ui, kind: crate::model::LiveKind, font: egui::FontId) -> Vec2 {
     let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
     let gap = (font.size * 0.38).clamp(4.0, 6.0);
-    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, Color32::PLACEHOLDER);
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::PLACEHOLDER);
     vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0))
 }
 
-/// A compact `● LIVE` indicator anchored at `pos` with `align`.
-pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, font: egui::FontId, color: Color32) -> Rect {
+/// A compact `● LIVE` or `● STATION` indicator anchored at `pos` with `align`.
+pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, kind: crate::model::LiveKind, font: egui::FontId, color: Color32) -> Rect {
     let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
     let gap = (font.size * 0.38).clamp(4.0, 6.0);
-    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, color);
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, color);
     let size = vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0));
     let rect = align.anchor_size(pos, size);
     let dot = pos2(rect.left() + dot_r, rect.center().y);
     ui.painter().circle_filled(dot, dot_r, theme::RED);
     ui.painter().galley(pos2(rect.left() + dot_r * 2.0 + gap, rect.center().y - g.size().y / 2.0), g, color);
+    rect
+}
+
+const LIVE_PILL_PAD: Vec2 = vec2(5.0, 2.0);
+
+/// Size of the red `LIVE` or `STATION` box badge drawn by [`live_pill_at`].
+pub fn live_pill_size(ui: &Ui, kind: crate::model::LiveKind, font: egui::FontId) -> Vec2 {
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::PLACEHOLDER);
+    g.size() + LIVE_PILL_PAD * 2.0
+}
+
+/// A red `LIVE` or `STATION` box badge for search rows, cards, and queue entries.
+pub fn live_pill_at(ui: &Ui, pos: Pos2, align: Align2, kind: crate::model::LiveKind, font: egui::FontId) -> Rect {
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::WHITE);
+    let rect = align.anchor_size(pos, g.size() + LIVE_PILL_PAD * 2.0);
+    ui.painter().rect_filled(rect, 3.0, theme::RED);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
     rect
 }
 
@@ -3672,7 +3782,7 @@ fn scroll_strip<R>(
         let fade = EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: layout.fade(clip.left() - start), band: 4.0 };
         let first = ui.painter().add(egui::Shape::Noop);
         ui.ctx().data_mut(|d| d.insert_temp(shelf_fade_id(), fade));
-        let inner = add(ui);
+        let inner = super::prefetch::shelf(&ui.ctx().clone(), sid.with("prefetch"), current, || add(ui));
         ui.ctx().data_mut(|d| d.remove::<EdgeFade>(shelf_fade_id()));
         fade.apply(ui.ctx(), ui.layer_id(), first);
         inner
@@ -4867,7 +4977,7 @@ mod not_interested_tests {
     /// `tokens` left by Home (`None`: another page).
     fn sent(target: Target, tokens: Option<&[(&str, &str)]>) -> Vec<(Target, String)> {
         let ctx = egui::Context::default();
-        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None, album_explicit: false };
         let tokens: Option<NotInterested> = tokens.map(|t| std::sync::Arc::new(t.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()));
         let mut acts = Vec::new();
         let mut time = 0.0;
@@ -5931,19 +6041,40 @@ mod artist_column_tests {
 
     #[test]
     fn a_list_with_some_durations_keeps_its_columns_lined_up() {
-        use crate::model::Track;
+        use crate::model::{LiveKind, Track};
         let timed = Track { duration: Some(200), ..Track::default() };
         let untimed = Track { duration: None, ..Track::default() };
         let long = Track { duration: Some(36_000), ..Track::default() };
+        let live = Track { live: Some(LiveKind::Live), ..Track::default() };
+        let badge_w = |kind| match kind {
+            LiveKind::Live => 88.0,
+            LiveKind::Station => 72.0,
+        };
         // Any song with a duration: every row keeps the space, so the album column lines up.
-        assert_eq!(super::list_dur_w([&timed, &untimed]), 52.0);
-        assert_eq!(super::list_dur_w([&untimed, &timed]), 52.0);
+        assert_eq!(super::list_dur_w_with([&timed, &untimed], badge_w), 52.0);
+        assert_eq!(super::list_dur_w_with([&untimed, &timed], badge_w), 52.0);
         // One of ten hours or more: every row gets its wider column, before it or after.
-        assert_eq!(super::list_dur_w([&timed, &long, &untimed]), 64.0);
-        assert_eq!(super::list_dur_w([&long, &timed]), 64.0);
+        assert_eq!(super::list_dur_w_with([&timed, &long, &untimed], badge_w), 64.0);
+        assert_eq!(super::list_dur_w_with([&long, &timed], badge_w), 64.0);
+        // A wider localized live badge after a 10+ hour track is still measured.
+        assert_eq!(super::list_dur_w_with([&long, &live], badge_w), 88.0);
         // None has one (the home page's songs with play counts): no row keeps it.
-        assert_eq!(super::list_dur_w([&untimed, &untimed]), 0.0);
-        assert_eq!(super::list_dur_w(std::iter::empty::<&Track>()), 0.0);
+        assert_eq!(super::list_dur_w_with([&untimed, &untimed], badge_w), 0.0);
+        assert_eq!(super::list_dur_w_with(std::iter::empty::<&Track>(), badge_w), 0.0);
+    }
+
+    #[test]
+    fn live_badge_column_fits_rendered_label() {
+        use crate::model::{LiveKind, Track};
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0))), ..Default::default() };
+        let live = Track { live: Some(LiveKind::Live), ..Track::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let col = super::list_dur_w(ui, [&live]);
+            let pill = super::live_pill_size(ui, LiveKind::Live, super::theme::bold(10.0)).x;
+            assert!(col >= pill + 12.0, "col={col}, pill={pill}");
+        });
+        out.textures_delta.clear();
     }
 }
 

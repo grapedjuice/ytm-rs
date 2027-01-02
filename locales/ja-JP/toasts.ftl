@@ -23,6 +23,8 @@ cast-refused = 再生を開始できません（ステレオペアやグルー�
 cast-unreachable = このパソコンに接続できませんでした（ファイアウォールがブロックしている可能性があります）
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Chromecast スピーカーとの接続が切れました
+dlna-refused = このコンピューターからの再生を拒否しました（画面に確認が表示された場合はそちらで許可してください）
+dlna-lost = DLNA スピーカーの再生が停止しました
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

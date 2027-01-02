@@ -1,6 +1,6 @@
 //! Starting, talking to and stopping the Sing worker (`worker.rs`). One worker at a time,
 //! shared by every song that needs vocals. A worker that crashes, hangs (a GPU reset) or
-//! can't start on the GPU is replaced by one on the CPU, which is remembered.
+//! can't start on the GPU is replaced by one on the CPU, which this version remembers.
 
 use std::io::{BufReader, BufWriter};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -78,6 +78,17 @@ impl Client {
     /// Stop the worker, giving back all its memory. The next segment starts another.
     pub fn stop(&mut self) {
         self.conn = None;
+    }
+
+    /// Go back to the GPU after it failed: the next segment starts a worker there. `false`:
+    /// it wasn't off the GPU, or there's none to go back to.
+    pub fn try_gpu(&mut self) -> bool {
+        let off = self.ep() != self.preferred;
+        if off {
+            self.cpu = false;
+            self.conn = None;
+        }
+        off
     }
 
     fn fall_back(&mut self, e: &anyhow::Error) {
@@ -362,6 +373,24 @@ mod tests {
         let mut c = Client::new(spawn, Ep::DirectMl, true, Box::new(|| {}));
         c.separate(44_100, &[0.0], &[0.0], &|| true).unwrap();
         assert_eq!(*s.lock().unwrap(), [Ep::Cpu]);
+    }
+
+    #[test]
+    fn the_gpu_can_be_tried_again() {
+        let (mut c, spawned, fallbacks) = client(Some(Some(1)), false);
+        for _ in 0..3 {
+            c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
+        }
+        assert_eq!(c.ep(), Ep::Cpu);
+        assert!(c.try_gpu());
+        c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
+        assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu, Ep::DirectMl]);
+        // A working worker on the GPU is left alone, and another failure counts again.
+        assert!(!c.try_gpu());
+        assert!(c.running());
+        c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
+        assert_eq!(c.ep(), Ep::Cpu);
+        assert_eq!(fallbacks.load(Ordering::Relaxed), 2);
     }
 
     #[test]

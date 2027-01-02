@@ -70,6 +70,7 @@ nav-showing-results-for = Showing results for { $query }
 nav-did-you-mean = Did you mean { $query }?
 nav-show-all = Show all
 nav-albums-singles = Albums & singles
+nav-other-versions = Other versions
 nav-from-library = From your library
 nav-featured-on = Featured on
 nav-similar-artists = Fans might also like

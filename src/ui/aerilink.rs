@@ -177,11 +177,17 @@ struct PlaysHere {
     changes: u64,
 }
 
+/// How long to wait before reading the history again while it is still being updated to the
+/// current schema by its writer.
+const PLAYS_RETRY: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 enum PlaysRead {
     #[default]
     Unread,
-    Reading(Receiver<Result<PlaysHere, ()>>),
+    Reading(Receiver<Result<PlaysHere, ReadFailed>>),
+    /// The history is still being updated to the current schema: read again after a moment.
+    Pending(Instant),
     Ready(PlaysHere),
     /// The history can't be read, so its plays are left out of it all until the next start.
     Lost,
@@ -535,8 +541,12 @@ impl App {
         self.tell_new_phones();
         // Nor does anything draw one when the sources or the plays have been read, which is in a moment.
         let waiting = !self.phones.held.is_empty() || self.phones.connected.iter().any(|p| p.untold.contains(&Kind::Sources) || p.untold.contains(&Kind::Plays));
+        let pending = matches!(&self.phones.plays, PlaysRead::Pending(at) if Instant::now() < *at);
         if waiting && !crate::sources::loaded() {
             ctx.request_repaint_after(Duration::from_millis(500));
+        } else if pending {
+            // The history is still being updated: look at it again when the wait is over.
+            ctx.request_repaint_after(PLAYS_RETRY);
         }
         if let Some(name) = self.phones.place.late(Instant::now()) {
             self.didnt_come(&name);
@@ -1124,19 +1134,25 @@ impl App {
         let read = match &mut self.phones.plays {
             PlaysRead::Reading(read) => match read.try_recv() {
                 Ok(Ok(here)) => Some(Ok(here)),
-                Ok(Err(())) => {
+                Ok(Err(ReadFailed::Migrating)) => Some(Err(ReadFailed::Migrating)),
+                Ok(Err(ReadFailed::Unreadable)) => {
                     log::warn!("link: the history can't be read, so its plays aren't kept the same with a phone until the next start");
-                    Some(Err(()))
+                    Some(Err(ReadFailed::Unreadable))
                 }
                 Err(TryRecvError::Empty) => return None,
                 // As if it couldn't be read.
-                Err(TryRecvError::Disconnected) => Some(Err(())),
+                Err(TryRecvError::Disconnected) => Some(Err(ReadFailed::Unreadable)),
             },
+            PlaysRead::Pending(at) if Instant::now() < *at => return None,
             _ => None,
         };
         match read {
             Some(Ok(here)) => self.phones.plays = PlaysRead::Ready(here),
-            Some(Err(())) => self.phones.plays = PlaysRead::Lost,
+            Some(Err(ReadFailed::Migrating)) => {
+                self.phones.plays = PlaysRead::Pending(Instant::now() + PLAYS_RETRY);
+                return None;
+            }
+            Some(Err(ReadFailed::Unreadable)) => self.phones.plays = PlaysRead::Lost,
             None => {}
         }
         let fresh = matches!(&self.phones.plays, PlaysRead::Ready(here) if here.changes == changes);
@@ -1555,12 +1571,13 @@ impl App {
     }
 
     /// Everything kept the same with the phones is looked at now, and each of them told all
-    /// there is of it, so that it asks for whatever it hasn't got.
-    fn sync_now(&mut self) {
+    /// there is of it, so that it asks for whatever it hasn't got. False with no phone
+    /// connected: then none was told.
+    fn sync_now(&mut self) -> bool {
         for kind in Kind::ALL {
             self.look_for_changes(kind);
         }
-        let Some(ledger) = self.phones.ledger.as_ref() else { return };
+        let Some(ledger) = self.phones.ledger.as_ref() else { return false };
         for p in &self.phones.connected {
             for kind in Kind::ALL {
                 if !p.kinds.contains(&kind) || p.untold.contains(&kind) {
@@ -1574,6 +1591,8 @@ impl App {
                 self.phones.send_times(p.serial, kind, &times);
             }
         }
+        // One that just connected may be skipped above: `tell_new_phones` tells it.
+        !self.phones.connected.is_empty()
     }
 }
 
@@ -1599,9 +1618,21 @@ fn setting_values((switches, secs): Settings) -> BTreeMap<String, Value> {
 /// The history's plays as they're kept the same with a phone, or why they can't be read. For a
 /// thread of its own: reading a long history takes a moment. `changes` is which change of them
 /// they're as of, so that what changed while they were being read is looked at again.
-fn read_plays(dir: &Path, changes: u64) -> Result<PlaysHere, ()> {
+/// Why the history's plays couldn't be read.
+enum ReadFailed {
+    /// Still being updated to the current schema: try again shortly.
+    Migrating,
+    /// Can't be read: left out until the next start.
+    Unreadable,
+}
+
+fn read_plays(dir: &Path, changes: u64) -> Result<PlaysHere, ReadFailed> {
     let plays = crate::history::plays(dir).map_err(|e| {
+        if e.downcast_ref::<crate::history::Migrating>().is_some() {
+            return ReadFailed::Migrating;
+        }
         log::warn!("link: the history can't be read: {e:#}");
+        ReadFailed::Unreadable
     })?;
     Ok(play_items(plays.unwrap_or_default(), changes))
 }
@@ -1754,8 +1785,8 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                 sync = pill(ui, tr!("settings-link-sync"), None, false).clicked();
             });
             if sync {
-                app.sync_now();
-                app.toast(tr!("settings-link-sync-done"));
+                let done = if app.sync_now() { tr!("settings-link-sync-done") } else { tr!("settings-link-sync-none") };
+                app.toast(done);
             }
         }
     });
@@ -1982,7 +2013,7 @@ mod tests {
     #[test]
     fn the_plays_go_over_by_their_id_and_their_hash() {
         let play = |id: &str, at: u64| crate::history::Play {
-            song: crate::history::Song { id: id.into(), title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
+            song: crate::history::Song { id: id.into(), listed: None, title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
             started_ms: at,
             utc_offset_min: 0,
             heard_ms: 100_000,

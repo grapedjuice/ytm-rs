@@ -2,19 +2,19 @@
 
 transfer-current-pick = Mevcut seçim
 
-transfer-title = Spotify'den aktarım
+transfer-title = Spotify’dan aktarım
 transfer-back-settings = Ayarlara Dön
 transfer-intro = Beğendiğiniz Şarkıları veya herhangi bir çalma listesini YouTube Music'ye kopyalayın. Arka planda çalışır, böylece dinlemeye devam edebilirsiniz.
-transfer-youtube-sign-in = Önce YouTube Music'de oturum açın
+transfer-youtube-sign-in = Önce YouTube Music’te oturum açın
 transfer-youtube-account = Şarkılar YouTube Music hesabınıza giriyor.
 transfer-go-settings = Ayarlar'a gidin
 transfer-pick-up = “{ $name }”yi durduğu yerden alın
 transfer-discard = At
 transfer-resume = Devam Et
-transfer-empty-library = Spotify kitaplığınızda oynatma listesi yok.
+transfer-empty-library = Spotify kitaplığınızda çalma listesi yok.
 transfer-loading-library = Spotify kitaplığınız okunuyor…
-transfer-spotify-sign-in-desc = Çalma listeleriniz ve Beğendiğiniz Şarkılar arasından seçim yapmak için Spotify'de oturum açın. Herkese açık oynatma listeleri oturum açmadan çalışır: aşağıya bir bağlantı yapıştırın.
-transfer-paste-link = Veya herhangi bir oynatma listesi bağlantısını yapıştırın
+transfer-spotify-sign-in-desc = Çalma listeleriniz ve Beğendiğiniz Şarkılar arasından seçim yapmak için Spotify’da oturum açın. Herkese açık çalma listeleri oturum açmadan çalışır: aşağıya bir bağlantı yapıştırın.
+transfer-paste-link = Veya herhangi bir çalma listesi bağlantısını yapıştırın
 transfer-looking-up = Bakıyorum…
 transfer-start = Aktarımı başlat
 transfer-sign-in-liked = Beğendiğiniz Şarkıları kopyalamak için Spotify'de oturum açın.
@@ -28,7 +28,7 @@ transfer-batch-pending = { $count ->
     [one] 1 aktarım sırada
    *[other] { $count } aktarım sırada
     }
-transfer-playlist = Oynatma listesi
+transfer-playlist = Çalma listesi
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Beğenilen Şarkılar
 # The steps' headings, shown in capitals after their number.
@@ -42,7 +42,7 @@ transfer-credential-storage = Oturum açma işlemi Windows Kimlik Bilgisi Yönet
 transfer-credential-storage-system = Oturum açma bilgisi sistemin anahtarlığında saklanır; kullanılamazsa yalnızca sizin okuyabileceğiniz bir dosyada.
 transfer-checking-sign-in = Oturum açma bilgileriniz kontrol ediliyor…
 transfer-private-sign-in = Beğenilen Şarkılar ve özel çalma listeleri için gereklidir. Herkese açık çalma listeleri bu olmadan çalışır.
-transfer-sign-in-spotify = Spotify'de oturum açın
+transfer-sign-in-spotify = Spotify’da oturum açın
 transfer-sp-dc-desc = Tarayıcınızda open.spotify.com sitesinden sp_dc çerezini yapıştırın.
 transfer-paste-sp-dc = sp_dc çerezini yapıştır
 transfer-sp-dc-instructions = Tarayıcınızda open.spotify.com sitesini açın ve geliştirici araçlarını açın (F12 veya Mac'te ⌥⌘I). Application (Firefox'ta Storage) › Cookies altında sp_dc değerini kopyalayın.
@@ -62,7 +62,7 @@ transfer-progress-background = Dinlemeye devam edin veya istediğiniz yere göz 
 transfer-check-count = Parçaları kontrol et ({ $count })
 transfer-rate-limited = YouTube Music istekleri sınırlıyor; bir an önce devam ediyorum
 transfer-read-from-spotify = Spotify'den okuyun
-transfer-search-youtube = YouTube Music'yi arayın
+transfer-search-youtube = YouTube Music’te ara
 transfer-check-doubtful = Şüpheli şarkıları kontrol edin
 transfer-create-playlist = Çalma listesi oluştur
 transfer-matched = Eşleşti
@@ -74,7 +74,7 @@ transfer-all = Hepsi
 transfer-cancelled = Transfer iptal edildi
 transfer-searching = Aranıyor…
 transfer-skipped = Atlandı
-transfer-play-match = Bu maçı oyna
+transfer-play-match = Eşleşen şarkıyı çal
 transfer-no-result = Sonuç yok
 transfer-reviewed = Her şey kontrol edildi
 transfer-review-intro = Bunlar net bir şekilde eşleşmedi. Doğru olanı seçin, atlayın veya mevcut seçimi koruyun. Oynatmak için bir kapağa tıklayın.
@@ -128,7 +128,7 @@ transfer-checking-liked = Beğenilen Müzikler kontrol ediliyor
 transfer-waiting-for-likes = uygulamada değiştirilen beğenilerin bitmesi bekleniyor
 transfer-adding = Ekleniyor
 transfer-local-file = yerel dosya
-transfer-on-spotify-index = Spotify'de · { $current } veya { $total }'de
+transfer-on-spotify-index = Spotify · { $current } / { $total }
 transfer-pick-youtube-match = YouTube Music'de doğru olanı seçin
 transfer-choosing-for = Bir eşleşme seçiliyor
 transfer-views = Görüntülemeler: { $count }
@@ -139,10 +139,10 @@ transfer-not-added = Eklenmedi
 transfer-sidebar-status = Spotify aktarımı: { $status }
 transfer-review-notice = Spotify aktarımı: incelenecek parçalar ({ $count })
 transfer-complete-notice = { $name }'nin Spotify'den kopyalanması tamamlandı
-transfer-seconds = { $count }'ler
+transfer-seconds = { $count } sn
 transfer-minutes = { $count } dk.
 transfer-minutes-seconds = { $minutes } dk { $seconds } sn
-transfer-private-playlists = Özel oynatma listeleri
+transfer-private-playlists = Özel çalma listeleri
 transfer-progress-searching = Arandı
 transfer-reviewing-doubtful = şüpheli olanları kontrol ediyorum
 transfer-review-picked = Seçildi
@@ -205,7 +205,7 @@ sync-to-review = { $count ->
     }
 sync-nothing-to-review = İnceleme bekleyen şarkı yok
 sync-error-other-account = Bu çalma listesi başka bir YouTube Music oturumuyla eşitlendi
-sync-paused-sign-in = Duraklatıldı · Spotify'de yeniden oturum açın
+sync-paused-sign-in = Duraklatıldı · Spotify’da yeniden oturum açın
 sync-unreadable = Okunamıyor: Spotify çalma listesi silindi veya gizli yapıldı
 sync-playlist-gone = YouTube Music çalma listesi silindi
 sync-needs-you = Bakılması gerekiyor
@@ -229,4 +229,4 @@ sync-notice-removed = { $count ->
     }
 sync-error-empty = Spotify boş bir çalma listesi döndürdü, bu yüzden hiçbir şey kaldırılmadı
 sync-error-remove = YouTube Music çalma listesinden şarkılar kaldırılamadı
-sync-tag = Spotify'den eşitlendi
+sync-tag = Spotify’dan eşitlendi

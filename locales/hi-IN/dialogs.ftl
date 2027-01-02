@@ -4,6 +4,9 @@ dialog-clear-cache-title = कैश साफ़ करें?
 dialog-cache-freed-size = यह { $size } को मुक्त कर देता है।
 dialog-clear-history-title = सुनने का इतिहास साफ़ करें?
 dialog-clear-history-body = इस कंप्यूटर पर दर्ज हर प्ले हटा दी जाएगी, सभी खातों के लिए। इसे पहले जैसा नहीं किया जा सकता।
+dialog-clear-recognized-title = पहचाने गए गाने साफ़ करें?
+dialog-clear-recognized-body = आपके द्वारा पहचाने गए गानों की सूची इस कंप्यूटर से हटा दी जाएगी। इसे पूर्ववत नहीं किया जा सकता।
+dialog-clear-recognized = पहचाने गए गाने साफ़ करें
 dialog-cache-frees-space = इससे जगह खाली हो जाती है।
 dialog-delete-playlist-title = प्लेलिस्ट हटाएं?
 dialog-delete-playlist = प्लेलिस्ट हटाएं
@@ -127,3 +130,4 @@ dialog-pair-phone-address =
         [one] यदि आपके फ़ोन पर यह कंप्यूटर नहीं दिखता है, तो वहाँ यह पता टाइप करें: { $address }
        *[other] यदि आपके फ़ोन पर यह कंप्यूटर नहीं दिखता है, तो वहाँ इनमें से कोई एक पता टाइप करें: { $address }
     }
+dialog-pair-phone-firewall = यदि आपका फ़ोन कनेक्ट नहीं हो पा रहा है, तो हो सकता है इस कंप्यूटर का फ़ायरवॉल उसे ब्लॉक कर रहा हो। अपने नेटवर्क से TCP पोर्ट { $port } की अनुमति दें।

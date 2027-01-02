@@ -56,7 +56,7 @@ recognize-offline = Shazam’a ulaşılamadı. Bağlantınızı kontrol edin.
 recognize-no-answer = Shazam yanıt vermedi. Birazdan yeniden deneyin.
 recognize-rate-limited = Shazam’ın molaya ihtiyacı var. { $secs } saniye sonra yeniden deneyin.
 # Buttons on the card.
-recognize-playing = Şimdi oynatılıyor
+recognize-playing = Şimdi çalıyor
 recognize-play = Oynat
 recognize-playlist = Çalma listesine ekle
 recognize-cancel = İptal

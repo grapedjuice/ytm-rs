@@ -1,14 +1,14 @@
 ### App interface.
 
 ui-podcast = Podcast
-ui-unpin-window = Zirvede kalmayı bırak
+ui-unpin-window = Her zaman üstte tutmayı kapat
 ui-scroll-right = { $title } sağa kaydır
 ui-scroll-left = { $title } sola kaydır
 nav-listen-again = Tekrar dinle
 nav-quick-picks = Hızlı seçimler
 nav-mood-genres = Ruh halleri ve türler
 nav-your-mixes = Mix'leriniz
-login-youtube = YouTube Music'de oturum açın
+login-youtube = YouTube Music’te oturum açın
 login-lyrics = Şarkı sözü erişimi doğrulanıyor
 login-failed = Oturum açma penceresi başarısız oldu: { $error }
 login-spotify-failed = Spotify oturum açma penceresi başarısız oldu: { $error }

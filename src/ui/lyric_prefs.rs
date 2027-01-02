@@ -210,11 +210,12 @@ impl Prefs {
         self.share();
     }
 
-    /// Hand the source order, picks and per-song timing to the downloads, whose files'
-    /// lyrics follow them. Only the song's own timing: the global offset and trims suit
-    /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
+    /// Hand the lookups the services that are switched off, and the source order, picks and
+    /// per-song timing to the downloads, whose files' lyrics follow them. Only the song's
+    /// own timing: the global offset and trims suit this setup's playback (Bluetooth delay
+    /// and the like), not the lyrics themselves.
     pub fn share(&self) {
-        crate::lyrics::set_netease_enabled(self.order.iter().any(|(p, on)| p.is_netease() && *on));
+        crate::lyrics::set_switched_off(crate::lyrics::off_in(&self.order));
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
 

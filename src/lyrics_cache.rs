@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lyrics::{LyricsSet, Provider, SyncKind};
+use crate::lyrics::{LyricsSet, Provider, SyncKind, service};
 
 /// Bumped when what an entry holds changes, so old entries read as misses (`Entry::current`).
 const VERSION: u32 = 2;
@@ -151,7 +151,12 @@ impl DiskCache {
         }
         // Its modified time is when it was last used, which is what the sweep trims by.
         crate::cache::touch(&path);
-        Some(entry.set)
+        let mut set = entry.set;
+        if netease {
+            // Lyrics kept before they said so themselves only have it here.
+            set.not_asked &= !service::NETEASE;
+        }
+        Some(set)
     }
 
     /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
@@ -312,6 +317,22 @@ mod tests {
         // Synced lyrics the listener puts after plain ones aren't what shows.
         assert!(!entry("both", Provider::BLyricsSynced).current(|_, _| Some(Provider::YoutubePlain)));
         let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// Entries from before the lyrics noted who wasn't asked: only the entry says it of NetEase.
+    #[test]
+    fn an_entry_that_does_not_say_who_was_not_asked_still_reads() {
+        let c = cache("not-asked");
+        std::fs::create_dir_all(&c.dir).unwrap();
+        for (netease, not_asked) in [(false, service::NETEASE), (true, 0)] {
+            let entry = Entry { version: VERSION, saved: 0, video_id: "v".to_owned(), netease, set: set("x") };
+            let mut old = serde_json::to_value(&entry).unwrap();
+            assert!(old["set"].as_object_mut().unwrap().remove("not_asked").is_some());
+            std::fs::write(c.file("v", netease).unwrap(), encode(&old).unwrap()).unwrap();
+            let read = c.load("v", netease, 1).unwrap();
+            assert_eq!((text(&read), read.not_asked), ("x", not_asked));
+        }
+        let _ = std::fs::remove_dir_all(c.dir.parent().unwrap());
     }
 
     #[test]
